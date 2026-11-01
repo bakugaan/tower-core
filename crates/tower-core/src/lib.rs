@@ -18,6 +18,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("001_init", include_str!("../migrations/001_init.sql")),
     ("002_drop_upload_durations", include_str!("../migrations/002_drop_upload_durations.sql")),
     ("003_drop_shipping_explainer_image", include_str!("../migrations/003_drop_shipping_explainer_image.sql")),
+    ("004_default_views_order", include_str!("../migrations/004_default_views_order.sql")),
 ];
 const SEED_OPTIONS: &str = include_str!("seed_options.json");
 
