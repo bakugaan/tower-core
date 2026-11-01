@@ -2,6 +2,7 @@
 //! version check, audit log, undo and trash.
 
 pub mod query;
+pub mod sale;
 pub mod schema;
 pub mod write;
 

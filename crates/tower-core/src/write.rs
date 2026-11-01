@@ -35,6 +35,12 @@ fn audit(tx: &Connection, batch: i64, actor: &str, entity: &str, id: i64, action
     Ok(())
 }
 
+/// For composite actions (e.g. `sale::mark_sold`) that write rows outside `create_in`/`update_in`.
+#[allow(clippy::too_many_arguments)]
+pub fn audit_pub(tx: &Connection, batch: i64, actor: &str, entity: &str, id: i64, action: &str, field: Option<&str>, old: &Value, new: &Value) -> Result<()> {
+    audit(tx, batch, actor, entity, id, action, field, old, new)
+}
+
 fn entity(key: &str) -> Result<&'static Entity> {
     registry().get(key).ok_or_else(|| anyhow!("unknown entity {key}"))
 }
