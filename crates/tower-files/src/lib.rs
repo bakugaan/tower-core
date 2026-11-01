@@ -74,7 +74,13 @@ impl Store {
 
     /// Decode + downscale. Returns original dimensions. Non-images (PDF, HEIC) get no thumbnail.
     pub fn make_thumbs(&self, sha: &str, bytes: &[u8]) -> Result<(Option<i64>, Option<i64>)> {
-        let img = image::load_from_memory(bytes)?;
+        // apply the EXIF orientation (phone photos are stored sideways + a rotate flag; thumbnails
+        // carry no EXIF, so without this they showed rotated — 2026-11-01, e.g. AD-1310)
+        use image::ImageDecoder;
+        let mut dec = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?.into_decoder()?;
+        let orient = dec.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+        let mut img = image::DynamicImage::from_decoder(dec)?;
+        img.apply_orientation(orient);
         let (w, h) = (img.width(), img.height());
         std::fs::create_dir_all(self.root.join("thumbs"))?;
         for size in THUMB_SIZES {
@@ -225,6 +231,36 @@ pub fn repair_unviewable(store: &Store, c: &Connection) -> Result<(usize, usize,
         conv += 1;
     }
     Ok((conv, drop, failed))
+}
+
+/// Regenerate thumbnails (and stored width/height) for images whose EXIF orientation is not upright.
+/// Returns (fixed, failed).
+pub fn repair_orientation(store: &Store, c: &Connection) -> Result<(usize, Vec<String>)> {
+    use image::ImageDecoder;
+    use image::metadata::Orientation;
+    let rows: Vec<(i64, String, String)> = c
+        .prepare("SELECT id, sha256, ext FROM files WHERE ext IN ('jpg', 'png', 'webp')")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let (mut fixed, mut failed) = (0, vec![]);
+    for (id, sha, ext) in rows {
+        let Ok(bytes) = std::fs::read(store.original_path(&sha, &ext)) else { continue };
+        let o = image::ImageReader::new(std::io::Cursor::new(&bytes))
+            .with_guessed_format().ok()
+            .and_then(|r| r.into_decoder().ok())
+            .and_then(|mut d| d.orientation().ok());
+        if matches!(o, None | Some(Orientation::NoTransforms)) {
+            continue;
+        }
+        match store.make_thumbs(&sha, &bytes) {
+            Ok((w, h)) => {
+                c.execute("UPDATE files SET width = ?1, height = ?2 WHERE id = ?3", params![w, h, id])?;
+                fixed += 1;
+            }
+            Err(e) => failed.push(format!("{sha}.{ext}: {e:#}")),
+        }
+    }
+    Ok((fixed, failed))
 }
 
 pub fn exists(p: &Path) -> bool {
