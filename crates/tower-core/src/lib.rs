@@ -13,7 +13,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub use schema::{Entity, Field, Kind, registry};
 
-const MIGRATIONS: &[(&str, &str)] = &[("001_init", include_str!("../migrations/001_init.sql"))];
+const MIGRATIONS: &[(&str, &str)] = &[
+    ("001_init", include_str!("../migrations/001_init.sql")),
+    ("002_drop_upload_durations", include_str!("../migrations/002_drop_upload_durations.sql")),
+];
 const SEED_OPTIONS: &str = include_str!("seed_options.json");
 
 /// Local wall-clock timestamp, ISO without offset (the app is single-timezone: Europe/Berlin).
@@ -92,7 +95,6 @@ fn seed_options(c: &Connection) -> Result<()> {
         ("orders.channel", vec![("Online", "blue"), ("Direkt", "brown"), ("Shop", "green"), ("Pamono", "pink"), ("Selency", "yellow")]),
         ("orders.payment_state", vec![("offen", "red"), ("teilweise", "yellow"), ("bezahlt", "green")]),
         ("orders.origin", vec![("notion-split", "gray"), ("notion-legacy", "gray"), ("manuell", "default")]),
-        ("upload_durations.kind", vec![("Zeitwerk Website", "blue"), ("Pamono", "pink")]),
     ];
     let tx = c.unchecked_transaction()?;
     for (key, opts) in &seed {

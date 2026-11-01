@@ -156,7 +156,6 @@ const TITLES: &[(&str, &str)] = &[
     ),
     ("parts", "{a}.name"),
     ("partners", "{a}.name"),
-    ("upload_durations", "{a}.name"),
 ];
 
 fn table_of(entity: &str) -> &'static str {
@@ -167,7 +166,6 @@ fn table_of(entity: &str) -> &'static str {
         "order_items" => "order_items",
         "parts" => "parts",
         "partners" => "partners",
-        "upload_durations" => "upload_durations",
         _ => panic!("unknown entity {entity}"),
     }
 }
@@ -473,33 +471,7 @@ fn build() -> Registry {
         ],
     };
 
-    let upload_durations = Entity {
-        key: "upload_durations",
-        label: "Upload-Dauer",
-        singular: "Upload-Dauer",
-        table: "upload_durations",
-        title_tpl: title_tpl("upload_durations"),
-        title_field: "name",
-        icon: "⏱",
-        has_images: false,
-        fields: vec![
-            col("name", "Name", Title),
-            col("kind", "Art", Select),
-            rel_fk("product", "Produkt", "product_id", "products"),
-            col("notiz", "Notiz", Text),
-            formula(
-                "duration_min",
-                "Dauer (min)",
-                Number,
-                "CAST((julianday(t.updated_at) - julianday(t.created_at)) * 1440 AS INTEGER)",
-            ),
-            col("duration_min_legacy", "Dauer alt", Number),
-            col("created", "Created time", Created),
-            col("edited", "Last edited time", Edited),
-        ],
-    };
-
-    Registry { entities: vec![products, clients, orders, order_items, parts, partners, upload_durations] }
+    Registry { entities: vec![products, clients, orders, order_items, parts, partners] }
 }
 
 pub fn registry() -> &'static Registry {
