@@ -1,0 +1,803 @@
+{
+ "products.category": [
+  {
+   "name": "Seating",
+   "color": "default"
+  },
+  {
+   "name": "Tables",
+   "color": "default"
+  },
+  {
+   "name": "Storage",
+   "color": "default"
+  },
+  {
+   "name": "Accessories",
+   "color": "default"
+  },
+  {
+   "name": "Lights",
+   "color": "default"
+  },
+  {
+   "name": "Wanddekoration",
+   "color": "default"
+  }
+ ],
+ "products.style": [
+  {
+   "name": "Zeitwerk",
+   "color": "blue"
+  },
+  {
+   "name": "Bauhaus Kollektion",
+   "color": "blue"
+  },
+  {
+   "name": "Bauhaus",
+   "color": "default"
+  },
+  {
+   "name": "Art Deco",
+   "color": "default"
+  },
+  {
+   "name": "Mid-Century",
+   "color": "default"
+  },
+  {
+   "name": "Biedermeier",
+   "color": "default"
+  },
+  {
+   "name": "Massivholz Landhausmöbel",
+   "color": "default"
+  },
+  {
+   "name": "Bauernmöbel",
+   "color": "default"
+  },
+  {
+   "name": "Vintage",
+   "color": "default"
+  },
+  {
+   "name": "Louis-Seize",
+   "color": "default"
+  },
+  {
+   "name": "Classicism",
+   "color": "default"
+  },
+  {
+   "name": "Louis-Philippe",
+   "color": "default"
+  },
+  {
+   "name": "Napoleon III.",
+   "color": "default"
+  },
+  {
+   "name": "Louis XV",
+   "color": "default"
+  },
+  {
+   "name": "Designklassiker",
+   "color": "default"
+  },
+  {
+   "name": "Klassische Moderne",
+   "color": "default"
+  },
+  {
+   "name": "Gründerzeit",
+   "color": "default"
+  },
+  {
+   "name": "Empire",
+   "color": "default"
+  },
+  {
+   "name": "Barock",
+   "color": "default"
+  },
+  {
+   "name": "Klassizismus",
+   "color": "default"
+  },
+  {
+   "name": "Postmodern",
+   "color": "default"
+  },
+  {
+   "name": "Memphis",
+   "color": "default"
+  },
+  {
+   "name": "Jugendstil",
+   "color": "default"
+  },
+  {
+   "name": "Italian Modern",
+   "color": "default"
+  },
+  {
+   "name": "Pop Art",
+   "color": "default"
+  },
+  {
+   "name": "Space Age",
+   "color": "default"
+  }
+ ],
+ "products.color": [
+  {
+   "name": "wood",
+   "color": "blue"
+  },
+  {
+   "name": "red",
+   "color": "orange"
+  },
+  {
+   "name": "white",
+   "color": "default"
+  },
+  {
+   "name": "silver",
+   "color": "green"
+  },
+  {
+   "name": "green",
+   "color": "red"
+  },
+  {
+   "name": "gold",
+   "color": "purple"
+  },
+  {
+   "name": "black",
+   "color": "pink"
+  },
+  {
+   "name": "beige",
+   "color": "gray"
+  },
+  {
+   "name": "bordeaux",
+   "color": "brown"
+  },
+  {
+   "name": "brown",
+   "color": "yellow"
+  },
+  {
+   "name": "grey",
+   "color": "brown"
+  },
+  {
+   "name": "blue",
+   "color": "pink"
+  }
+ ],
+ "products.designer": [
+  {
+   "name": "Artur Drozd",
+   "color": "blue"
+  },
+  {
+   "name": "Vario Pur Design",
+   "color": "default"
+  },
+  {
+   "name": "Mart Stam",
+   "color": "default"
+  },
+  {
+   "name": "Rudolf Vichr",
+   "color": "default"
+  },
+  {
+   "name": "Marcel Breuer",
+   "color": "default"
+  },
+  {
+   "name": "Jaques Adnet",
+   "color": "default"
+  },
+  {
+   "name": "Jindrich Halabala",
+   "color": "default"
+  },
+  {
+   "name": "Jamin Baumann",
+   "color": "default"
+  },
+  {
+   "name": "Jiri Jiroutek",
+   "color": "default"
+  },
+  {
+   "name": "Saarinen",
+   "color": "default"
+  },
+  {
+   "name": "Luckhardt",
+   "color": "default"
+  },
+  {
+   "name": "Walter Grunder Markus Farner",
+   "color": "default"
+  },
+  {
+   "name": "Roger Lersy",
+   "color": "default"
+  },
+  {
+   "name": "Henrik Horst",
+   "color": "default"
+  },
+  {
+   "name": "Francois Chatain",
+   "color": "default"
+  },
+  {
+   "name": "Ludvik Volak",
+   "color": "default"
+  },
+  {
+   "name": "Stefan Wewerka",
+   "color": "default"
+  },
+  {
+   "name": "Pierangelo Galotti",
+   "color": "default"
+  },
+  {
+   "name": "George Carwardine",
+   "color": "default"
+  },
+  {
+   "name": "Ubald Klug",
+   "color": "default"
+  },
+  {
+   "name": "M. Pozar",
+   "color": "default"
+  },
+  {
+   "name": "S35",
+   "color": "default"
+  },
+  {
+   "name": "Mojmir Pozar",
+   "color": "default"
+  },
+  {
+   "name": "Giancarlo Mattioli",
+   "color": "default"
+  },
+  {
+   "name": "Eero Saarinen",
+   "color": "default"
+  },
+  {
+   "name": "Christian Dell",
+   "color": "default"
+  },
+  {
+   "name": "Hynek Gottwald",
+   "color": "default"
+  },
+  {
+   "name": "Daniel Husty",
+   "color": "default"
+  },
+  {
+   "name": "Robert Slezak",
+   "color": "default"
+  },
+  {
+   "name": "Luigi Massoni",
+   "color": "gray"
+  },
+  {
+   "name": "Verner Panton",
+   "color": "default"
+  },
+  {
+   "name": "Andree Putman",
+   "color": "default"
+  },
+  {
+   "name": "Arne Jacobsen",
+   "color": "default"
+  },
+  {
+   "name": "Heinz Josef Ohm",
+   "color": "default"
+  },
+  {
+   "name": "Patricia Urquiola",
+   "color": "default"
+  }
+ ],
+ "products.manufacturer": [
+  {
+   "name": "Zeitwerk Home",
+   "color": "blue"
+  },
+  {
+   "name": "Petrochemisches Kombinat Schwedt",
+   "color": "default"
+  },
+  {
+   "name": "Torck",
+   "color": "default"
+  },
+  {
+   "name": "Thonet",
+   "color": "default"
+  },
+  {
+   "name": "Sojka Plzen",
+   "color": "default"
+  },
+  {
+   "name": "Zawody Brünn",
+   "color": "default"
+  },
+  {
+   "name": "Vichr&co",
+   "color": "default"
+  },
+  {
+   "name": "Halabala",
+   "color": "default"
+  },
+  {
+   "name": "Baumann",
+   "color": "default"
+  },
+  {
+   "name": "Mauser",
+   "color": "default"
+  },
+  {
+   "name": "Kovona",
+   "color": "default"
+  },
+  {
+   "name": "Knoll International",
+   "color": "default"
+  },
+  {
+   "name": "Vitra",
+   "color": "default"
+  },
+  {
+   "name": "Tecta",
+   "color": "default"
+  },
+  {
+   "name": "Mücke & Melder",
+   "color": "default"
+  },
+  {
+   "name": "Aw-lyn",
+   "color": "default"
+  },
+  {
+   "name": "Baisch",
+   "color": "default"
+  },
+  {
+   "name": "Galotti & Radice",
+   "color": "default"
+  },
+  {
+   "name": "Singer USA",
+   "color": "default"
+  },
+  {
+   "name": "The Singer Mf`g. Co.",
+   "color": "default"
+  },
+  {
+   "name": "Herbert Terry & Sons",
+   "color": "default"
+  },
+  {
+   "name": "Röthlisberger",
+   "color": "default"
+  },
+  {
+   "name": "Interier Praha",
+   "color": "default"
+  },
+  {
+   "name": "Drabert",
+   "color": "default"
+  },
+  {
+   "name": "Mazda",
+   "color": "default"
+  },
+  {
+   "name": "Maquet",
+   "color": "default"
+  },
+  {
+   "name": "Drevopodnik Holesov",
+   "color": "default"
+  },
+  {
+   "name": "Gottwald",
+   "color": "default"
+  },
+  {
+   "name": "UP Hodunin",
+   "color": "default"
+  },
+  {
+   "name": "Hansen",
+   "color": "default"
+  },
+  {
+   "name": "UP Závody",
+   "color": "default"
+  },
+  {
+   "name": "Artemide",
+   "color": "default"
+  },
+  {
+   "name": "Kaiser Idell",
+   "color": "default"
+  },
+  {
+   "name": "Slezak",
+   "color": "default"
+  },
+  {
+   "name": "Poltrona Frau",
+   "color": "default"
+  },
+  {
+   "name": "Herman Miller Fehlbaum",
+   "color": "default"
+  },
+  {
+   "name": "Hemsypaon",
+   "color": "default"
+  },
+  {
+   "name": "Gala",
+   "color": "default"
+  },
+  {
+   "name": "Christofle",
+   "color": "brown"
+  },
+  {
+   "name": "Glashütte Limburg",
+   "color": "default"
+  },
+  {
+   "name": "Moroso",
+   "color": "default"
+  },
+  {
+   "name": "Alfons Mauser Werke (Waldeck)",
+   "color": "orange"
+  },
+  {
+   "name": "Gavina",
+   "color": "pink"
+  }
+ ],
+ "products.origin": [
+  {
+   "name": "🇫🇷 France",
+   "color": "default"
+  },
+  {
+   "name": "🇧🇪 Belgium",
+   "color": "default"
+  },
+  {
+   "name": "📻 DDR",
+   "color": "default"
+  },
+  {
+   "name": "🇨🇿 Czech Republic",
+   "color": "default"
+  },
+  {
+   "name": "🇩🇪 Germany",
+   "color": "default"
+  },
+  {
+   "name": "🇸🇪 Sweden",
+   "color": "default"
+  },
+  {
+   "name": "🇮🇹 Italy",
+   "color": "default"
+  },
+  {
+   "name": "🇦🇹 Austria",
+   "color": "default"
+  },
+  {
+   "name": "🇩🇰 Denmark",
+   "color": "default"
+  },
+  {
+   "name": "🏴 England",
+   "color": "default"
+  },
+  {
+   "name": "🏴 Scotland",
+   "color": "default"
+  },
+  {
+   "name": "🇺🇸USA",
+   "color": "default"
+  },
+  {
+   "name": "🇨🇭Schweiz",
+   "color": "default"
+  },
+  {
+   "name": "🇯🇵 Japan",
+   "color": "default"
+  },
+  {
+   "name": "🇺🇸 United States",
+   "color": "purple"
+  }
+ ],
+ "products.state": [
+  {
+   "name": "✨ Excellent",
+   "color": "default"
+  },
+  {
+   "name": "Very Good",
+   "color": "default"
+  },
+  {
+   "name": "Good",
+   "color": "default"
+  },
+  {
+   "name": "Worn",
+   "color": "default"
+  },
+  {
+   "name": "Unrestored",
+   "color": "orange"
+  },
+  {
+   "name": "🧩 Muster",
+   "color": "green"
+  }
+ ],
+ "products.kind": [
+  {
+   "name": "Produkt",
+   "color": "default"
+  },
+  {
+   "name": "Restaurierung",
+   "color": "default"
+  },
+  {
+   "name": "Neubau",
+   "color": "default"
+  }
+ ],
+ "products.lead_time": [
+  {
+   "name": "Available",
+   "color": "green"
+  },
+  {
+   "name": "2-4 Wochen",
+   "color": "orange"
+  },
+  {
+   "name": "Sold",
+   "color": "red"
+  },
+  {
+   "name": "Reserved",
+   "color": "brown"
+  },
+  {
+   "name": "Rented",
+   "color": "blue"
+  }
+ ],
+ "products.progress": [
+  {
+   "name": "Pending (In Question)",
+   "color": "pink",
+   "group": "To-do"
+  },
+  {
+   "name": "Product was Changed",
+   "color": "blue",
+   "group": "In progress"
+  },
+  {
+   "name": "Photos Needed.",
+   "color": "default",
+   "group": "To-do"
+  },
+  {
+   "name": "Details Needed!",
+   "color": "default",
+   "group": "To-do"
+  },
+  {
+   "name": "New Product",
+   "color": "default",
+   "group": "To-do"
+  },
+  {
+   "name": "Ready to Upload",
+   "color": "blue",
+   "group": "In progress"
+  },
+  {
+   "name": "Lager",
+   "color": "brown",
+   "group": "Complete"
+  },
+  {
+   "name": "Finished",
+   "color": "green",
+   "group": "Complete"
+  }
+ ],
+ "products.posted_to": [
+  {
+   "name": "zeitwerk-home.de",
+   "color": "green"
+  },
+  {
+   "name": "Pamono Original",
+   "color": "orange"
+  },
+  {
+   "name": "Pamono Contemporary",
+   "color": "orange"
+  },
+  {
+   "name": "Selency",
+   "color": "blue"
+  },
+  {
+   "name": "Designmarket",
+   "color": "yellow"
+  },
+  {
+   "name": "Oldthing",
+   "color": "brown"
+  },
+  {
+   "name": "Whoppah",
+   "color": "pink"
+  },
+  {
+   "name": "VNTG",
+   "color": "gray"
+  },
+  {
+   "name": "Catawiki",
+   "color": "red"
+  }
+ ],
+ "products.location": [
+  {
+   "name": "Zeitwerk",
+   "color": "default"
+  },
+  {
+   "name": "Tuchfabrik",
+   "color": "default"
+  },
+  {
+   "name": "Werkstatt (Polen)",
+   "color": "purple"
+  },
+  {
+   "name": "Lager Hirschberg",
+   "color": "purple"
+  },
+  {
+   "name": "Eigengebrauch",
+   "color": "blue"
+  }
+ ],
+ "orders.status": [
+  {
+   "name": "Canceled",
+   "color": "gray",
+   "group": "To-do"
+  },
+  {
+   "name": "Keiner",
+   "color": "default",
+   "group": "To-do"
+  },
+  {
+   "name": "Aktiv",
+   "color": "blue",
+   "group": "In progress"
+  },
+  {
+   "name": "Warten 💤",
+   "color": "blue",
+   "group": "In progress"
+  },
+  {
+   "name": "Auslieferung",
+   "color": "blue",
+   "group": "In progress"
+  },
+  {
+   "name": "Braucht Rechnung",
+   "color": "blue",
+   "group": "In progress"
+  },
+  {
+   "name": "Abgeschlossen",
+   "color": "green",
+   "group": "Complete"
+  }
+ ],
+ "orders.salesperson": [
+  {
+   "name": "Inge",
+   "color": "pink"
+  },
+  {
+   "name": "Artur",
+   "color": "blue"
+  },
+  {
+   "name": "Anna",
+   "color": "yellow"
+  },
+  {
+   "name": "Bozena",
+   "color": "orange"
+  },
+  {
+   "name": "Philip",
+   "color": "default"
+  },
+  {
+   "name": "Andrea",
+   "color": "gray"
+  }
+ ],
+ "clients.order_kinds": [
+  {
+   "name": "Einkauf",
+   "color": "yellow"
+  },
+  {
+   "name": "Neubau",
+   "color": "yellow"
+  },
+  {
+   "name": "Restaurierung",
+   "color": "yellow"
+  }
+ ]
+}

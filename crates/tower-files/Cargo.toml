@@ -1,0 +1,13 @@
+[package]
+name = "zwerk-files"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+hex.workspace = true
+image.workspace = true
+rusqlite.workspace = true
+sha2.workspace = true
+zwerk-core.workspace = true

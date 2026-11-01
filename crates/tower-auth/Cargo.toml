@@ -1,0 +1,14 @@
+[package]
+name = "zwerk-auth"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+argon2.workspace = true
+chrono.workspace = true
+hex.workspace = true
+rand.workspace = true
+rusqlite.workspace = true
+zwerk-core.workspace = true
+sha2.workspace = true
