@@ -34,7 +34,55 @@ pub struct ViewConfig {
     pub board_by: Option<String>,
     #[serde(default)]
     pub chart: Option<Value>,
+    // ── view settings panel (all optional; absent = behaviour before the panel existed) ──
+    /// gallery/board card preview: "none" | "cover" (cover image) | "content" (page content).
+    /// Absent: legacy rule (cover shown when `cover` is set or the entity has a cover field).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<String>,
+    /// gallery/board: fit the preview image instead of cropping it
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub fit_image: bool,
+    /// how a row opens: "side" | "center" | "full". Absent: side, gallery center (Notion defaults)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_in: Option<String>,
+    /// second grouping level inside `group` (board: swimlanes)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sub_group: Option<Group>,
+    /// group keys (or board column values) hidden in this view (applied in the UI)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden_groups: Vec<Value>,
+    /// sub-group keys hidden in this view (applied in the UI)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden_sub_groups: Vec<Value>,
+    /// table: columns whose text wraps (`wrap: true` still means every column)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wrap_cols: Vec<String>,
+    /// show select/status options without rows as empty groups (default: hidden, as before)
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub show_empty_groups: bool,
+    /// board: tint each column with its option colour
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub color_groups: bool,
+    /// board: hide empty columns. Absent: hidden only while a filter is active (legacy)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub board_hide_empty: Option<bool>,
+    /// conditional colour: first rule whose condition matches colours the row/card
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub colors: Vec<ColorRule>,
 }
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ColorRule {
+    pub filter: FilterNode,
+    /// Notion colour name (gray, brown, orange, yellow, green, blue, purple, pink, red)
+    pub color: String,
+}
+
+const COLORS: &[&str] = &["default", "gray", "brown", "orange", "yellow", "green", "blue", "purple", "pink", "red"];
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Column {
@@ -326,7 +374,10 @@ impl<'a> Query<'a> {
         }
         // fields needed for thumbnails / board / group even when hidden
         let thumb = entity.field("cover").map(|f| f.key);
-        for k in [thumb, cfg.cover.as_deref(), cfg.board_by.as_deref(), cfg.group.as_ref().map(|g| g.field.as_str())].into_iter().flatten() {
+        for k in [thumb, cfg.cover.as_deref(), cfg.board_by.as_deref(), cfg.group.as_ref().map(|g| g.field.as_str()), cfg.sub_group.as_ref().map(|g| g.field.as_str())]
+            .into_iter()
+            .flatten()
+        {
             if let Some(f) = entity.field(k) {
                 if !fields.iter().any(|x| x.key == f.key) {
                     fields.push(f);
@@ -351,14 +402,39 @@ impl<'a> Query<'a> {
             sel.push(f.expr.clone());
         }
         let mut order = Vec::new();
-        if let Some(g) = &self.cfg.group {
-            let f = e.field(&g.field).ok_or_else(|| anyhow!("unknown group field {}", g.field))?;
-            let by = g.by.as_deref().unwrap_or("option");
-            let dir = if g.dir.as_deref() == Some("desc") { "DESC" } else { "ASC" };
-            sel.push(format!("{} AS _gkey", group_key(f, by)));
-            let k = if matches!(f.kind, Kind::Select | Kind::Status) { opt_pos(e.key, f) } else { group_key(f, by) };
-            order.push(format!("({k}) IS NULL, ({k}) {dir}"));
+        // fixed extra columns after the fields: _gkey, _skey, _color, _content (always present
+        // so `run` can read them by position; NULL when unused)
+        for g in [&self.cfg.group, &self.cfg.sub_group] {
+            if let Some(g) = g {
+                let f = e.field(&g.field).ok_or_else(|| anyhow!("unknown group field {}", g.field))?;
+                let by = g.by.as_deref().unwrap_or("option");
+                let dir = if g.dir.as_deref() == Some("desc") { "DESC" } else { "ASC" };
+                sel.push(group_key(f, by));
+                let k = if matches!(f.kind, Kind::Select | Kind::Status) { opt_pos(e.key, f) } else { group_key(f, by) };
+                order.push(format!("({k}) IS NULL, ({k}) {dir}"));
+            } else {
+                sel.push("NULL".into());
+            }
         }
+        // conditional colour: first matching rule wins. Incomplete rules (still being edited)
+        // are skipped instead of failing the whole query. Params of the SELECT list come
+        // before the WHERE params in the SQL text, so they are collected separately.
+        let mut sel_p = Vec::new();
+        let mut whens = Vec::new();
+        for r in &self.cfg.colors {
+            if !COLORS.contains(&r.color.as_str()) {
+                continue;
+            }
+            let mut rp = Vec::new();
+            if let Ok(s) = node_sql(e, &r.filter, &mut rp, 0) {
+                whens.push(format!("WHEN {s} THEN '{}'", r.color));
+                sel_p.extend(rp);
+            }
+        }
+        sel.push(if whens.is_empty() { "NULL".into() } else { format!("CASE {} END", whens.join(" ")) });
+        sel.push(if self.cfg.preview.as_deref() == Some("content") { "substr(t.note_md, 1, 600)".into() } else { "NULL".into() });
+        sel_p.extend(p);
+        let p = sel_p;
         for s in &self.cfg.sorts {
             if let Some(f) = e.field(&s.field) {
                 let k = sort_key(e, f);
@@ -409,6 +485,15 @@ pub struct RowOut {
     pub c: Vec<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub g: Option<Value>,
+    /// sub-group key
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub s: Option<Value>,
+    /// conditional colour of the first matching rule
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub col: Option<String>,
+    /// page content snippet (preview = "content")
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -416,6 +501,9 @@ pub struct GroupOut {
     pub key: Value,
     pub count: usize,
     pub aggs: serde_json::Map<String, Value>,
+    /// sub-groups (only with `sub_group`), consecutive slices of this group's rows
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub subs: Vec<GroupOut>,
 }
 
 #[derive(Serialize)]
@@ -470,6 +558,7 @@ pub fn run(c: &Connection, q: &Query, trash: bool) -> Result<Result_> {
     let mut st = c.prepare_cached(&b.sql)?;
     let nf = q.fields.len();
     let grouped = q.cfg.group.is_some();
+    let sub = q.cfg.sub_group.is_some();
     let mut rows = Vec::new();
     let mut it = st.query(rusqlite::params_from_iter(b.params.iter()))?;
     while let Some(r) = it.next()? {
@@ -478,7 +567,10 @@ pub fn run(c: &Connection, q: &Query, trash: bool) -> Result<Result_> {
             cells.push(sql_to_json(Some(f), r.get::<_, SqlValue>(3 + i)?));
         }
         let g = if grouped { Some(sql_to_json(None, r.get::<_, SqlValue>(3 + nf)?)) } else { None };
-        rows.push(RowOut { id: r.get(0)?, v: r.get(1)?, t: r.get::<_, Option<String>>(2)?.unwrap_or_default(), c: cells, g });
+        let s = if sub { Some(sql_to_json(None, r.get::<_, SqlValue>(4 + nf)?)) } else { None };
+        let col = r.get::<_, Option<String>>(5 + nf)?;
+        let x = r.get::<_, Option<String>>(6 + nf)?;
+        rows.push(RowOut { id: r.get(0)?, v: r.get(1)?, t: r.get::<_, Option<String>>(2)?.unwrap_or_default(), c: cells, g, s, col, x });
     }
     // aggregations
     let agg_list: Vec<(usize, &Field, String)> = q
@@ -500,18 +592,36 @@ pub fn run(c: &Connection, q: &Query, trash: bool) -> Result<Result_> {
     };
     let all: Vec<&RowOut> = rows.iter().collect();
     let aggs = agg_of(&all);
-    let mut groups = Vec::new();
-    if grouped {
+    // consecutive runs of equal keys (rows are ordered by group key, then sub-group key)
+    let runs = |slice: &[RowOut], key: fn(&RowOut) -> &Option<Value>| {
+        let mut out = Vec::new();
         let mut start = 0;
-        while start < rows.len() {
-            let k = rows[start].g.clone();
+        while start < slice.len() {
             let mut end = start + 1;
-            while end < rows.len() && rows[end].g == k {
+            while end < slice.len() && key(&slice[end]) == key(&slice[start]) {
                 end += 1;
             }
-            let subset: Vec<&RowOut> = rows[start..end].iter().collect();
-            groups.push(GroupOut { key: k.unwrap_or(Value::Null), count: end - start, aggs: agg_of(&subset) });
+            out.push((start, end));
             start = end;
+        }
+        out
+    };
+    let mut groups = Vec::new();
+    if grouped {
+        for (a, b) in runs(&rows, |r| &r.g) {
+            let subset: Vec<&RowOut> = rows[a..b].iter().collect();
+            let subs = if sub {
+                runs(&rows[a..b], |r| &r.s)
+                    .into_iter()
+                    .map(|(x, y)| {
+                        let ss: Vec<&RowOut> = rows[a + x..a + y].iter().collect();
+                        GroupOut { key: rows[a + x].s.clone().unwrap_or(Value::Null), count: y - x, aggs: agg_of(&ss), subs: vec![] }
+                    })
+                    .collect()
+            } else {
+                vec![]
+            };
+            groups.push(GroupOut { key: rows[a].g.clone().unwrap_or(Value::Null), count: b - a, aggs: agg_of(&subset), subs });
         }
     }
     Ok(Result_ {
@@ -598,4 +708,113 @@ pub fn search(c: &Connection, text: &str, limit: usize) -> Result<Vec<Value>> {
         }
     }
     Ok(out)
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{migrate, now};
+
+    /// In-memory db with the real schema and a few products.
+    fn db() -> Connection {
+        let c = Connection::open_in_memory().unwrap();
+        migrate(&c).unwrap();
+        let t = now();
+        for (name, progress, lead, price) in [
+            ("A", "Done", "Available", 100.0),
+            ("B", "Done", "Sold", 200.0),
+            ("C", "Done", "Available", 300.0),
+            ("D", "Not started", "Available", 400.0),
+            ("E", "Not started", "", 500.0),
+        ] {
+            c.execute(
+                "INSERT INTO products (name, progress, lead_time, price, created_at, updated_at) VALUES (?,?,NULLIF(?, ''),?,?,?)",
+                rusqlite::params![name, progress, lead, price, t, t],
+            )
+            .unwrap();
+        }
+        c
+    }
+    fn cfg(v: Value) -> ViewConfig {
+        serde_json::from_value(v).unwrap()
+    }
+    fn run_cfg(c: &Connection, v: Value) -> Result_ {
+        let e = registry().get("products").unwrap();
+        let cfg = cfg(v);
+        let q = Query::new(e, &cfg, None).unwrap();
+        run(c, &q, false).unwrap()
+    }
+
+    #[test]
+    fn old_config_round_trips_without_new_keys() {
+        // a saved pre-panel config: re-serialising must not add any of the new keys
+        let old = json!({"columns": [{"field": "name", "width": 200}], "wrap": true, "frozen": 1, "group": {"field": "progress", "by": "option", "dir": null, "hide_empty": false}});
+        let s = serde_json::to_value(cfg(old)).unwrap();
+        for k in ["preview", "fit_image", "open_in", "sub_group", "hidden_groups", "hidden_sub_groups", "wrap_cols", "show_empty_groups", "color_groups", "board_hide_empty", "colors"] {
+            assert!(s.get(k).is_none(), "{k} leaked into an old config");
+        }
+        assert_eq!(s["wrap"], json!(true));
+    }
+
+    #[test]
+    fn sub_groups_partition_each_group_and_carry_aggs() {
+        let c = db();
+        let r = run_cfg(&c, json!({"columns": [{"field": "name"}, {"field": "price"}], "aggs": {"price": "sum"},
+            "group": {"field": "progress"}, "sub_group": {"field": "lead_time"}}));
+        assert!(!r.groups.is_empty());
+        for g in &r.groups {
+            assert_eq!(g.subs.iter().map(|s| s.count).sum::<usize>(), g.count);
+            let sum: f64 = g.subs.iter().map(|s| s.aggs["price"].as_f64().unwrap()).sum();
+            assert_eq!(sum, g.aggs["price"].as_f64().unwrap());
+        }
+        let done = r.groups.iter().find(|g| g.key == json!("Done")).unwrap();
+        let avail = done.subs.iter().find(|s| s.key == json!("Available")).unwrap();
+        assert_eq!(avail.count, 2);
+        assert_eq!(avail.aggs["price"], json!(400.0));
+    }
+
+    #[test]
+    fn colour_rules_first_match_wins_and_bad_rules_are_skipped() {
+        let c = db();
+        let r = run_cfg(&c, json!({"columns": [{"field": "name"}], "sorts": [{"field": "name"}],
+            "filter": {"op": "and", "items": [{"field": "price", "cmp": "gt", "value": 0}]},
+            "colors": [
+                {"color": "red", "filter": {"op": "and", "items": [{"field": "price", "cmp": "gte", "value": 400}]}},
+                {"color": "green", "filter": {"field": "lead_time", "cmp": "is_any", "value": ["Available"]}},
+                {"color": "blue", "filter": {"field": "no_such_field", "cmp": "eq", "value": 1}},
+                {"color": "evil'); DROP TABLE products; --", "filter": {"field": "name", "cmp": "not_empty"}}
+            ]}));
+        let col: Vec<(String, Option<String>)> = r.rows.iter().map(|x| (x.t.clone(), x.col.clone())).collect();
+        assert_eq!(col, vec![
+            ("A".into(), Some("green".into())),
+            ("B".into(), None),
+            ("C".into(), Some("green".into())),
+            ("D".into(), Some("red".into())),
+            ("E".into(), Some("red".into())),
+        ]);
+    }
+
+    #[test]
+    fn content_preview_only_when_asked() {
+        let c = db();
+        c.execute("UPDATE products SET note_md = 'hello ![](/f/x.jpg)' WHERE name = 'A'", []).unwrap();
+        let off = run_cfg(&c, json!({"columns": [{"field": "name"}]}));
+        assert!(off.rows.iter().all(|r| r.x.is_none()));
+        let on = run_cfg(&c, json!({"columns": [{"field": "name"}], "preview": "content"}));
+        assert_eq!(on.rows.iter().find(|r| r.t == "A").unwrap().x.as_deref(), Some("hello ![](/f/x.jpg)"));
+    }
+
+    #[test]
+    fn filter_nests_three_levels_not_more() {
+        let c = db();
+        let e = registry().get("products").unwrap();
+        let leaf = json!({"field": "price", "cmp": "gt", "value": 0});
+        let nest = |n: usize| (0..n).fold(leaf.clone(), |acc, _| json!({"op": "or", "items": [acc]}));
+        // root group + 3 nested groups = what the UI allows
+        let ok = cfg(json!({"filter": nest(4)}));
+        assert!(run(&c, &Query::new(e, &ok, None).unwrap(), false).is_ok());
+        let too_deep = cfg(json!({"filter": nest(6)}));
+        assert!(Query::new(e, &too_deep, None).unwrap().build(false).is_err());
+    }
 }
