@@ -48,7 +48,11 @@ impl Store {
     }
 
     /// Store bytes (dedup by hash), write thumbnails, register in `files`.
+    /// HEIC and camera RAW are stored as JPEG (see `normalize`); empty files are refused.
     pub fn put(&self, c: &Connection, bytes: &[u8], orig_name: Option<&str>, source_key: Option<&str>) -> Result<Stored> {
+        anyhow::ensure!(!bytes.is_empty(), "empty file (0 bytes)");
+        let converted = normalize(bytes)?;
+        let bytes = converted.as_deref().unwrap_or(bytes);
         let sha = hex::encode(Sha256::digest(bytes));
         if let Some((id, ext)) = c
             .query_row("SELECT id, ext FROM files WHERE sha256 = ?", [&sha], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
@@ -110,6 +114,130 @@ impl Store {
     }
 }
 
+/// Browsers cannot display HEIC (iPhone) or camera RAW (Canon CR2), so those became blank tiles
+/// (2026-11-01, e.g. AD-1565). Returns JPEG bytes for them, `None` for everything else.
+pub fn normalize(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
+    if sniff(bytes).0 == "heic" {
+        return ffmpeg_to_jpeg(bytes, "heic").map(Some);
+    }
+    if bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*") {
+        if let Some(j) = tiff_preview(bytes) {
+            return Ok(Some(j.to_vec()));
+        }
+        return ffmpeg_to_jpeg(bytes, "tif").map(Some);
+    }
+    Ok(None)
+}
+
+/// Embedded full-size JPEG preview in IFD0 of a TIFF-based RAW (CR2: StripOffsets/StripByteCounts).
+fn tiff_preview(b: &[u8]) -> Option<&[u8]> {
+    let le = b[0] == b'I';
+    let u16_ = |o: usize| b.get(o..o + 2).map(|s| if le { u16::from_le_bytes([s[0], s[1]]) } else { u16::from_be_bytes([s[0], s[1]]) });
+    let u32_ = |o: usize| b.get(o..o + 4).map(|s| { let a = [s[0], s[1], s[2], s[3]]; if le { u32::from_le_bytes(a) } else { u32::from_be_bytes(a) } });
+    let ifd = u32_(4)? as usize;
+    let n = u16_(ifd)? as usize;
+    let (mut off, mut len) = (None, None);
+    for i in 0..n {
+        let e = ifd + 2 + 12 * i;
+        let (tag, ty) = (u16_(e)?, u16_(e + 2)?);
+        let v = if ty == 3 { u16_(e + 8)? as u32 } else { u32_(e + 8)? };
+        match tag { 0x111 => off = Some(v as usize), 0x117 => len = Some(v as usize), _ => {} }
+    }
+    let (o, l) = (off?, len?);
+    let j = b.get(o..o.checked_add(l)?)?;
+    j.starts_with(&[0xFF, 0xD8, 0xFF]).then_some(j)
+}
+
+fn ffmpeg_bin() -> PathBuf {
+    if let Ok(p) = std::env::var("ZWERK_FFMPEG") {
+        return p.into();
+    }
+    // the Zwerk scheduled task may not inherit the interactive PATH
+    if let Ok(la) = std::env::var("LOCALAPPDATA") {
+        let pk = Path::new(&la).join("Microsoft").join("WinGet").join("Packages");
+        if let Ok(rd) = std::fs::read_dir(&pk) {
+            for d in rd.flatten().filter(|d| d.file_name().to_string_lossy().starts_with("Gyan.FFmpeg")) {
+                if let Ok(inner) = std::fs::read_dir(d.path()) {
+                    for i in inner.flatten() {
+                        let exe = i.path().join("bin").join("ffmpeg.exe");
+                        if exe.exists() {
+                            return exe;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    "ffmpeg".into()
+}
+
+fn ffmpeg_to_jpeg(bytes: &[u8], ext: &str) -> Result<Vec<u8>> {
+    let tag = format!("zwerk-conv-{}-{}", std::process::id(), hex::encode(&Sha256::digest(bytes)[..6]));
+    let src = std::env::temp_dir().join(format!("{tag}.{ext}"));
+    let dst = std::env::temp_dir().join(format!("{tag}.jpg"));
+    std::fs::write(&src, bytes)?;
+    let out = std::process::Command::new(ffmpeg_bin())
+        .args(["-v", "error", "-y", "-i"]).arg(&src).args(["-frames:v", "1", "-q:v", "2"]).arg(&dst)
+        .output()
+        .context("ffmpeg not found (set ZWERK_FFMPEG)");
+    let _ = std::fs::remove_file(&src);
+    let out = out?;
+    let jpg = std::fs::read(&dst);
+    let _ = std::fs::remove_file(&dst);
+    match jpg {
+        Ok(j) if out.status.success() && j.starts_with(&[0xFF, 0xD8, 0xFF]) => Ok(j),
+        _ => anyhow::bail!("{ext} → jpeg failed: {}", String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("")),
+    }
+}
+
+/// One-off repair for files stored before `normalize`: convert HEIC/RAW to JPEG and drop empty files,
+/// repointing product images and note links. Returns (converted, dropped, failed).
+pub fn repair_unviewable(store: &Store, c: &Connection) -> Result<(usize, usize, Vec<String>)> {
+    let rows: Vec<(i64, String, String, i64, Option<String>)> = c
+        .prepare("SELECT id, sha256, ext, bytes, source_url_key FROM files WHERE ext IN ('heic', 'bin') OR bytes = 0")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let (mut conv, mut drop, mut failed) = (0, 0, vec![]);
+    for (id, sha, ext, size, key) in rows {
+        let old = format!("/f/{sha}.{ext}");
+        if size == 0 {
+            c.execute("DELETE FROM product_images WHERE file_id = ?", [id])?;
+            for t in ["products", "clients"] {
+                c.execute(&format!("UPDATE {t} SET note_md = replace(replace(note_md, '![](' || ?1 || ')' || char(10), ''), '![](' || ?1 || ')', '') WHERE note_md LIKE '%' || ?1 || '%'"), [&old])?;
+            }
+            drop += 1;
+            continue;
+        }
+        let bytes = std::fs::read(store.original_path(&sha, &ext))?;
+        if normalize(&bytes).map(|o| o.is_none()).unwrap_or(false) {
+            continue; // e.g. a real .bin attachment
+        }
+        let st = match store.put(c, &bytes, None, key.as_deref()) {
+            Ok(s) => s,
+            Err(e) => { failed.push(format!("{sha}.{ext}: {e:#}")); continue; }
+        };
+        c.execute("UPDATE OR IGNORE product_images SET file_id = ?1 WHERE file_id = ?2", [st.id, id])?;
+        c.execute("DELETE FROM product_images WHERE file_id = ?", [id])?;
+        let new = format!("/f/{}.{}", st.sha, st.ext);
+        for t in ["products", "clients"] {
+            c.execute(&format!("UPDATE {t} SET note_md = replace(note_md, ?1, ?2) WHERE note_md LIKE '%' || ?1 || '%'"), [&old, &new])?;
+        }
+        conv += 1;
+    }
+    Ok((conv, drop, failed))
+}
+
 pub fn exists(p: &Path) -> bool {
     p.exists()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn plain_jpeg_untouched_and_empty_refused() {
+        assert!(super::normalize(&[0xFF, 0xD8, 0xFF, 0xE0]).unwrap().is_none());
+        let dir = std::env::temp_dir().join(format!("zwerk-files-test-{}", std::process::id()));
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        assert!(super::Store::new(&dir).put(&c, &[], None, None).is_err());
+    }
 }
