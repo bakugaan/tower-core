@@ -39,8 +39,9 @@ pub struct ViewConfig {
     /// Absent: legacy rule (cover shown when `cover` is set or the entity has a cover field).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview: Option<String>,
-    /// gallery/board: fit the preview image instead of cropping it
-    #[serde(default, skip_serializing_if = "is_false")]
+    /// gallery/board: fit the preview image instead of cropping it. On by default (Philip, 2026-11-02);
+    /// only an explicit `false` is stored.
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
     pub fit_image: bool,
     /// how a row opens: "side" | "center" | "full". Absent: side, gallery center (Notion defaults)
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -71,6 +72,12 @@ pub struct ViewConfig {
     pub colors: Vec<ColorRule>,
 }
 
+fn yes() -> bool {
+    true
+}
+fn is_true(b: &bool) -> bool {
+    *b
+}
 fn is_false(b: &bool) -> bool {
     !*b
 }
