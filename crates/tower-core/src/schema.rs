@@ -328,6 +328,13 @@ fn build() -> Registry {
         fields: vec![
             auto("display_no", "ID", "KD-"),
             col("name", "Name", Title),
+            // gallery cover = first photo of the product from the client's most recent purchase (Philip, 2026-11-02)
+            formula(
+                "cover",
+                "Bild",
+                Image,
+                "SELECT f.sha256 || '.' || f.ext FROM orders o JOIN order_items i ON i.order_id = o.id AND i.deleted_at IS NULL JOIN product_images pi ON pi.product_id = i.product_id JOIN files f ON f.id = pi.file_id WHERE o.client_id = t.id AND o.deleted_at IS NULL ORDER BY o.date IS NULL, o.date DESC, o.id DESC, i.id, pi.position, pi.id LIMIT 1",
+            ),
             col("email", "E-Mail", Email),
             col("phone", "Telefon", Phone),
             col("address", "Adresse", Text),
