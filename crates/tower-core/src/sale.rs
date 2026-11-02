@@ -5,7 +5,7 @@
 //! lives on its own rows, so one action does, in one transaction and one undo batch:
 //!
 //! 1. `Lead Time = 2-4 Wochen` (made-to-order listing, rule locked 2026-10-28): duplicate the product
-//!    first — new AD number, same images/note/parts/partners, no `Alte Nr.`/`Date of Upload`/parent —
+//!    first — new AD number, same images/note/parts/partners, no `Date of Upload`/parent —
 //!    and sell the copy; the original stays on sale.
 //! 2. Product: `Lead Time = Sold`, `Progress = Finished`, optional note appended to `Extra-Info`.
 //! 3. New order (`Lieferstatus = Aktiv`, sale date, client, Ansprechpartner, Kanal, external ref,
@@ -64,8 +64,8 @@ pub struct SaleIn {
 }
 
 /// Columns never carried over to a duplicate (Notion's duplicate drops Kunde, Date of Sale,
-/// Date of Upload, Parent item, Sub-item and Alte Nr.; the sale fields live on orders here anyway).
-const NO_COPY: &[&str] = &["id", "notion_id", "notion_edited", "version", "created_at", "updated_at", "deleted_at", "artikel_no", "old_nr", "date_of_upload", "parent_id", "extra_info"];
+/// Date of Upload, Parent item and Sub-item; the sale fields live on orders here anyway).
+const NO_COPY: &[&str] = &["id", "notion_id", "notion_edited", "version", "created_at", "updated_at", "deleted_at", "artikel_no", "date_of_upload", "parent_id", "extra_info"];
 
 fn opt_str(s: &Option<String>) -> Option<String> {
     s.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(String::from)
@@ -254,7 +254,7 @@ mod tests {
         crate::migrate(&c).unwrap();
         let ts = now();
         c.execute("INSERT INTO products (created_at, updated_at, artikel_no, name, lead_time, progress, price, discount_price, kind, extra_info) VALUES (?1, ?1, 10, 'Sessel', 'Available', 'Ready to Upload', 1000, 900, '[\"Produkt\"]', NULL)", [&ts]).unwrap();
-        c.execute("INSERT INTO products (created_at, updated_at, artikel_no, name, lead_time, price, kind, old_nr) VALUES (?1, ?1, 11, 'Sideboard Z411', '2-4 Wochen', 2400, '[\"Neubau\",\"Produkt\"]', 'X-1')", [&ts]).unwrap();
+        c.execute("INSERT INTO products (created_at, updated_at, artikel_no, name, lead_time, price, kind) VALUES (?1, ?1, 11, 'Sideboard Z411', '2-4 Wochen', 2400, '[\"Neubau\",\"Produkt\"]')", [&ts]).unwrap();
         c.execute("INSERT INTO files (sha256, ext, mime, bytes, created_at) VALUES ('ab', 'jpg', 'image/jpeg', 1, ?1)", [&ts]).unwrap();
         c.execute("INSERT INTO product_images (product_id, file_id, position, created_at) VALUES (2, 1, 0, ?1)", [&ts]).unwrap();
         c.execute("INSERT INTO clients (created_at, updated_at, name, address, order_kinds) VALUES (?1, ?1, 'Gebauer', 'Hauptstr. 1', '[]')", [&ts]).unwrap();
@@ -297,8 +297,8 @@ mod tests {
         assert_eq!(r["artikel_no"], 12);
         let orig: String = c.query_row("SELECT lead_time FROM products WHERE id = 2", [], |r| r.get(0)).unwrap();
         assert_eq!(orig, "2-4 Wochen");
-        let (lt, old, ei, n): (String, Option<String>, String, String) = c.query_row("SELECT lead_time, old_nr, extra_info, name FROM products WHERE artikel_no = 12", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap();
-        assert_eq!((lt.as_str(), old, ei.as_str(), n.as_str()), ("Sold", None, "Dupliziert von AD-11.", "Sideboard Z411"));
+        let (lt, ei, n): (String, String, String) = c.query_row("SELECT lead_time, extra_info, name FROM products WHERE artikel_no = 12", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+        assert_eq!((lt.as_str(), ei.as_str(), n.as_str()), ("Sold", "Dupliziert von AD-11.", "Sideboard Z411"));
         let imgs: i64 = c.query_row("SELECT COUNT(*) FROM product_images pi JOIN products p ON p.id = pi.product_id WHERE p.artikel_no = 12", [], |r| r.get(0)).unwrap();
         assert_eq!(imgs, 1);
         let (prod, kind): (i64, String) = c.query_row("SELECT i.product_id, o.kind FROM order_items i JOIN orders o ON o.id = i.order_id", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();

@@ -258,7 +258,6 @@ fn build() -> Registry {
             auto("artikel_no", "Artikel-Nr.", "AD-"),
             col("name", "Name", Title),
             formula("cover", "Bild", Image, COVER_PRODUCT),
-            col("old_nr", "Alte Nr.", Text),
             col("lead_time", "Lead Time", Select),
             col("progress", "Progress", Status),
             col("price", "Preis*", Money),
@@ -284,9 +283,6 @@ fn build() -> Registry {
             col("location", "Shop", Multi),
             col("date_of_upload", "Date of Upload", Date),
             col("label", "Label", Checkbox),
-            col("flag_export", "!export", Checkbox),
-            col("flag_sign", "!sign", Checkbox),
-            col("selency_ready", "Selency Ready?", Checkbox),
             col("description", "Beschreibung", Text),
             col("extra_info", "Extra-Info", Text),
             formula(
