@@ -49,8 +49,12 @@ impl Db {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let w = Connection::open(path).with_context(|| format!("open {}", path.display()))?;
+        let mut w = Connection::open(path).with_context(|| format!("open {}", path.display()))?;
         tune(&w)?;
+        // Two processes write this file (zwerk serve + zwerk-mcp). A deferred transaction that reads
+        // first and then writes cannot wait for the other writer (SQLITE_BUSY at once, busy_timeout
+        // does not apply); BEGIN IMMEDIATE takes the write lock up front and waits up to 5 s.
+        w.set_transaction_behavior(rusqlite::TransactionBehavior::Immediate);
         migrate(&w)?;
         let mut readers = Vec::new();
         for _ in 0..4 {
