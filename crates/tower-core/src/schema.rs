@@ -152,7 +152,7 @@ const TITLES: &[(&str, &str)] = &[
     ),
     (
         "order_items",
-        "COALESCE((SELECT p_.name FROM products p_ WHERE p_.id = {a}.product_id), 'Position ' || {a}.id)",
+        "COALESCE((SELECT p_.name FROM products p_ WHERE p_.id = {a}.product_id), {a}.name, 'Position ' || {a}.id)",
     ),
     ("parts", "{a}.name"),
     ("partners", "{a}.name"),
@@ -238,6 +238,12 @@ fn rel_ro(key: &'static str, label: &'static str, target: &'static str, ids_sql:
     }
 }
 
+/// Lead Time formula: Wiederholbar → 2-4 Wochen; no Bestand → Sold; Reserviert → Reserved; else Available.
+pub const LEAD_TIME: &str = "CASE WHEN t.repeatable THEN '2-4 Wochen' WHEN COALESCE(t.quantity, 0) <= 0 THEN 'Sold' WHEN t.reserved THEN 'Reserved' ELSE 'Available' END";
+
+/// First image of the product of Position `i` (live), the fallback when a Position has no photo snapshot.
+const COVER_ITEM_LIVE: &str = "SELECT f.sha256 || '.' || f.ext FROM product_images pi JOIN files f ON f.id = pi.file_id WHERE pi.product_id = i.product_id ORDER BY pi.position, pi.id LIMIT 1";
+
 const COVER_PRODUCT: &str = "SELECT f.sha256 || '.' || f.ext FROM product_images pi JOIN files f ON f.id = pi.file_id WHERE pi.product_id = t.id ORDER BY pi.position, pi.id LIMIT 1";
 
 fn build() -> Registry {
@@ -258,10 +264,15 @@ fn build() -> Registry {
             auto("artikel_no", "Artikel-Nr.", "AD-"),
             col("name", "Name", Title),
             formula("cover", "Bild", Image, COVER_PRODUCT),
-            col("lead_time", "Lead Time", Select),
+            // availability, derived (sale model 2026-11-03): same option names as the old Notion select,
+            // so saved views filter / sort / group on it unchanged. Never written; a sale only moves Bestand.
+            formula("lead_time", "Lead Time", Select, LEAD_TIME),
+            col("quantity", "Bestand", Number),
+            col("repeatable", "Wiederholbar", Checkbox),
+            col("own_make", "Eigenfertigung", Checkbox),
+            col("reserved", "Reserviert", Checkbox),
             col("progress", "Progress", Status),
             col("price", "Preis*", Money),
-            col("discount_price", "Discount Price", Money),
             col("ek", "EK", Money),
             col("uvp", "UVP", Money),
             col("compare_price", "Vergleichspreis", Money),
@@ -277,7 +288,6 @@ fn build() -> Registry {
             col("origin", "Origin", Select),
             col("state", "State", Multi),
             col("kind", "Produkt oder Dienstleistung", Multi),
-            col("quantity", "Quantity", Number),
             col("pieces_per_unit", "Pieces per Unit", Number),
             col("posted_to", "Posted To", Multi),
             col("location", "Shop", Multi),
@@ -333,7 +343,9 @@ fn build() -> Registry {
                 "cover",
                 "Bild",
                 Image,
-                "SELECT f.sha256 || '.' || f.ext FROM orders o JOIN order_items i ON i.order_id = o.id AND i.deleted_at IS NULL JOIN product_images pi ON pi.product_id = i.product_id JOIN files f ON f.id = pi.file_id WHERE o.client_id = t.id AND o.deleted_at IS NULL ORDER BY o.date IS NULL, o.date DESC, o.id DESC, i.id, pi.position, pi.id LIMIT 1",
+                &format!(
+                    "SELECT COALESCE(i.cover, ({COVER_ITEM_LIVE})) AS c FROM orders o JOIN order_items i ON i.order_id = o.id AND i.deleted_at IS NULL WHERE o.client_id = t.id AND o.deleted_at IS NULL AND COALESCE(i.cover, ({COVER_ITEM_LIVE})) IS NOT NULL ORDER BY o.date IS NULL, o.date DESC, o.id DESC, i.id LIMIT 1"
+                ),
             ),
             col("email", "E-Mail", Email),
             col("phone", "Telefon", Phone),
@@ -383,7 +395,8 @@ fn build() -> Registry {
                 "cover",
                 "Bild",
                 Image,
-                "SELECT f.sha256 || '.' || f.ext FROM order_items i JOIN product_images pi ON pi.product_id = i.product_id JOIN files f ON f.id = pi.file_id WHERE i.order_id = t.id AND i.deleted_at IS NULL ORDER BY i.id, pi.position, pi.id LIMIT 1",
+                // the first Position's photo snapshot (the product's first image at the time of sale)
+                &format!("SELECT COALESCE(i.cover, ({})) FROM order_items i WHERE i.order_id = t.id AND i.deleted_at IS NULL ORDER BY i.id LIMIT 1", COVER_ITEM_LIVE),
             ),
             rel_fk("client", "Kunde", "client_id", "clients"),
             col("date", "Datum", Date),
@@ -423,10 +436,15 @@ fn build() -> Registry {
                 "cover",
                 "Bild",
                 Image,
-                "SELECT f.sha256 || '.' || f.ext FROM product_images pi JOIN files f ON f.id = pi.file_id WHERE pi.product_id = t.product_id ORDER BY pi.position, pi.id LIMIT 1",
+                // the photo snapshotted at the sale; the product's current first image when there is none
+                &format!("COALESCE(t.cover, ({}))", COVER_ITEM_LIVE.replace("= i.product_id", "= t.product_id")),
             ),
             rel_fk("order", "Auftrag", "order_id", "orders"),
             rel_fk("product", "Produkt", "product_id", "products"),
+            // snapshot of what was sold (written by the sale, never by product edits)
+            formula("artikel_no", "AD-Nr. (Verkauf)", Text, "CASE WHEN t.artikel_no IS NOT NULL THEN 'AD-' || t.artikel_no END"),
+            col("name", "Name (Verkauf)", Text),
+            col("details", "Details", Text),
             col("quantity", "Menge", Number),
             col("list_price", "Listenpreis", Money),
             col("sale_price", "Verkaufspreis", Money),

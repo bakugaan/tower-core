@@ -728,16 +728,18 @@ mod tests {
         let c = Connection::open_in_memory().unwrap();
         migrate(&c).unwrap();
         let t = now();
-        for (name, progress, lead, price) in [
-            ("A", "Done", "Available", 100.0),
-            ("B", "Done", "Sold", 200.0),
-            ("C", "Done", "Available", 300.0),
-            ("D", "Not started", "Available", 400.0),
-            ("E", "Not started", "", 500.0),
+        // Lead Time is a formula: Available = Bestand > 0, Sold = Bestand 0, 2-4 Wochen = Wiederholbar
+        for (name, progress, qty, repeatable, reserved, price) in [
+            ("A", "Done", 1.0, 0, 0, 100.0),
+            ("B", "Done", 0.0, 0, 0, 200.0),
+            ("C", "Done", 2.0, 0, 0, 300.0),
+            ("D", "Not started", 1.0, 0, 0, 400.0),
+            ("E", "Not started", 0.0, 1, 0, 500.0),
+            ("F", "Not started", 1.0, 0, 1, 600.0),
         ] {
             c.execute(
-                "INSERT INTO products (name, progress, lead_time, price, created_at, updated_at) VALUES (?,?,NULLIF(?, ''),?,?,?)",
-                rusqlite::params![name, progress, lead, price, t, t],
+                "INSERT INTO products (name, progress, quantity, repeatable, reserved, price, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
+                rusqlite::params![name, progress, qty, repeatable, reserved, price, t, t],
             )
             .unwrap();
         }
@@ -799,7 +801,44 @@ mod tests {
             ("C".into(), Some("green".into())),
             ("D".into(), Some("red".into())),
             ("E".into(), Some("red".into())),
+            ("F".into(), Some("red".into())),
         ]);
+    }
+
+    #[test]
+    fn every_field_of_every_entity_compiles() {
+        // a broken formula SQL (e.g. a bad alias) only shows when the column is selected
+        let c = db();
+        for e in &registry().entities {
+            let cols: Vec<Value> = e.fields.iter().map(|f| json!({"field": f.key})).collect();
+            let cfg = cfg(json!({"columns": cols}));
+            let q = Query::new(e, &cfg, None).unwrap();
+            run(&c, &q, false).unwrap_or_else(|err| panic!("{}: {err:#}", e.key));
+        }
+    }
+
+    #[test]
+    fn formula_lead_time_filters_sorts_and_groups_like_a_stored_select() {
+        let c = db();
+        let names = |r: &Result_| r.rows.iter().map(|x| x.t.clone()).collect::<Vec<_>>();
+        let any = run_cfg(&c, json!({"columns": [{"field": "name"}], "sorts": [{"field": "name"}],
+            "filter": {"op": "and", "items": [{"field": "lead_time", "cmp": "is_any", "value": ["Available", "2-4 Wochen", "Reserved"]}]}}));
+        assert_eq!(names(&any), ["A", "C", "D", "E", "F"]);
+        let none = run_cfg(&c, json!({"columns": [{"field": "name"}], "sorts": [{"field": "name"}],
+            "filter": {"field": "lead_time", "cmp": "is_none", "value": ["Sold"]}}));
+        assert_eq!(names(&none), ["A", "C", "D", "E", "F"]);
+        // sort by option position (Available 0, 2-4 Wochen 1, Sold 2, Reserved 3)
+        let sorted = run_cfg(&c, json!({"columns": [{"field": "name"}], "sorts": [{"field": "lead_time"}, {"field": "name"}]}));
+        assert_eq!(names(&sorted), ["A", "C", "D", "E", "B", "F"]);
+        // board / group by the formula
+        let g = run_cfg(&c, json!({"columns": [{"field": "name"}], "group": {"field": "lead_time"}}));
+        let keys: Vec<(Value, usize)> = g.groups.iter().map(|x| (x.key.clone(), x.count)).collect();
+        assert_eq!(keys, vec![(json!("Available"), 3), (json!("2-4 Wochen"), 1), (json!("Sold"), 1), (json!("Reserved"), 1)]);
+        // read-only
+        let mut c = c;
+        let mut m = serde_json::Map::new();
+        m.insert("lead_time".into(), json!("Sold"));
+        assert!(crate::write::update(&mut c, "t", "products", 1, None, &m).is_err());
     }
 
     #[test]

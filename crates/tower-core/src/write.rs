@@ -35,7 +35,7 @@ fn audit(tx: &Connection, batch: i64, actor: &str, entity: &str, id: i64, action
     Ok(())
 }
 
-/// For composite actions (e.g. `sale::mark_sold`) that write rows outside `create_in`/`update_in`.
+/// For composite actions (e.g. `sale::sell`) that write rows outside `create_in`/`update_in`.
 #[allow(clippy::too_many_arguments)]
 pub fn audit_pub(tx: &Connection, batch: i64, actor: &str, entity: &str, id: i64, action: &str, field: Option<&str>, old: &Value, new: &Value) -> Result<()> {
     audit(tx, batch, actor, entity, id, action, field, old, new)
@@ -185,9 +185,100 @@ fn bump(tx: &Connection, e: &Entity, id: i64) -> Result<i64> {
     current_version(tx, e, id)
 }
 
+// ── stock follows the Auftrag (sale model) ──────────────────────────────────
+// Bestand (products.quantity) = units on hand. A live Position holds `quantity` units of its product; the stock
+// moves only when a Position's "live" state (or its product / quantity) changes, computed before and after the
+// write, in the same batch. Wiederholbar products are not tracked. Undo replays the audited Bestand entries
+// itself, so it never runs these hooks (no double counting).
+
+/// Positionen whose live state a change to row `ekey #id` can flip.
+fn stock_items(tx: &Connection, ekey: &str, id: i64) -> Result<Vec<i64>> {
+    Ok(match ekey {
+        "orders" => {
+            let mut st = tx.prepare_cached("SELECT id FROM order_items WHERE order_id = ?")?;
+            st.query_map([id], |r| r.get::<_, i64>(0))?.collect::<rusqlite::Result<Vec<_>>>()?
+        }
+        "order_items" => vec![id],
+        _ => vec![],
+    })
+}
+
+/// Is this Position live — not trashed, its Auftrag not trashed and not Canceled? Returns (product, units) when it is.
+pub fn live_position(tx: &Connection, item: i64) -> Result<Option<(i64, f64)>> {
+    Ok(tx
+        .query_row(
+            "SELECT i.product_id, COALESCE(i.quantity, 1) FROM order_items i LEFT JOIN orders o ON o.id = i.order_id
+             WHERE i.id = ? AND i.deleted_at IS NULL AND i.product_id IS NOT NULL
+               AND (i.order_id IS NULL OR (o.deleted_at IS NULL AND COALESCE(o.status, '') <> 'Canceled'))",
+            [item],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?)),
+        )
+        .optional()?)
+}
+
+/// Units held per product by the live Positionen among `items`.
+fn held(tx: &Connection, items: &[i64]) -> Result<std::collections::BTreeMap<i64, f64>> {
+    let mut m = std::collections::BTreeMap::new();
+    for i in items {
+        if let Some((p, q)) = live_position(tx, *i)? {
+            *m.entry(p).or_insert(0.0) += q;
+        }
+    }
+    Ok(m)
+}
+
+/// Move Bestand by the difference of held units before/after a write (units no longer held go back to stock).
+/// Never below 0; Wiederholbar products are skipped.
+fn settle(tx: &Transaction, batch: i64, actor: &str, before: &std::collections::BTreeMap<i64, f64>, after: &std::collections::BTreeMap<i64, f64>) -> Result<()> {
+    let mut pids: Vec<i64> = before.keys().chain(after.keys()).copied().collect();
+    pids.sort();
+    pids.dedup();
+    for pid in pids {
+        let diff = before.get(&pid).copied().unwrap_or(0.0) - after.get(&pid).copied().unwrap_or(0.0);
+        if diff == 0.0 {
+            continue;
+        }
+        let row: Option<(bool, Option<f64>)> = tx.query_row("SELECT repeatable, quantity FROM products WHERE id = ?", [pid], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+        let Some((repeatable, qty)) = row else { continue };
+        if repeatable {
+            continue;
+        }
+        let new = qty.unwrap_or(0.0) + diff;
+        if new < 0.0 {
+            let no: Option<i64> = tx.query_row("SELECT artikel_no FROM products WHERE id = ?", [pid], |r| r.get(0))?;
+            bail!("Bestand reicht nicht: AD-{} hat {} Stück, gebraucht {} — erst Bestand korrigieren", no.unwrap_or(pid), qty.unwrap_or(0.0), -diff);
+        }
+        let mut m = serde_json::Map::new();
+        m.insert("quantity".into(), json!(new));
+        update_cells(tx, batch, actor, "products", pid, None, &m)?;
+    }
+    Ok(())
+}
+
+fn moves_stock(ekey: &str, changes: &serde_json::Map<String, Value>) -> bool {
+    match ekey {
+        "orders" => changes.contains_key("status"),
+        "order_items" => ["product", "quantity", "order"].iter().any(|k| changes.contains_key(*k)),
+        _ => false,
+    }
+}
+
 /// Field-level changes on one row. `expected` = the version the client last saw (None = no check).
-/// `changes` keys are field keys, plus `_note` for the Markdown body.
+/// `changes` keys are field keys, plus `_note` for the Markdown body. Adjusts Bestand when a Position's live
+/// state changes (Auftrag status ↔ Canceled, Position product / quantity / Auftrag).
 pub fn update_in(tx: &Transaction, batch: i64, actor: &str, ekey: &str, id: i64, expected: Option<i64>, changes: &serde_json::Map<String, Value>) -> Result<i64> {
+    let items = if moves_stock(ekey, changes) { stock_items(tx, ekey, id)? } else { vec![] };
+    let before = held(tx, &items)?;
+    let v = update_cells(tx, batch, actor, ekey, id, expected, changes)?;
+    if !items.is_empty() {
+        let after = held(tx, &items)?;
+        settle(tx, batch, actor, &before, &after)?;
+    }
+    Ok(v)
+}
+
+/// `update_in` without the stock hook (undo replays audited Bestand changes itself).
+fn update_cells(tx: &Transaction, batch: i64, actor: &str, ekey: &str, id: i64, expected: Option<i64>, changes: &serde_json::Map<String, Value>) -> Result<i64> {
     let e = entity(ekey)?;
     let cur = current_version(tx, e, id)?;
     if let Some(x) = expected {
@@ -238,6 +329,16 @@ pub fn bulk_update(c: &mut Connection, actor: &str, ekey: &str, ids: &[i64], cha
 }
 
 pub fn create_in(tx: &Transaction, batch: i64, actor: &str, ekey: &str, values: &serde_json::Map<String, Value>) -> Result<i64> {
+    create_row(tx, batch, actor, ekey, values, true)
+}
+
+/// Create a row recording a past sale (Prüfliste "Auftrag anlegen"): its units left the stock long ago, so a new
+/// Position does not take Bestand.
+pub fn create_in_history(tx: &Transaction, batch: i64, actor: &str, ekey: &str, values: &serde_json::Map<String, Value>) -> Result<i64> {
+    create_row(tx, batch, actor, ekey, values, false)
+}
+
+fn create_row(tx: &Transaction, batch: i64, actor: &str, ekey: &str, values: &serde_json::Map<String, Value>, stock: bool) -> Result<i64> {
     let e = entity(ekey)?;
     let ts = now();
     tx.execute(&format!("INSERT INTO {} (created_at, updated_at) VALUES (?, ?)", e.table), params![ts, ts])?;
@@ -261,6 +362,11 @@ pub fn create_in(tx: &Transaction, batch: i64, actor: &str, ekey: &str, values: 
         }
         let f = e.field(k).ok_or_else(|| anyhow!("unknown field {k}"))?;
         write_cell(tx, e, f, id, v)?;
+    }
+    if ekey == "order_items" && stock {
+        // a new live Position takes its units from Bestand
+        let after = held(tx, &[id])?;
+        settle(tx, batch, actor, &Default::default(), &after)?;
     }
     Ok(id)
 }
@@ -286,9 +392,14 @@ pub fn set_trashed(c: &mut Connection, actor: &str, ekey: &str, ids: &[i64], tra
         if old.is_some() == trashed {
             continue;
         }
+        let items = stock_items(&tx, ekey, *id)?;
+        let before = held(&tx, &items)?;
         tx.execute(&format!("UPDATE {} SET deleted_at = ? WHERE id = ?", e.table), params![new, id])?;
         bump(&tx, e, *id)?;
         audit(&tx, batch, actor, ekey, *id, if trashed { "delete" } else { "restore" }, None, &json!(old), &json!(new))?;
+        // trashing a Position / Auftrag gives its units back, restoring takes them again
+        let after = held(&tx, &items)?;
+        settle(&tx, batch, actor, &before, &after)?;
     }
     tx.commit()?;
     Ok(batch)
@@ -316,7 +427,8 @@ pub fn undo(c: &mut Connection, actor: &str, batch: i64) -> Result<Vec<(String, 
             "update" => {
                 let mut m = serde_json::Map::new();
                 m.insert(field.unwrap_or_default(), old);
-                update_in(&tx, ub, actor, &ekey, id, None, &m)?;
+                // no stock hook: the batch's own Bestand entries are replayed too
+                update_cells(&tx, ub, actor, &ekey, id, None, &m)?;
             }
             "create" | "restore" => {
                 tx.execute(&format!("UPDATE {} SET deleted_at = ? WHERE id = ?", e.table), params![now(), id])?;
