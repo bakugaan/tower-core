@@ -354,6 +354,16 @@ fn create_row(tx: &Transaction, batch: i64, actor: &str, ekey: &str, values: &se
     if ekey == "orders" && !values.contains_key("origin") {
         tx.execute("UPDATE orders SET origin = 'manuell' WHERE id = ?", [id])?;
     }
+    // New-product defaults (the Notion "new entry" template, 2026-11-04): Progress New Product, Produkt oder
+    // Dienstleistung = Produkt, Pieces per Unit 1, Bestand 1. Only for fields the caller did not give.
+    // Lead Time / Date of Sale / Kunde / Lieferstatus of the Notion template are derived here, not set.
+    let mut values = values.clone();
+    if ekey == "products" {
+        for (k, v) in [("progress", json!("New Product")), ("kind", json!(["Produkt"])), ("pieces_per_unit", json!(1)), ("quantity", json!(1))] {
+            values.entry(k).or_insert(v);
+        }
+    }
+    let values = &values;
     audit(tx, batch, actor, ekey, id, "create", None, &Value::Null, &json!(values))?;
     for (k, v) in values {
         if k == "_note" {

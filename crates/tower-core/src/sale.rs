@@ -401,3 +401,24 @@ mod tests {
         assert_eq!((stock(&c, 1), stock(&c, 3)), (1.0, 3.0));
     }
 }
+
+#[cfg(test)]
+mod new_product_defaults {
+    use rusqlite::Connection;
+    use serde_json::json;
+
+    #[test]
+    fn new_product_gets_notion_template_defaults_unless_given() {
+        let mut c = Connection::open_in_memory().unwrap();
+        crate::migrate(&c).unwrap();
+        let v = json!({"name": "Test"}).as_object().cloned().unwrap();
+        let (id, _) = crate::write::create(&mut c, "t", "products", &v).unwrap();
+        let (p, k, ppu, q): (String, String, f64, f64) =
+            c.query_row("SELECT progress, kind, pieces_per_unit, quantity FROM products WHERE id = ?", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap();
+        assert_eq!((p.as_str(), k.as_str(), ppu, q), ("New Product", "[\"Produkt\"]", 1.0, 1.0));
+        let v = json!({"name": "X", "quantity": 0, "kind": ["Neubau"]}).as_object().cloned().unwrap();
+        let (id, _) = crate::write::create(&mut c, "t", "products", &v).unwrap();
+        let (k, q): (String, f64) = c.query_row("SELECT kind, quantity FROM products WHERE id = ?", [id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!((k.as_str(), q), ("[\"Neubau\"]", 0.0));
+    }
+}
