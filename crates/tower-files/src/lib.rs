@@ -72,6 +72,38 @@ impl Store {
         Ok(Stored { id: c.last_insert_rowid(), sha, ext: ext.to_string(), new: true })
     }
 
+    /// Store a document as-is (no HEIC/RAW conversion, dedup by hash). The extension comes from the content when
+    /// recognised, else from the file name (docx, xlsx, txt, …). Images still get thumbnails.
+    pub fn put_document(&self, c: &Connection, bytes: &[u8], orig_name: Option<&str>) -> Result<Stored> {
+        anyhow::ensure!(!bytes.is_empty(), "empty file (0 bytes)");
+        let sha = hex::encode(Sha256::digest(bytes));
+        if let Some((id, ext)) = c
+            .query_row("SELECT id, ext FROM files WHERE sha256 = ?", [&sha], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+            .optional()?
+        {
+            return Ok(Stored { id, sha, ext, new: false });
+        }
+        let sniffed = sniff(bytes).0;
+        let ext = if sniffed != "bin" {
+            sniffed.to_string()
+        } else {
+            orig_name
+                .and_then(|n| n.rsplit_once('.'))
+                .map(|(_, e)| e.to_ascii_lowercase())
+                .filter(|e| !e.is_empty() && e.len() <= 8 && e.bytes().all(|b| b.is_ascii_alphanumeric()))
+                .unwrap_or_else(|| "bin".into())
+        };
+        let path = self.original_path(&sha, &ext);
+        std::fs::create_dir_all(path.parent().unwrap())?;
+        std::fs::write(&path, bytes).with_context(|| format!("write {}", path.display()))?;
+        let (w, h) = if matches!(ext.as_str(), "jpg" | "png" | "gif" | "webp") { self.make_thumbs(&sha, bytes).unwrap_or((None, None)) } else { (None, None) };
+        c.execute(
+            "INSERT INTO files (sha256, ext, mime, bytes, width, height, orig_name, source_url_key, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+            params![sha, ext, mime_for(&ext), bytes.len() as i64, w, h, orig_name, Option::<&str>::None, zwerk_core::now()],
+        )?;
+        Ok(Stored { id: c.last_insert_rowid(), sha, ext, new: true })
+    }
+
     /// Decode + downscale. Returns original dimensions. Non-images (PDF, HEIC) get no thumbnail.
     pub fn make_thumbs(&self, sha: &str, bytes: &[u8]) -> Result<(Option<i64>, Option<i64>)> {
         // apply the EXIF orientation (phone photos are stored sideways + a rotate flag; thumbnails
@@ -107,16 +139,37 @@ impl Store {
             }
         }
         let p = self.original_path(sha, ext);
-        let mime = match ext {
-            "jpg" => "image/jpeg",
-            "png" => "image/png",
-            "gif" => "image/gif",
-            "webp" => "image/webp",
-            "pdf" => "application/pdf",
-            "heic" => "image/heic",
-            _ => "application/octet-stream",
-        };
-        p.exists().then_some((p, mime))
+        p.exists().then_some((p, mime_for(ext)))
+    }
+}
+
+/// Content type for a stored extension. Script-capable types (html, svg, xml) stay octet-stream on purpose.
+pub fn mime_for(ext: &str) -> &'static str {
+    match ext {
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "heic" => "image/heic",
+        "pdf" => "application/pdf",
+        "txt" | "md" => "text/plain; charset=utf-8",
+        "csv" => "text/csv; charset=utf-8",
+        "rtf" => "application/rtf",
+        "doc" => "application/msword",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xls" => "application/vnd.ms-excel",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "ppt" => "application/vnd.ms-powerpoint",
+        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "odt" => "application/vnd.oasis.opendocument.text",
+        "ods" => "application/vnd.oasis.opendocument.spreadsheet",
+        "odp" => "application/vnd.oasis.opendocument.presentation",
+        "zip" => "application/zip",
+        "eml" => "message/rfc822",
+        "mp4" => "video/mp4",
+        "mov" => "video/quicktime",
+        "mp3" => "audio/mpeg",
+        _ => "application/octet-stream",
     }
 }
 
