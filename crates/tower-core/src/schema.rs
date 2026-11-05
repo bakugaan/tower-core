@@ -61,6 +61,8 @@ pub struct Field {
     pub computed: bool,
     /// For computed list values shown as options (e.g. activity statuses): the option source field.
     pub options_from: Option<(&'static str, &'static str)>,
+    /// Detail-page section the field is shown in (collapsed by default); None = main property list.
+    pub group: Option<&'static str>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -118,7 +120,14 @@ fn col(key: &'static str, label: &'static str, kind: Kind) -> Field {
         editable,
         computed: false,
         options_from: None,
+        group: None,
     }
+}
+
+/// Put a field into a collapsed detail-page section.
+fn grouped(group: &'static str, mut f: Field) -> Field {
+    f.group = Some(group);
+    f
 }
 
 fn auto(key: &'static str, label: &'static str, prefix: &'static str) -> Field {
@@ -140,6 +149,7 @@ fn formula(key: &'static str, label: &'static str, kind: Kind, expr: &str) -> Fi
         editable: false,
         computed: true,
         options_from: None,
+        group: None,
     }
 }
 
@@ -197,6 +207,7 @@ fn rel_fk(key: &'static str, label: &'static str, col_: &'static str, target: &'
         editable: true,
         computed: false,
         options_from: None,
+        group: None,
     }
 }
 
@@ -219,6 +230,7 @@ fn rel_join(
         editable: true,
         computed: false,
         options_from: None,
+        group: None,
     }
 }
 
@@ -235,6 +247,7 @@ fn rel_ro(key: &'static str, label: &'static str, target: &'static str, ids_sql:
         editable: false,
         computed: true,
         options_from: None,
+        group: None,
     }
 }
 
@@ -245,6 +258,9 @@ pub const LEAD_TIME: &str = "CASE WHEN t.repeatable THEN '2-4 Wochen' WHEN COALE
 const COVER_ITEM_LIVE: &str = "SELECT f.sha256 || '.' || f.ext FROM product_images pi JOIN files f ON f.id = pi.file_id WHERE pi.product_id = i.product_id ORDER BY pi.position, pi.id LIMIT 1";
 
 const COVER_PRODUCT: &str = "SELECT f.sha256 || '.' || f.ext FROM product_images pi JOIN files f ON f.id = pi.file_id WHERE pi.product_id = t.id ORDER BY pi.position, pi.id LIMIT 1";
+
+/// Detail-page section of the mapping/SEO texts.
+const SEO: &str = "SEO & Übersetzung";
 
 fn build() -> Registry {
     use Kind::*;
@@ -295,6 +311,12 @@ fn build() -> Registry {
             col("label", "Label", Checkbox),
             col("description", "Beschreibung", Text),
             col("extra_info", "Extra-Info", Text),
+            // mapping fields (migration 009): written by the enrich pipeline, shown in a collapsed section
+            grouped(SEO, col("meta_description", "Meta Description", Text)),
+            grouped(SEO, col("title_en", "Title EN", Text)),
+            grouped(SEO, col("description_en", "Description EN", Text)),
+            grouped(SEO, col("meta_description_en", "Meta Description EN", Text)),
+            grouped(SEO, col("material_en", "Material EN", Text)),
             formula(
                 "date_of_sale",
                 "Date of Sale",

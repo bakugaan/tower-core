@@ -23,6 +23,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("006_clients_gallery_default", include_str!("../migrations/006_clients_gallery_default.sql")),
     ("007_documents", include_str!("../migrations/007_documents.sql")),
     ("008_sale_model", include_str!("../migrations/008_sale_model.sql")),
+    ("009_mapping_fields", include_str!("../migrations/009_mapping_fields.sql")),
 ];
 const SEED_OPTIONS: &str = include_str!("seed_options.json");
 
