@@ -168,7 +168,8 @@ const TITLES: &[(&str, &str)] = &[
     ("clients", "{a}.name"),
     (
         "orders",
-        "COALESCE((SELECT group_concat(p_.name, ' + ') FROM order_items i_ JOIN products p_ ON p_.id = i_.product_id WHERE i_.order_id = {a}.id AND i_.deleted_at IS NULL), 'Auftrag OR-' || {a}.order_no)",
+        // the external order number (Externe Ref., e.g. Pamono ORD…) leads the title: "ORD1149284 | Schreibtisch"
+        "COALESCE(NULLIF(TRIM({a}.external_ref), '') || ' | ', '') || COALESCE((SELECT group_concat(p_.name, ' + ') FROM order_items i_ JOIN products p_ ON p_.id = i_.product_id WHERE i_.order_id = {a}.id AND i_.deleted_at IS NULL), 'Auftrag OR-' || {a}.order_no)",
     ),
     (
         "order_items",
