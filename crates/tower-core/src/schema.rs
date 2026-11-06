@@ -63,6 +63,8 @@ pub struct Field {
     pub options_from: Option<(&'static str, &'static str)>,
     /// Detail-page section the field is shown in (collapsed by default); None = main property list.
     pub group: Option<&'static str>,
+    /// Leading icon for the most-used fields (detail list, table header, field pickers); None = label only.
+    pub icon: Option<&'static str>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -121,12 +123,19 @@ fn col(key: &'static str, label: &'static str, kind: Kind) -> Field {
         computed: false,
         options_from: None,
         group: None,
+        icon: None,
     }
 }
 
 /// Put a field into a collapsed detail-page section.
 fn grouped(group: &'static str, mut f: Field) -> Field {
     f.group = Some(group);
+    f
+}
+
+/// Give a field a leading icon (the handful of fields looked up daily).
+fn ic(icon: &'static str, mut f: Field) -> Field {
+    f.icon = Some(icon);
     f
 }
 
@@ -150,6 +159,7 @@ fn formula(key: &'static str, label: &'static str, kind: Kind, expr: &str) -> Fi
         computed: true,
         options_from: None,
         group: None,
+        icon: None,
     }
 }
 
@@ -208,6 +218,7 @@ fn rel_fk(key: &'static str, label: &'static str, col_: &'static str, target: &'
         computed: false,
         options_from: None,
         group: None,
+        icon: None,
     }
 }
 
@@ -231,6 +242,7 @@ fn rel_join(
         computed: false,
         options_from: None,
         group: None,
+        icon: None,
     }
 }
 
@@ -248,6 +260,7 @@ fn rel_ro(key: &'static str, label: &'static str, target: &'static str, ids_sql:
         computed: true,
         options_from: None,
         group: None,
+        icon: None,
     }
 }
 
@@ -282,21 +295,22 @@ fn build() -> Registry {
             formula("cover", "Bild", Image, COVER_PRODUCT),
             // availability, derived (sale model 2026-11-03): same option names as the old Notion select,
             // so saved views filter / sort / group on it unchanged. Never written; a sale only moves Bestand.
-            formula("lead_time", "Lead Time", Select, LEAD_TIME),
-            col("quantity", "Bestand", Number),
+            // icons: the 8 fields looked up daily (availability, stock, workflow, price, size, weight, material, category)
+            ic("🚦", formula("lead_time", "Lead Time", Select, LEAD_TIME)),
+            ic("📦", col("quantity", "Bestand", Number)),
             col("repeatable", "Wiederholbar", Checkbox),
             col("own_make", "Eigenfertigung", Checkbox),
             col("reserved", "Reserviert", Checkbox),
-            col("progress", "Progress", Status),
-            col("price", "Preis*", Money),
+            ic("🔄", col("progress", "Progress", Status)),
+            ic("💶", col("price", "Preis*", Money)),
             col("ek", "EK", Money),
             col("uvp", "UVP", Money),
             col("compare_price", "Vergleichspreis", Money),
             formula("margin", "Marge", Money, "CASE WHEN t.price IS NOT NULL AND t.ek IS NOT NULL THEN t.price - t.ek END"),
-            col("dimensions", "Maße (WxDxH)", Text),
-            col("material", "Material", Text),
-            col("weight_kg", "Gewicht (kg) ≈", Number),
-            col("category", "Category", Select),
+            ic("📐", col("dimensions", "Maße (WxDxH)", Text)),
+            ic("🪵", col("material", "Material", Text)),
+            ic("⚖", col("weight_kg", "Gewicht (kg) ≈", Number)),
+            ic("🗂", col("category", "Category", Select)),
             col("style", "Style", Multi),
             col("color", "Color", Select),
             col("designer", "Designer", Select),
