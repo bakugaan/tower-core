@@ -389,6 +389,47 @@ pub fn create(c: &mut Connection, actor: &str, ekey: &str, values: &serde_json::
     Ok((id, batch))
 }
 
+/// Retire a select/multi option: strip it from every row that carries it (trashed rows included, one batch =
+/// one undo step; undo re-creates the option through `write_cell`) and delete it from `prop_options`.
+/// `dry` only counts the rows. Status options are workflow states and cannot be retired here.
+pub fn delete_option(c: &mut Connection, actor: &str, ekey: &str, fkey: &str, name: &str, dry: bool) -> Result<(usize, Option<i64>)> {
+    let e = entity(ekey)?;
+    let f = e.field(fkey).ok_or_else(|| anyhow!("unknown field {fkey}"))?;
+    let col = f.col.ok_or_else(|| anyhow!("field {fkey} is read-only"))?;
+    let filter = match f.kind {
+        Kind::Multi => format!("EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid({col}) THEN {col} ELSE '[]' END) WHERE value = ?1)"),
+        Kind::Select => format!("{col} = ?1"),
+        _ => return Err(anyhow!("only select / multi-select options can be deleted")),
+    };
+    let tx = c.transaction()?;
+    let ids: Vec<i64> = {
+        let mut st = tx.prepare(&format!("SELECT id FROM {} WHERE {filter}", e.table))?;
+        let rows = st.query_map([name], |r| r.get(0))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    if dry {
+        return Ok((ids.len(), None));
+    }
+    let batch = if ids.is_empty() {
+        None
+    } else {
+        let b = new_batch(&tx, actor, &format!("delete option {ekey}.{fkey} \"{name}\""))?;
+        for id in &ids {
+            let mut ch = serde_json::Map::new();
+            let new = match read_cell(&tx, e, f, *id)? {
+                Value::Array(a) => json!(a.into_iter().filter(|x| x.as_str() != Some(name)).collect::<Vec<_>>()),
+                _ => Value::Null,
+            };
+            ch.insert(fkey.to_string(), new);
+            update_in(&tx, b, actor, ekey, *id, None, &ch)?;
+        }
+        Some(b)
+    };
+    tx.execute("DELETE FROM prop_options WHERE entity = ? AND field = ? AND name = ?", params![ekey, fkey, name])?;
+    tx.commit()?;
+    Ok((ids.len(), batch))
+}
+
 /// Move rows to the trash (soft delete) or restore them.
 pub fn set_trashed(c: &mut Connection, actor: &str, ekey: &str, ids: &[i64], trashed: bool) -> Result<i64> {
     let e = entity(ekey)?;
