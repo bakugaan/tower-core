@@ -424,13 +424,13 @@ pub fn undo(c: &mut Connection, actor: &str, batch: i64) -> Result<Vec<(String, 
         Some(1) => bail!("already undone"),
         _ => {}
     }
-    let entries: Vec<(String, i64, String, Option<String>, String)> = {
-        let mut st = tx.prepare("SELECT entity, row_id, action, field, old FROM audit_log WHERE batch_id = ? ORDER BY id DESC")?;
-        st.query_map([batch], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?.collect::<rusqlite::Result<_>>()?
+    let entries: Vec<(String, i64, String, Option<String>, String, String)> = {
+        let mut st = tx.prepare("SELECT entity, row_id, action, field, old, new FROM audit_log WHERE batch_id = ? ORDER BY id DESC")?;
+        st.query_map([batch], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?.collect::<rusqlite::Result<_>>()?
     };
     let ub = new_batch(&tx, actor, &format!("undo #{batch}"))?;
     let mut touched = Vec::new();
-    for (ekey, id, action, field, old) in entries {
+    for (ekey, id, action, field, old, new) in entries {
         let e = entity(&ekey)?;
         let old: Value = serde_json::from_str(&old).unwrap_or(Value::Null);
         match action.as_str() {
@@ -439,6 +439,27 @@ pub fn undo(c: &mut Connection, actor: &str, batch: i64) -> Result<Vec<(String, 
                 m.insert(field.unwrap_or_default(), old);
                 // no stock hook: the batch's own Bestand entries are replayed too
                 update_cells(&tx, ub, actor, &ekey, id, None, &m)?;
+            }
+            "document" => {
+                // a document add (audit old is 'null', new = name) soft-deletes the newest matching row;
+                // a document delete (audit old = name, new = '"delete"') un-deletes it.
+                let newv: Value = serde_json::from_str(&new).unwrap_or(Value::Null);
+                let added = old.is_null();
+                let dname = if added { newv.as_str().unwrap_or_default() } else { old.as_str().unwrap_or_default() };
+                let ts_val: SqlValue = if added { SqlValue::Text(now()) } else { SqlValue::Null };
+                let changed = tx.execute(
+                    &format!(
+                        "UPDATE documents SET deleted_at = ? WHERE id = (SELECT MAX(id) FROM documents \
+                         WHERE entity = ? AND row_id = ? AND name = ? AND deleted_at IS {})",
+                        if added { "NULL" } else { "NOT NULL" }
+                    ),
+                    params![ts_val, ekey, id, dname],
+                )?;
+                if changed == 0 {
+                    continue; // the document row is gone or was already reverted meanwhile
+                }
+                bump(&tx, e, id)?;
+                audit(&tx, ub, actor, &ekey, id, "document", None, &old, &newv)?;
             }
             "create" | "restore" => {
                 tx.execute(&format!("UPDATE {} SET deleted_at = ? WHERE id = ?", e.table), params![now(), id])?;
