@@ -430,6 +430,28 @@ pub fn delete_option(c: &mut Connection, actor: &str, ekey: &str, fkey: &str, na
     Ok((ids.len(), batch))
 }
 
+/// Reorder a select / multi / status field's options: `names` first in the given order, any option not named
+/// keeps its relative order after them. Unknown names are ignored.
+pub fn reorder_options(c: &mut Connection, ekey: &str, fkey: &str, names: &[String]) -> Result<()> {
+    let tx = c.transaction()?;
+    let cur: Vec<String> = {
+        let mut st = tx.prepare("SELECT name FROM prop_options WHERE entity = ? AND field = ? ORDER BY position, name")?;
+        let rows = st.query_map([ekey, fkey], |r| r.get(0))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    if cur.is_empty() {
+        bail!("{ekey}.{fkey} has no options");
+    }
+    let mut order: Vec<&String> = names.iter().filter(|n| cur.contains(n)).collect();
+    order.dedup();
+    order.extend(cur.iter().filter(|n| !names.contains(n)));
+    for (i, n) in order.iter().enumerate() {
+        tx.execute("UPDATE prop_options SET position = ? WHERE entity = ? AND field = ? AND name = ?", params![i as i64, ekey, fkey, n])?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
 /// Move rows to the trash (soft delete) or restore them.
 pub fn set_trashed(c: &mut Connection, actor: &str, ekey: &str, ids: &[i64], trashed: bool) -> Result<i64> {
     let e = entity(ekey)?;
@@ -519,4 +541,23 @@ pub fn undo(c: &mut Connection, actor: &str, batch: i64) -> Result<Vec<(String, 
     tx.execute("UPDATE batches SET undone = 1 WHERE id = ?", [batch])?;
     tx.commit()?;
     Ok(touched)
+}
+
+#[cfg(test)]
+mod option_order_tests {
+    use super::*;
+
+    #[test]
+    fn reorder_options_moves_named_first_and_keeps_the_rest() {
+        let mut c = Connection::open_in_memory().unwrap();
+        crate::migrate(&c).unwrap();
+        for (i, n) in ["A", "B", "C", "D"].iter().enumerate() {
+            c.execute("INSERT INTO prop_options (entity, field, name, position) VALUES ('products', 'zz_test', ?, ?)", params![n, i as i64]).unwrap();
+        }
+        reorder_options(&mut c, "products", "zz_test", &["C".into(), "A".into(), "X".into()]).unwrap();
+        let names: Vec<String> = c.prepare("SELECT name FROM prop_options WHERE entity='products' AND field='zz_test' ORDER BY position").unwrap()
+            .query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
+        assert_eq!(names, ["C", "A", "B", "D"]);
+        assert!(reorder_options(&mut c, "products", "nope", &[]).is_err());
+    }
 }
