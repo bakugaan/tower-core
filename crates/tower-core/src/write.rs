@@ -543,6 +543,25 @@ pub fn undo(c: &mut Connection, actor: &str, batch: i64) -> Result<Vec<(String, 
     Ok(touched)
 }
 
+/// Attach an already-stored file (`file_id`) as a Dokument on `entity #id`: documents row (position = next),
+/// audit row (action `document`, old 'null', new = json name), version bump — inside the caller's `tx`/`batch`.
+/// The server's document upload and the Mapping print jobs share this. Returns the new `documents.id`.
+pub fn add_document(tx: &rusqlite::Transaction, batch: i64, actor: &str, entity: &str, id: i64, file_id: i64, name: &str) -> anyhow::Result<i64> {
+    let table = registry().get(entity).ok_or_else(|| anyhow!("unknown entity {entity}"))?.table;
+    tx.execute(
+        "INSERT INTO documents (entity, row_id, file_id, name, position, created_at, created_by) \
+         VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM documents WHERE entity = ? AND row_id = ?), ?, ?)",
+        params![entity, id, file_id, name, entity, id, now(), actor],
+    )?;
+    let doc = tx.last_insert_rowid();
+    tx.execute(
+        "INSERT INTO audit_log (batch_id, ts, actor, entity, row_id, action, field, old, new) VALUES (?,?,?,?,?,'document','_documents','null',?)",
+        params![batch, now(), actor, entity, id, json!(name).to_string()],
+    )?;
+    tx.execute(&format!("UPDATE {table} SET version = version + 1, updated_at = ? WHERE id = ?"), params![now(), id])?;
+    Ok(doc)
+}
+
 #[cfg(test)]
 mod option_order_tests {
     use super::*;
