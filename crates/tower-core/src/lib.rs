@@ -14,16 +14,28 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub use schema::{Entity, Field, Kind, registry};
 
-const MIGRATIONS: &[(&str, &str)] = &[
-    ("001_init", include_str!("../migrations/001_init.sql")),
-    ("002_drop_upload_durations", include_str!("../migrations/002_drop_upload_durations.sql")),
-    ("003_drop_shipping_explainer_image", include_str!("../migrations/003_drop_shipping_explainer_image.sql")),
-    ("004_default_views_order", include_str!("../migrations/004_default_views_order.sql")),
-    ("005_drop_retired_product_props", include_str!("../migrations/005_drop_retired_product_props.sql")),
-    ("006_clients_gallery_default", include_str!("../migrations/006_clients_gallery_default.sql")),
-    ("007_documents", include_str!("../migrations/007_documents.sql")),
-    ("008_sale_model", include_str!("../migrations/008_sale_model.sql")),
-    ("009_mapping_fields", include_str!("../migrations/009_mapping_fields.sql")),
+/// One schema migration of a module: applied once, recorded in `_migrations(module, name)`.
+/// Module crates ship their own `migrations/` dir and list it with `include_str!`; the runner is shared.
+#[derive(Clone, Copy, Debug)]
+pub struct Migration {
+    pub name: &'static str,
+    pub sql: &'static str,
+}
+
+/// Module id of zwerk-core's own migrations (001–009 predate namespacing and were renamed to it).
+pub const CORE: &str = "core";
+
+/// zwerk-core's migrations (module `core`). Order matters; names never change once released.
+pub const MIGRATIONS: &[Migration] = &[
+    Migration { name: "001_init", sql: include_str!("../migrations/001_init.sql") },
+    Migration { name: "002_drop_upload_durations", sql: include_str!("../migrations/002_drop_upload_durations.sql") },
+    Migration { name: "003_drop_shipping_explainer_image", sql: include_str!("../migrations/003_drop_shipping_explainer_image.sql") },
+    Migration { name: "004_default_views_order", sql: include_str!("../migrations/004_default_views_order.sql") },
+    Migration { name: "005_drop_retired_product_props", sql: include_str!("../migrations/005_drop_retired_product_props.sql") },
+    Migration { name: "006_clients_gallery_default", sql: include_str!("../migrations/006_clients_gallery_default.sql") },
+    Migration { name: "007_documents", sql: include_str!("../migrations/007_documents.sql") },
+    Migration { name: "008_sale_model", sql: include_str!("../migrations/008_sale_model.sql") },
+    Migration { name: "009_mapping_fields", sql: include_str!("../migrations/009_mapping_fields.sql") },
 ];
 const SEED_OPTIONS: &str = include_str!("seed_options.json");
 
@@ -83,16 +95,50 @@ impl Db {
     }
 }
 
+/// Core schema: namespaced `_migrations`, core migrations, seed options. Modules run theirs afterwards
+/// with [`migrate_module`].
 pub fn migrate(c: &Connection) -> Result<()> {
-    c.execute_batch("CREATE TABLE IF NOT EXISTS _migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)")?;
-    for (name, sql) in MIGRATIONS {
-        let done: bool = c.query_row("SELECT COUNT(*) > 0 FROM _migrations WHERE name = ?", [name], |r| r.get(0))?;
+    ensure_migrations_table(c)?;
+    migrate_module(c, CORE, MIGRATIONS)?;
+    seed_options(c)?;
+    Ok(())
+}
+
+/// Create `_migrations(module, name, applied_at)`, or — on a DB from before namespacing
+/// (`_migrations(name, applied_at)`) — rename it in one transaction: every existing row becomes module `core`.
+/// Idempotent: a table that already has `module` is left alone.
+pub fn ensure_migrations_table(c: &Connection) -> Result<()> {
+    let exists: bool = c.query_row("SELECT COUNT(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = '_migrations'", [], |r| r.get(0))?;
+    let create = "CREATE TABLE _migrations (module TEXT NOT NULL, name TEXT NOT NULL, applied_at TEXT NOT NULL, PRIMARY KEY (module, name))";
+    if !exists {
+        c.execute_batch(create)?;
+        return Ok(());
+    }
+    let namespaced: bool = c.query_row("SELECT COUNT(*) > 0 FROM pragma_table_info('_migrations') WHERE name = 'module'", [], |r| r.get(0))?;
+    if namespaced {
+        return Ok(());
+    }
+    c.execute_batch(&format!(
+        "BEGIN IMMEDIATE;
+         ALTER TABLE _migrations RENAME TO _migrations_old;
+         {create};
+         INSERT INTO _migrations (module, name, applied_at) SELECT '{CORE}', name, applied_at FROM _migrations_old;
+         DROP TABLE _migrations_old;
+         COMMIT;"
+    ))
+    .context("namespace _migrations (pure rename to module 'core')")?;
+    Ok(())
+}
+
+/// Apply `list` for `module` in order; each migration runs in its own transaction with its `_migrations` row.
+pub fn migrate_module(c: &Connection, module: &str, list: &[Migration]) -> Result<()> {
+    for m in list {
+        let done: bool = c.query_row("SELECT COUNT(*) > 0 FROM _migrations WHERE module = ? AND name = ?", [module, m.name], |r| r.get(0))?;
         if !done {
-            c.execute_batch(&format!("BEGIN; {sql}\nINSERT INTO _migrations VALUES ('{name}', '{}'); COMMIT;", now()))
-                .with_context(|| format!("migration {name}"))?;
+            c.execute_batch(&format!("BEGIN; {}\nINSERT INTO _migrations (module, name, applied_at) VALUES ('{module}', '{}', '{}'); COMMIT;", m.sql, m.name, now()))
+                .with_context(|| format!("migration {module}/{}", m.name))?;
         }
     }
-    seed_options(c)?;
     Ok(())
 }
 
@@ -169,4 +215,41 @@ pub fn ensure_option(c: &Connection, entity: &str, field: &str, name: &str) -> R
         rusqlite::params![entity, field, name, color, pos],
     )?;
     Ok(n > 0)
+}
+
+#[cfg(test)]
+mod migration_tests {
+    use super::*;
+
+    #[test]
+    fn legacy_migrations_table_is_renamed_to_core_idempotently() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE _migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL);
+            INSERT INTO _migrations VALUES ('001_init', '2026-11-04T13:40:41'), ('002_x', '2026-11-04T13:40:42');").unwrap();
+        for _ in 0..2 {
+            ensure_migrations_table(&c).unwrap();
+        }
+        let rows: Vec<(String, String, String)> = c
+            .prepare("SELECT module, name, applied_at FROM _migrations ORDER BY name").unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap()
+            .collect::<rusqlite::Result<_>>().unwrap();
+        assert_eq!(rows, vec![
+            ("core".into(), "001_init".into(), "2026-11-04T13:40:41".into()),
+            ("core".into(), "002_x".into(), "2026-11-04T13:40:42".into()),
+        ]);
+        let old: i64 = c.query_row("SELECT COUNT(*) FROM sqlite_master WHERE name = '_migrations_old'", [], |r| r.get(0)).unwrap();
+        assert_eq!(old, 0);
+    }
+
+    #[test]
+    fn same_name_in_two_modules_runs_twice() {
+        let c = Connection::open_in_memory().unwrap();
+        ensure_migrations_table(&c).unwrap();
+        let m = [Migration { name: "001_t", sql: "CREATE TABLE IF NOT EXISTS t (x);" }];
+        migrate_module(&c, "a", &m).unwrap();
+        migrate_module(&c, "b", &m).unwrap();
+        migrate_module(&c, "a", &m).unwrap();
+        let n: i64 = c.query_row("SELECT COUNT(*) FROM _migrations", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 2);
+    }
 }
