@@ -5,8 +5,14 @@ version.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+axum = { workspace = true, optional = true }
 chrono.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
+
+[features]
+# axum types in the module contract (routes, ApiError, User) — the server and module crates turn it on;
+# zwerk-mcp does not, so it never links axum.
+web = ["dep:axum"]

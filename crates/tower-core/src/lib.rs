@@ -1,6 +1,7 @@
 //! zwerk-core: SQLite schema + migrations, the typed entity registry, view queries, writes with
 //! version check, audit log, undo and trash.
 
+pub mod module;
 pub mod query;
 pub mod sale;
 pub mod schema;
