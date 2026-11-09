@@ -66,6 +66,12 @@ pub struct RowAction {
     pub permission: Option<&'static str>,
     /// Visibility condition evaluated by the UI. Known: `live` (row not in the trash / not the trash view).
     pub visible_if: Option<&'static str>,
+    /// UI: collapse this button into the shared "Aktionen ▾" dropdown instead of a standalone button
+    /// (only meaningful when several actions on one entity set this; a lone group action renders plain).
+    pub group: bool,
+    /// UI: do not render the button at all (feature retired but its job kind stays callable, e.g. via MCP).
+    #[serde(default)]
+    pub hidden: bool,
 }
 
 /// What a module's code gets from the host: the database, the data dir, the live-refresh channel.
