@@ -389,6 +389,17 @@ fn build() -> Registry {
             col("address", "Adresse", Text),
             rel_ro("orders", "Einkäufe", "orders", "SELECT o.id FROM orders o WHERE o.client_id = t.id"),
             activity,
+            // the Ansprechpartner of the most recent order that records one (date, newest id on ties)
+            {
+                let mut sp = formula(
+                    "salesperson",
+                    "Ansprechpartner",
+                    Select,
+                    "SELECT o.salesperson FROM orders o WHERE o.client_id = t.id AND o.deleted_at IS NULL AND o.salesperson IS NOT NULL ORDER BY substr(COALESCE(NULLIF(o.date, ''), o.created_at), 1, 10) DESC, o.id DESC LIMIT 1",
+                );
+                sp.options_from = Some(("orders", "salesperson"));
+                sp
+            },
             formula("last_purchase", "Letzter Kauf", Date, client_last),
             formula(
                 "days_since",
