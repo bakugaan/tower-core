@@ -304,9 +304,29 @@ fn update_cells(tx: &Transaction, batch: i64, actor: &str, ekey: &str, id: i64, 
         if old != new {
             audit(tx, batch, actor, ekey, id, "update", Some(f.key), &old, &new)?;
             changed = true;
+            if ekey == "products" && f.key == "progress" && new.as_str().is_some_and(|x| x.eq_ignore_ascii_case(CHANGED)) {
+                flag_changed(tx, actor, id, &old)?;
+            }
         }
     }
     if changed { bump(tx, e, id) } else { Ok(cur) }
+}
+
+/// Progress option that puts a product on the Prüfliste.
+pub const CHANGED: &str = "Product was Changed";
+
+/// Prüfliste entry (kind `changed`) for a product whose Progress was set to "Product was Changed".
+/// One entry per product: setting it again after "Geprüft" reopens that entry with the new actor/time.
+fn flag_changed(tx: &Connection, actor: &str, id: i64, old: &Value) -> Result<()> {
+    let ts = crate::now();
+    let raw = json!({"actor": actor, "at": ts, "from": old});
+    tx.execute(
+        "INSERT INTO import_review (product_notion_id, product_id, kind, reason, raw, created_at) VALUES (?1, ?2, 'changed', ?3, ?4, ?5)
+         ON CONFLICT (product_notion_id, kind) DO UPDATE SET reason = excluded.reason, raw = excluded.raw, created_at = excluded.created_at,
+           resolved_at = NULL, resolved_by = NULL, resolution = NULL",
+        params![format!("changed:{id}"), id, format!("Progress auf „{CHANGED}“ gesetzt von {actor}"), raw.to_string(), ts],
+    )?;
+    Ok(())
 }
 
 pub fn update(c: &mut Connection, actor: &str, ekey: &str, id: i64, expected: Option<i64>, changes: &serde_json::Map<String, Value>) -> Result<(i64, i64)> {
@@ -800,6 +820,40 @@ mod option_order_tests {
             .query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
         assert_eq!(names, ["C", "A", "B", "D"]);
         assert!(reorder_options(&mut c, "products", "nope", &[]).is_err());
+    }
+}
+
+#[cfg(test)]
+mod changed_flag_tests {
+    use super::*;
+
+    #[test]
+    fn product_was_changed_lands_on_pruefliste_and_reopens() {
+        let mut c = Connection::open_in_memory().unwrap();
+        crate::migrate(&c).unwrap();
+        let mut v = serde_json::Map::new();
+        v.insert("name".into(), json!("Lamp"));
+        let (id, _) = create(&mut c, "t", "products", &v).unwrap();
+        let open = |c: &Connection| -> i64 { c.query_row("SELECT COUNT(*) FROM import_review WHERE kind='changed' AND resolved_at IS NULL AND product_id = ?", [id], |r| r.get(0)).unwrap() };
+        let mut ch = serde_json::Map::new();
+        ch.insert("progress".into(), json!("Finished"));
+        update(&mut c, "anna", "products", id, None, &ch).unwrap();
+        assert_eq!(open(&c), 0);
+        ch.insert("progress".into(), json!(CHANGED));
+        update(&mut c, "anna", "products", id, None, &ch).unwrap();
+        assert_eq!(open(&c), 1);
+        // unchanged value → no new entry; Geprüft → closed; set again → reopened (still one row)
+        update(&mut c, "anna", "products", id, None, &ch).unwrap();
+        c.execute("UPDATE import_review SET resolved_at = 'x' WHERE kind='changed'", []).unwrap();
+        assert_eq!(open(&c), 0);
+        ch.insert("progress".into(), json!("Finished"));
+        update(&mut c, "anna", "products", id, None, &ch).unwrap();
+        ch.insert("progress".into(), json!(CHANGED));
+        bulk_update(&mut c, "mcp:bot", "products", &[id], &ch).unwrap();
+        assert_eq!(open(&c), 1);
+        let (n, why): (i64, String) = c.query_row("SELECT COUNT(*), MAX(reason) FROM import_review WHERE kind='changed'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!(n, 1);
+        assert!(why.contains("mcp:bot"));
     }
 }
 
