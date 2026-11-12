@@ -641,19 +641,35 @@ pub fn undo(c: &mut Connection, actor: &str, batch: i64) -> Result<Vec<(String, 
                 let added = old.is_null();
                 let dname = if added { newv.as_str().unwrap_or_default() } else { old.as_str().unwrap_or_default() };
                 let ts_val: SqlValue = if added { SqlValue::Text(now()) } else { SqlValue::Null };
-                let changed = tx.execute(
+                let changed = if let (false, Some(doc)) = (added, newv["doc"].as_i64()) {
+                    // a precise removal (`trash_document`, new = {"delete": true, "doc": id}): restore exactly that row
+                    tx.execute("UPDATE documents SET deleted_at = NULL WHERE id = ? AND entity = ? AND row_id = ? AND deleted_at IS NOT NULL", params![doc, ekey, id])?
+                } else {
+                    tx.execute(
                     &format!(
                         "UPDATE documents SET deleted_at = ? WHERE id = (SELECT MAX(id) FROM documents \
                          WHERE entity = ? AND row_id = ? AND name = ? AND deleted_at IS {})",
                         if added { "NULL" } else { "NOT NULL" }
                     ),
                     params![ts_val, ekey, id, dname],
-                )?;
+                )?
+                };
                 if changed == 0 {
                     continue; // the document row is gone or was already reverted meanwhile
                 }
                 bump(&tx, e, id)?;
                 audit(&tx, ub, actor, &ekey, id, "document", None, &old, &newv)?;
+            }
+            "image" if field.as_deref() == Some(IMAGE_SWAP_FIELD) => {
+                // a picture swapped in place (see `swap_image_file`): point the row back at the old file.
+                // Other `image` entries (add / delete / first, old/new = plain names) stay non-undoable.
+                let newv: Value = serde_json::from_str(&new).unwrap_or(Value::Null);
+                let (Some(pi), Some(from), Some(to)) = (old["pi"].as_i64(), newv["file_id"].as_i64(), old["file_id"].as_i64()) else { continue };
+                if tx.execute("UPDATE product_images SET file_id = ? WHERE id = ? AND file_id = ?", params![to, pi, from])? == 0 {
+                    continue; // the row is gone or was changed again meanwhile
+                }
+                bump(&tx, e, id)?;
+                audit(&tx, ub, actor, &ekey, id, "image", Some(IMAGE_SWAP_FIELD), &newv, &old)?;
             }
             "create" | "restore" => {
                 tx.execute(&format!("UPDATE {} SET deleted_at = ? WHERE id = ?", e.table), params![now(), id])?;
@@ -674,6 +690,36 @@ pub fn undo(c: &mut Connection, actor: &str, batch: i64) -> Result<Vec<(String, 
     Ok(touched)
 }
 
+/// Audit field of an in-place picture swap — the only `image` audit entry core undo reverts.
+pub const IMAGE_SWAP_FIELD: &str = "_image_file";
+
+/// Replace the picture of one product image row (`product_images.id = pi`) with `file_id`, keeping its
+/// position, alt and id — inside the caller's `tx`/`batch`. Undoable: the audit row (action `image`,
+/// field `_image_file`, old/new = `{pi, file_id, name}`) is reverted by `undo`. The old file stays in the
+/// store. Returns the product id.
+pub fn swap_image_file(tx: &rusqlite::Transaction, batch: i64, actor: &str, pi: i64, file_id: i64) -> Result<i64> {
+    let (pid, old_fid, old_name): (i64, i64, String) = tx.query_row(
+        "SELECT pi.product_id, pi.file_id, f.sha256 || '.' || f.ext FROM product_images pi JOIN files f ON f.id = pi.file_id WHERE pi.id = ?",
+        [pi],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let new_name: String = tx.query_row("SELECT sha256 || '.' || ext FROM files WHERE id = ?", [file_id], |r| r.get(0))?;
+    tx.execute("UPDATE product_images SET file_id = ? WHERE id = ?", params![file_id, pi])?;
+    audit(
+        tx,
+        batch,
+        actor,
+        "products",
+        pid,
+        "image",
+        Some(IMAGE_SWAP_FIELD),
+        &json!({"pi": pi, "file_id": old_fid, "name": old_name}),
+        &json!({"pi": pi, "file_id": file_id, "name": new_name}),
+    )?;
+    bump(tx, entity("products")?, pid)?;
+    Ok(pid)
+}
+
 /// Attach an already-stored file (`file_id`) as a Dokument on `entity #id`: documents row (position = next),
 /// audit row (action `document`, old 'null', new = json name), version bump — inside the caller's `tx`/`batch`.
 /// The server's document upload and the Mapping print jobs share this. Returns the new `documents.id`.
@@ -691,6 +737,51 @@ pub fn add_document(tx: &rusqlite::Transaction, batch: i64, actor: &str, entity:
     )?;
     tx.execute(&format!("UPDATE {table} SET version = version + 1, updated_at = ? WHERE id = ?"), params![now(), id])?;
     Ok(doc)
+}
+
+/// Soft-delete one live Dokument (`documents.id = doc`) inside the caller's `tx`/`batch`: sets `deleted_at`,
+/// audit row (action `document`, old = json name, new = `{"delete": true, "doc": id}`), version bump. Undoable:
+/// `undo` restores exactly this row (by id, so same-named documents can't be mixed up). The file stays in the
+/// store. Returns `(entity, row_id)`.
+pub fn trash_document(tx: &rusqlite::Transaction, batch: i64, actor: &str, doc: i64) -> anyhow::Result<(String, i64)> {
+    let (ekey, rid, name): (String, i64, String) =
+        tx.query_row("SELECT entity, row_id, name FROM documents WHERE id = ? AND deleted_at IS NULL", [doc], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+    let e = entity(&ekey)?;
+    tx.execute("UPDATE documents SET deleted_at = ? WHERE id = ?", params![now(), doc])?;
+    audit(tx, batch, actor, &ekey, rid, "document", Some("_documents"), &json!(name), &json!({"delete": true, "doc": doc}))?;
+    bump(tx, e, rid)?;
+    Ok((ekey, rid))
+}
+
+#[cfg(test)]
+mod document_replace_tests {
+    use super::*;
+
+    fn live(c: &Connection, pid: i64) -> Vec<(i64, String)> {
+        let mut st = c.prepare("SELECT id, name FROM documents WHERE entity = 'products' AND row_id = ? AND deleted_at IS NULL ORDER BY id").unwrap();
+        st.query_map([pid], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().collect::<rusqlite::Result<_>>().unwrap()
+    }
+
+    #[test]
+    fn trash_and_add_same_name_in_one_batch_undoes_to_the_old_row() {
+        let mut c = Connection::open_in_memory().unwrap();
+        crate::migrate(&c).unwrap();
+        let (pid, _) = create(&mut c, "t", "products", &serde_json::Map::new()).unwrap();
+        c.execute("INSERT INTO files (sha256, ext, mime, bytes, created_at) VALUES ('a','pdf','application/pdf',1,'x'), ('b','pdf','application/pdf',1,'x')", []).unwrap();
+        let tx = c.transaction().unwrap();
+        let b1 = new_batch(&tx, "t", "first").unwrap();
+        let old = add_document(&tx, b1, "t", "products", pid, 1, "label-AD-1.pdf").unwrap();
+        tx.commit().unwrap();
+        // replace: trash the old row, then add the new one with the SAME name — one batch
+        let tx = c.transaction().unwrap();
+        let b2 = new_batch(&tx, "t", "replace").unwrap();
+        trash_document(&tx, b2, "t", old).unwrap();
+        let new = add_document(&tx, b2, "t", "products", pid, 2, "label-AD-1.pdf").unwrap();
+        tx.commit().unwrap();
+        assert_eq!(live(&c, pid), vec![(new, "label-AD-1.pdf".into())]);
+        undo(&mut c, "t", b2).unwrap();
+        assert_eq!(live(&c, pid), vec![(old, "label-AD-1.pdf".into())]);
+    }
 }
 
 #[cfg(test)]
