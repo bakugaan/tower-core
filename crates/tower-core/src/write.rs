@@ -430,6 +430,137 @@ pub fn delete_option(c: &mut Connection, actor: &str, ekey: &str, fkey: &str, na
     Ok((ids.len(), batch))
 }
 
+/// Edit an option like Notion does: rename and/or recolour. A rename rewrites every row that carries the old name
+/// (trashed rows included, one batch = one undo step) and the saved views that filter / hide groups by it; the
+/// colour is metadata (not undoable, like reorder). Status options can be recoloured but not renamed (workflow
+/// states the code relies on). Returns (rows renamed, batch).
+pub fn edit_option(c: &mut Connection, actor: &str, ekey: &str, fkey: &str, name: &str, new_name: Option<&str>, color: Option<&str>) -> Result<(usize, Option<i64>)> {
+    const COLORS: &[&str] = &["default", "gray", "brown", "orange", "yellow", "green", "blue", "purple", "pink", "red"];
+    let e = entity(ekey)?;
+    let f = e.field(fkey).ok_or_else(|| anyhow!("unknown field {fkey}"))?;
+    if !matches!(f.kind, Kind::Select | Kind::Multi | Kind::Status) {
+        bail!("only select / multi-select / status options can be edited");
+    }
+    let tx = c.transaction()?;
+    let exists: bool = tx.query_row("SELECT COUNT(*) > 0 FROM prop_options WHERE entity = ? AND field = ? AND name = ?", params![ekey, fkey, name], |r| r.get(0))?;
+    if !exists {
+        bail!("{} has no option '{name}'", f.label);
+    }
+    if let Some(col) = color {
+        if !COLORS.contains(&col) {
+            bail!("unknown colour '{col}'");
+        }
+        tx.execute("UPDATE prop_options SET color = ? WHERE entity = ? AND field = ? AND name = ?", params![col, ekey, fkey, name])?;
+    }
+    let new = new_name.map(str::trim).filter(|n| !n.is_empty() && *n != name);
+    let mut out = (0, None);
+    if let Some(new) = new {
+        if f.kind == Kind::Status {
+            bail!("status options cannot be renamed");
+        }
+        let taken: bool = tx.query_row("SELECT COUNT(*) > 0 FROM prop_options WHERE entity = ? AND field = ? AND name = ?", params![ekey, fkey, new], |r| r.get(0))?;
+        if taken {
+            bail!("{} already has an option '{new}'", f.label);
+        }
+        let col = f.col.ok_or_else(|| anyhow!("field {fkey} is read-only"))?;
+        let filter = match f.kind {
+            Kind::Multi => format!("EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid({col}) THEN {col} ELSE '[]' END) WHERE value = ?1)"),
+            _ => format!("{col} = ?1"),
+        };
+        let ids: Vec<i64> = {
+            let mut st = tx.prepare(&format!("SELECT id FROM {} WHERE {filter}", e.table))?;
+            let rows = st.query_map([name], |r| r.get(0))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        // rename the option first, so write_cell's ensure_option finds the new name in place (keeps colour/position)
+        tx.execute("UPDATE prop_options SET name = ? WHERE entity = ? AND field = ? AND name = ?", params![new, ekey, fkey, name])?;
+        if !ids.is_empty() {
+            let b = new_batch(&tx, actor, &format!("rename option {ekey}.{fkey} \"{name}\" → \"{new}\""))?;
+            for id in &ids {
+                let v = match read_cell(&tx, e, f, *id)? {
+                    Value::Array(a) => json!(a.into_iter().map(|x| if x.as_str() == Some(name) { json!(new) } else { x }).collect::<Vec<_>>()),
+                    _ => json!(new),
+                };
+                let mut ch = serde_json::Map::new();
+                ch.insert(fkey.to_string(), v);
+                update_in(&tx, b, actor, ekey, *id, None, &ch)?;
+            }
+            out = (ids.len(), Some(b));
+        }
+        rename_in_views(&tx, ekey, fkey, name, new)?;
+    }
+    tx.commit()?;
+    Ok(out)
+}
+
+/// Saved views follow an option rename: filter values (incl. colour-rule filters) on this field and the hidden
+/// board groups / sub-groups when the view groups by it.
+fn rename_in_views(tx: &Transaction, ekey: &str, fkey: &str, old: &str, new: &str) -> Result<()> {
+    fn walk(v: &mut Value, fkey: &str, old: &str, new: &str) -> bool {
+        let mut hit = false;
+        match v {
+            Value::Object(m) => {
+                if m.get("field").and_then(Value::as_str) == Some(fkey) {
+                    if let Some(val) = m.get_mut("value") {
+                        match val {
+                            Value::String(s) if s == old => {
+                                *val = json!(new);
+                                hit = true;
+                            }
+                            Value::Array(a) => {
+                                for x in a.iter_mut().filter(|x| x.as_str() == Some(old)) {
+                                    *x = json!(new);
+                                    hit = true;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                for (_, x) in m.iter_mut() {
+                    hit |= walk(x, fkey, old, new);
+                }
+            }
+            Value::Array(a) => {
+                for x in a {
+                    hit |= walk(x, fkey, old, new);
+                }
+            }
+            _ => {}
+        }
+        hit
+    }
+    let views: Vec<(i64, String)> = {
+        let mut st = tx.prepare("SELECT id, config FROM views WHERE entity = ?")?;
+        let rows = st.query_map([ekey], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    for (id, raw) in views {
+        let Ok(mut cfg) = serde_json::from_str::<Value>(&raw) else { continue };
+        let mut hit = walk(&mut cfg, fkey, old, new);
+        let groups = [("board_by", "hidden_groups"), ("group", "hidden_groups"), ("sub_group", "hidden_sub_groups")];
+        for (by, hid) in groups {
+            let on = match &cfg[by] {
+                Value::String(s) => s == fkey,
+                Value::Object(m) => m.get("field").and_then(Value::as_str) == Some(fkey),
+                _ => false,
+            };
+            if on {
+                if let Some(a) = cfg.get_mut(hid).and_then(Value::as_array_mut) {
+                    for x in a.iter_mut().filter(|x| x.as_str() == Some(old)) {
+                        *x = json!(new);
+                        hit = true;
+                    }
+                }
+            }
+        }
+        if hit {
+            tx.execute("UPDATE views SET config = ?, version = version + 1, updated_at = ? WHERE id = ?", params![cfg.to_string(), now(), id])?;
+        }
+    }
+    Ok(())
+}
+
 /// Reorder a select / multi / status field's options: `names` first in the given order, any option not named
 /// keeps its relative order after them. Unknown names are ignored.
 pub fn reorder_options(c: &mut Connection, ekey: &str, fkey: &str, names: &[String]) -> Result<()> {
@@ -578,5 +709,38 @@ mod option_order_tests {
             .query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
         assert_eq!(names, ["C", "A", "B", "D"]);
         assert!(reorder_options(&mut c, "products", "nope", &[]).is_err());
+    }
+}
+
+#[cfg(test)]
+mod option_edit_tests {
+    use super::*;
+
+    #[test]
+    fn rename_option_rewrites_rows_views_and_undoes() {
+        let mut c = Connection::open_in_memory().unwrap();
+        crate::migrate(&c).unwrap();
+        let mut v = serde_json::Map::new();
+        v.insert("name".into(), json!("Lamp"));
+        v.insert("style".into(), json!(["Tang-Stil", "Bauhaus"]));
+        let (id, _) = create(&mut c, "t", "products", &v).unwrap();
+        c.execute("INSERT INTO views (entity, name, config, created_at, updated_at) VALUES ('products', 'v', ?, '', '')",
+            [json!({"filter": {"op": "and", "items": [{"field": "style", "cmp": "has_any", "value": ["Tang-Stil"]}]}, "board_by": "style", "hidden_groups": ["Tang-Stil"]}).to_string()]).unwrap();
+        // taken name refused, unknown colour refused
+        assert!(edit_option(&mut c, "t", "products", "style", "Tang-Stil", Some("Bauhaus"), None).is_err());
+        assert!(edit_option(&mut c, "t", "products", "style", "Tang-Stil", None, Some("neon")).is_err());
+        let (n, b) = edit_option(&mut c, "t", "products", "style", "Tang-Stil", Some("Tang"), Some("red")).unwrap();
+        assert_eq!(n, 1);
+        let style: String = c.query_row("SELECT style FROM products WHERE id = ?", [id], |r| r.get(0)).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&style).unwrap(), json!(["Tang", "Bauhaus"]));
+        let color: String = c.query_row("SELECT color FROM prop_options WHERE entity='products' AND field='style' AND name='Tang'", [], |r| r.get(0)).unwrap();
+        assert_eq!(color, "red");
+        let old: i64 = c.query_row("SELECT COUNT(*) FROM prop_options WHERE entity='products' AND field='style' AND name='Tang-Stil'", [], |r| r.get(0)).unwrap();
+        assert_eq!(old, 0);
+        let cfg: String = c.query_row("SELECT config FROM views", [], |r| r.get(0)).unwrap();
+        assert!(cfg.contains("\"Tang\"") && !cfg.contains("Tang-Stil"), "{cfg}");
+        undo(&mut c, "t", b.unwrap()).unwrap();
+        let style: String = c.query_row("SELECT style FROM products WHERE id = ?", [id], |r| r.get(0)).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&style).unwrap(), json!(["Tang-Stil", "Bauhaus"]));
     }
 }
