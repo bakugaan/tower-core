@@ -202,15 +202,15 @@ pub fn load_options(c: &Connection) -> Result<std::collections::BTreeMap<String,
     Ok(out)
 }
 
-/// Ensure an option exists (new select values typed in the UI or imported); returns true when added.
+/// Ensure an option exists (new select values typed in the UI or imported) with the default colour; returns true when added.
 pub fn ensure_option(c: &Connection, entity: &str, field: &str, name: &str) -> Result<bool> {
     let pos: i64 = c.query_row(
         "SELECT COALESCE(MAX(position), -1) + 1 FROM prop_options WHERE entity = ? AND field = ?",
         [entity, field],
         |r| r.get(0),
     )?;
-    const COLORS: &[&str] = &["gray", "brown", "orange", "yellow", "green", "blue", "purple", "pink", "red"];
-    let color = COLORS[(pos as usize) % COLORS.len()];
+    // new options start uncoloured (Notion's grey "default"); the user picks a colour in the ⋯ option menu if needed
+    let color = "default";
     let n = c.execute(
         "INSERT OR IGNORE INTO prop_options (entity, field, name, color, position) VALUES (?,?,?,?,?)",
         rusqlite::params![entity, field, name, color, pos],
