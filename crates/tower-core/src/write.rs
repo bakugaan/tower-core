@@ -691,6 +691,16 @@ pub fn undo(c: &mut Connection, actor: &str, batch: i64) -> Result<Vec<(String, 
                 bump(&tx, e, id)?;
                 audit(&tx, ub, actor, &ekey, id, "image", Some(IMAGE_SWAP_FIELD), &newv, &old)?;
             }
+            "image" if field.as_deref() == Some(IMAGE_LINK_FIELD) => {
+                // an image link added / removed / moved first (add_image, remove_image, image_first)
+                let newv: Value = serde_json::from_str(&new).unwrap_or(Value::Null);
+                if !undo_image_link(&tx, &old, &newv)? {
+                    continue;
+                }
+                bump(&tx, e, id)?;
+                // audit the inverse; it is never undone itself (redo is not offered)
+                audit(&tx, ub, actor, &ekey, id, "image", Some("_image_undo"), &newv, &old)?;
+            }
             "create" | "restore" => {
                 tx.execute(&format!("UPDATE {} SET deleted_at = ? WHERE id = ?", e.table), params![now(), id])?;
                 bump(&tx, e, id)?;
@@ -710,8 +720,177 @@ pub fn undo(c: &mut Connection, actor: &str, batch: i64) -> Result<Vec<(String, 
     Ok(touched)
 }
 
-/// Audit field of an in-place picture swap — the only `image` audit entry core undo reverts.
+/// Audit field of an in-place picture swap (`swap_image_file`), reverted by `undo`.
 pub const IMAGE_SWAP_FIELD: &str = "_image_file";
+/// Audit field of an image link added / removed / moved to the front (`add_image`, `remove_image`,
+/// `image_first`), reverted by `undo`. Older `_images` entries (plain names) stay non-undoable.
+pub const IMAGE_LINK_FIELD: &str = "_image_link";
+
+fn image_row(tx: &Connection, pi: i64) -> Result<Value> {
+    Ok(tx.query_row(
+        "SELECT pi.product_id, pi.file_id, pi.position, pi.alt, pi.notion_block_id, pi.created_at, f.sha256 || '.' || f.ext \
+         FROM product_images pi JOIN files f ON f.id = pi.file_id WHERE pi.id = ?",
+        [pi],
+        |r| {
+            Ok(json!({"pi": pi, "product_id": r.get::<_, i64>(0)?, "file_id": r.get::<_, i64>(1)?, "position": r.get::<_, i64>(2)?,
+                "alt": r.get::<_, Option<String>>(3)?, "notion_block_id": r.get::<_, Option<String>>(4)?,
+                "created_at": r.get::<_, String>(5)?, "name": r.get::<_, String>(6)?}))
+        },
+    )?)
+}
+
+fn image_order(tx: &Connection, pid: i64) -> Result<Value> {
+    let mut s = tx.prepare(
+        "SELECT id, position FROM product_images WHERE product_id = ? ORDER BY position, id",
+    )?;
+    let v: Vec<Value> = s
+        .query_map([pid], |r| {
+            Ok(json!([r.get::<_, i64>(0)?, r.get::<_, i64>(1)?]))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(json!({ "order": v }))
+}
+
+/// Link the stored file `file_id` to product `pid` as an image — at `position` (shifting the others back)
+/// or, with `None`, at the end. Undoable (`_image_link`). Returns the new `product_images.id`.
+pub fn add_image(
+    tx: &rusqlite::Transaction,
+    batch: i64,
+    actor: &str,
+    pid: i64,
+    file_id: i64,
+    position: Option<i64>,
+) -> Result<i64> {
+    let pos = match position {
+        Some(p) => {
+            tx.execute("UPDATE product_images SET position = position + 1 WHERE product_id = ? AND position >= ?", params![pid, p])?;
+            p
+        }
+        None => tx.query_row(
+            "SELECT COALESCE(MAX(position), -1) + 1 FROM product_images WHERE product_id = ?",
+            [pid],
+            |r| r.get(0),
+        )?,
+    };
+    tx.execute("INSERT INTO product_images (product_id, file_id, position, created_at) VALUES (?, ?, ?, ?)", params![pid, file_id, pos, now()])?;
+    let pi = tx.last_insert_rowid();
+    audit(
+        tx,
+        batch,
+        actor,
+        "products",
+        pid,
+        "image",
+        Some(IMAGE_LINK_FIELD),
+        &Value::Null,
+        &image_row(tx, pi)?,
+    )?;
+    bump(tx, entity("products")?, pid)?;
+    Ok(pi)
+}
+
+/// Unlink one product image (`product_images.id = pi`); the file stays in the store. Undoable: `undo`
+/// re-inserts the row with the same id, file, position and alt. Returns the product id.
+pub fn remove_image(tx: &rusqlite::Transaction, batch: i64, actor: &str, pi: i64) -> Result<i64> {
+    let row = image_row(tx, pi)?;
+    let pid = row["product_id"].as_i64().unwrap_or_default();
+    tx.execute("DELETE FROM product_images WHERE id = ?", [pi])?;
+    audit(
+        tx,
+        batch,
+        actor,
+        "products",
+        pid,
+        "image",
+        Some(IMAGE_LINK_FIELD),
+        &row,
+        &Value::Null,
+    )?;
+    bump(tx, entity("products")?, pid)?;
+    Ok(pid)
+}
+
+/// Make image `pi` the first one (title image). Undoable: `undo` restores the previous order. Returns the product id.
+pub fn image_first(tx: &rusqlite::Transaction, batch: i64, actor: &str, pi: i64) -> Result<i64> {
+    let pid: i64 = tx.query_row(
+        "SELECT product_id FROM product_images WHERE id = ?",
+        [pi],
+        |r| r.get(0),
+    )?;
+    let before = image_order(tx, pid)?;
+    tx.execute(
+        "UPDATE product_images SET position = position + 1 WHERE product_id = ?",
+        [pid],
+    )?;
+    tx.execute("UPDATE product_images SET position = 0 WHERE id = ?", [pi])?;
+    let after = image_order(tx, pid)?;
+    audit(
+        tx,
+        batch,
+        actor,
+        "products",
+        pid,
+        "image",
+        Some(IMAGE_LINK_FIELD),
+        &before,
+        &after,
+    )?;
+    bump(tx, entity("products")?, pid)?;
+    Ok(pid)
+}
+
+/// Revert one `_image_link` audit entry. `false` = nothing to do (already changed meanwhile).
+fn undo_image_link(tx: &Connection, old: &Value, new: &Value) -> Result<bool> {
+    if let Some(order) = old["order"].as_array() {
+        // a reorder: put every row that still exists back on its old position
+        for p in order {
+            if let (Some(id), Some(pos)) = (p[0].as_i64(), p[1].as_i64()) {
+                tx.execute(
+                    "UPDATE product_images SET position = ? WHERE id = ?",
+                    params![pos, id],
+                )?;
+            }
+        }
+        return Ok(true);
+    }
+    if old.is_null() {
+        // an add: drop exactly that row, if it still holds the same file
+        let (Some(pi), Some(fid)) = (new["pi"].as_i64(), new["file_id"].as_i64()) else {
+            return Ok(false);
+        };
+        return Ok(tx.execute(
+            "DELETE FROM product_images WHERE id = ? AND file_id = ?",
+            params![pi, fid],
+        )? > 0);
+    }
+    // a removal: re-insert the row (same id), making room at its old position
+    let (Some(pi), Some(pid), Some(fid), Some(pos)) = (
+        old["pi"].as_i64(),
+        old["product_id"].as_i64(),
+        old["file_id"].as_i64(),
+        old["position"].as_i64(),
+    ) else {
+        return Ok(false);
+    };
+    let taken: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM product_images WHERE id = ?)",
+        [pi],
+        |r| r.get(0),
+    )?;
+    if taken {
+        return Ok(false);
+    }
+    tx.execute(
+        "UPDATE product_images SET position = position + 1 WHERE product_id = ? AND position >= ?",
+        params![pid, pos],
+    )?;
+    tx.execute(
+        "INSERT INTO product_images (id, product_id, file_id, position, alt, notion_block_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        params![pi, pid, fid, pos, old["alt"].as_str(), old["notion_block_id"].as_str(), old["created_at"].as_str().unwrap_or_default()],
+    )?;
+    Ok(true)
+}
+
 
 /// Replace the picture of one product image row (`product_images.id = pi`) with `file_id`, keeping its
 /// position, alt and id — inside the caller's `tx`/`batch`. Undoable: the audit row (action `image`,
@@ -887,5 +1066,59 @@ mod option_edit_tests {
         undo(&mut c, "t", b.unwrap()).unwrap();
         let style: String = c.query_row("SELECT style FROM products WHERE id = ?", [id], |r| r.get(0)).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&style).unwrap(), json!(["Tang-Stil", "Bauhaus"]));
+    }
+}
+
+#[cfg(test)]
+mod image_link_undo_tests {
+    use super::*;
+
+    fn order(c: &Connection, pid: i64) -> Vec<(i64, i64)> {
+        let mut s = c
+            .prepare(
+                "SELECT id, file_id FROM product_images WHERE product_id = ? ORDER BY position, id",
+            )
+            .unwrap();
+        s.query_map([pid], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    #[test]
+    fn add_remove_first_each_undo_exactly() {
+        let mut c = Connection::open_in_memory().unwrap();
+        crate::migrate(&c).unwrap();
+        let (pid, _) = create(&mut c, "t", "products", &serde_json::Map::new()).unwrap();
+        c.execute("INSERT INTO files (sha256, ext, mime, bytes, created_at) VALUES ('a','jpg','image/jpeg',1,'x'), ('b','jpg','image/jpeg',1,'x'), ('c','jpg','image/jpeg',1,'x')", []).unwrap();
+        let step =
+            |c: &mut Connection, f: &dyn Fn(&rusqlite::Transaction, i64) -> i64| -> (i64, i64) {
+                let tx = c.transaction().unwrap();
+                let b = new_batch(&tx, "t", "x").unwrap();
+                let r = f(&tx, b);
+                tx.commit().unwrap();
+                (b, r)
+            };
+        let (_, a) = step(&mut c, &|tx, b| {
+            add_image(tx, b, "t", pid, 1, None).unwrap()
+        });
+        let (_, bb) = step(&mut c, &|tx, b| {
+            add_image(tx, b, "t", pid, 2, None).unwrap()
+        });
+        let (b3, cc) = step(&mut c, &|tx, b| {
+            add_image(tx, b, "t", pid, 3, Some(0)).unwrap()
+        });
+        assert_eq!(order(&c, pid), vec![(cc, 3), (a, 1), (bb, 2)]);
+        undo(&mut c, "t", b3).unwrap(); // add at front undone
+        assert_eq!(order(&c, pid), vec![(a, 1), (bb, 2)]);
+        let (b4, _) = step(&mut c, &|tx, b| image_first(tx, b, "t", bb).unwrap());
+        assert_eq!(order(&c, pid), vec![(bb, 2), (a, 1)]);
+        undo(&mut c, "t", b4).unwrap(); // title image undone
+        assert_eq!(order(&c, pid), vec![(a, 1), (bb, 2)]);
+        let (b5, _) = step(&mut c, &|tx, b| remove_image(tx, b, "t", a).unwrap());
+        assert_eq!(order(&c, pid), vec![(bb, 2)]);
+        undo(&mut c, "t", b5).unwrap(); // removal undone: same id, same place
+        assert_eq!(order(&c, pid), vec![(a, 1), (bb, 2)]);
+        assert!(undo(&mut c, "t", b5).is_err()); // already undone
     }
 }
