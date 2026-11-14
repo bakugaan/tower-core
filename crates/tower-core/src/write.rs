@@ -839,6 +839,29 @@ pub fn image_first(tx: &rusqlite::Transaction, batch: i64, actor: &str, pi: i64)
     Ok(pid)
 }
 
+/// Put product `pid`'s images in the order `order` (product_images ids; drag & drop, 0.9.7). Ids missing from
+/// `order` keep their relative order behind the listed ones. Undoable like `image_first`. Returns the product id.
+pub fn image_reorder(tx: &rusqlite::Transaction, batch: i64, actor: &str, pid: i64, order: &[i64]) -> Result<i64> {
+    let before = image_order(tx, pid)?;
+    let current: Vec<i64> = before["order"].as_array().map(|a| a.iter().filter_map(|p| p[0].as_i64()).collect()).unwrap_or_default();
+    if let Some(bad) = order.iter().find(|i| !current.contains(i)) {
+        anyhow::bail!("image {bad} does not belong to product {pid}");
+    }
+    let mut seq: Vec<i64> = Vec::with_capacity(current.len());
+    for i in order.iter().chain(current.iter()) {
+        if !seq.contains(i) {
+            seq.push(*i);
+        }
+    }
+    for (pos, pi) in seq.iter().enumerate() {
+        tx.execute("UPDATE product_images SET position = ? WHERE id = ?", params![pos as i64, pi])?;
+    }
+    let after = image_order(tx, pid)?;
+    audit(tx, batch, actor, "products", pid, "image", Some(IMAGE_LINK_FIELD), &before, &after)?;
+    bump(tx, entity("products")?, pid)?;
+    Ok(pid)
+}
+
 /// Revert one `_image_link` audit entry. `false` = nothing to do (already changed meanwhile).
 fn undo_image_link(tx: &Connection, old: &Value, new: &Value) -> Result<bool> {
     if let Some(order) = old["order"].as_array() {
