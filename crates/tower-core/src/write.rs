@@ -645,8 +645,16 @@ pub fn undo(c: &mut Connection, actor: &str, batch: i64) -> Result<Vec<(String, 
     let ub = new_batch(&tx, actor, &format!("undo #{batch}"))?;
     let mut touched = Vec::new();
     for (ekey, id, action, field, old, new) in entries {
-        let e = entity(&ekey)?;
         let old: Value = serde_json::from_str(&old).unwrap_or(Value::Null);
+        if ekey == crate::views::VIEWS {
+            // saved views (create / delete / order): `field` holds the view's entity
+            let newv: Value = serde_json::from_str(&new).unwrap_or(Value::Null);
+            if crate::views::undo_entry(&tx, ub, actor, id, &action, field.as_deref().unwrap_or_default(), &old, &newv)? {
+                touched.push((ekey, id));
+            }
+            continue;
+        }
+        let e = entity(&ekey)?;
         match action.as_str() {
             "update" => {
                 let mut m = serde_json::Map::new();

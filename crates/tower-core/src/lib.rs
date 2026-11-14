@@ -5,6 +5,7 @@ pub mod module;
 pub mod query;
 pub mod sale;
 pub mod schema;
+pub mod views;
 pub mod write;
 
 use anyhow::{Context, Result};
@@ -37,6 +38,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { name: "007_documents", sql: include_str!("../migrations/007_documents.sql") },
     Migration { name: "008_sale_model", sql: include_str!("../migrations/008_sale_model.sql") },
     Migration { name: "009_mapping_fields", sql: include_str!("../migrations/009_mapping_fields.sql") },
+    Migration { name: "010_views_dense_positions", sql: include_str!("../migrations/010_views_dense_positions.sql") },
 ];
 const SEED_OPTIONS: &str = include_str!("seed_options.json");
 
