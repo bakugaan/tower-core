@@ -113,6 +113,26 @@ pub struct McpTool {
     pub call: fn(&ToolCtx, &Value) -> anyhow::Result<Value>,
 }
 
+/// One insight mark of the X-ray view (hold Opt/Alt in the UI, ADR 0008). `field` = a field key of the
+/// entity (the cell / property gets the colour + tooltip), or `""` = a row-level line in the detail's
+/// insight panel. `state`: `missing` (red) · `warn` (amber) · `ok` (green) · `agent` (blue: value written by
+/// an agent/job, not a person) · `info` (neutral).
+/// `group` names the aspect (e.g. "Pamono", "Enrich") — the panel groups row lines by it.
+#[derive(Serialize, Clone, Debug)]
+pub struct Mark {
+    pub row: i64,
+    pub field: String,
+    pub state: &'static str,
+    pub group: &'static str,
+    pub note: String,
+}
+
+impl Mark {
+    pub fn new(row: i64, field: &str, state: &'static str, group: &'static str, note: impl Into<String>) -> Self {
+        Mark { row, field: field.to_string(), state, group, note: note.into() }
+    }
+}
+
 /// A zwerk module. Every method but `id`/`label` has an empty default, so a module declares only what it has.
 pub trait Module: Send + Sync {
     /// Stable id: URL segment (`/api/m/<id>`), `_migrations.module`, UI module id.
@@ -149,6 +169,12 @@ pub trait Module: Send + Sync {
     /// The module's UI script (plain JS, ADR 0003), embedded from the crate; served in `/modules.js`.
     fn ui_js(&self) -> Option<&'static str> {
         None
+    }
+    /// X-ray marks for these rows of `entity` (read-only, called by `POST /api/insight/{entity}` when the
+    /// user holds Opt/Alt). Must be cheap: it runs for every row of the open table view. Core adds the
+    /// per-field provenance (last writer) itself; a module adds what only it knows (channel readiness, …).
+    fn insights(&self, _c: &rusqlite::Connection, _entity: &str, _ids: &[i64]) -> anyhow::Result<Vec<Mark>> {
+        Ok(vec![])
     }
     /// Event: a sale committed for these products (after commit, detached from the request).
     fn on_sale(&self, _host: &Arc<Host>, _product_ids: &[i64]) {}
