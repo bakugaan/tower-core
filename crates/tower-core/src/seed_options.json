@@ -134,11 +134,11 @@
  "products.color": [
   {
    "name": "wood",
-   "color": "blue"
+   "color": "brown"
   },
   {
    "name": "red",
-   "color": "orange"
+   "color": "red"
   },
   {
    "name": "white",
@@ -146,39 +146,39 @@
   },
   {
    "name": "silver",
-   "color": "green"
-  },
-  {
-   "name": "green",
-   "color": "red"
-  },
-  {
-   "name": "gold",
-   "color": "purple"
-  },
-  {
-   "name": "black",
-   "color": "pink"
-  },
-  {
-   "name": "beige",
    "color": "gray"
   },
   {
-   "name": "bordeaux",
-   "color": "brown"
+   "name": "green",
+   "color": "green"
   },
   {
-   "name": "brown",
+   "name": "gold",
    "color": "yellow"
   },
   {
-   "name": "grey",
+   "name": "black",
+   "color": "gray"
+  },
+  {
+   "name": "beige",
+   "color": "yellow"
+  },
+  {
+   "name": "bordeaux",
+   "color": "red"
+  },
+  {
+   "name": "brown",
    "color": "brown"
   },
   {
+   "name": "grey",
+   "color": "gray"
+  },
+  {
    "name": "blue",
-   "color": "pink"
+   "color": "blue"
   }
  ],
  "products.designer": [
