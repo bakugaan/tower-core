@@ -2,6 +2,10 @@
 //! `write::rename_in_views`). Positions are dense per entity (0..n, migration 010); create / delete /
 //! reorder are audited under the pseudo-entity `_views` and reverted by `write::undo`. Config / name / type
 //! edits are not audited — the ⚙ panel saves them debounced on every click (UI state, not business data).
+//!
+//! Private views (ADR 0010): `owner = NULL` is shared, `owner = <user>` is visible to that user only. Every read
+//! goes through `list` (viewer filter); update / delete go through `check_owner`. Positions are dense per owner
+//! scope — the shared views of an entity have their own 0..n, each user's private views theirs.
 
 use crate::now;
 use crate::schema::registry;
@@ -18,10 +22,68 @@ fn check_entity(entity: &str) -> Result<()> {
     Ok(())
 }
 
-fn ids_of(tx: &Connection, entity: &str) -> Result<Vec<i64>> {
-    let mut st = tx.prepare("SELECT id FROM views WHERE entity = ? ORDER BY position, id")?;
-    let r = st.query_map([entity], |r| r.get(0))?.collect::<rusqlite::Result<Vec<i64>>>()?;
+/// Ids of one owner scope of an entity (`owner` None = the shared views), in position order.
+fn ids_of(tx: &Connection, entity: &str, owner: Option<&str>) -> Result<Vec<i64>> {
+    let mut st = tx.prepare("SELECT id FROM views WHERE entity = ? AND owner IS ? ORDER BY position, id")?;
+    let r = st.query_map(params![entity, owner], |r| r.get(0))?.collect::<rusqlite::Result<Vec<i64>>>()?;
     Ok(r)
+}
+
+/// (entity, owner) of a view the `user` may see; a foreign private view answers exactly like a missing one.
+pub fn check_owner(c: &Connection, id: i64, user: &str) -> Result<(String, Option<String>)> {
+    let row: Option<(String, Option<String>)> =
+        c.query_row("SELECT entity, owner FROM views WHERE id = ?", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+    match row {
+        Some((e, o)) if o.as_deref().is_none_or(|o| o == user) => Ok((e, o)),
+        _ => bail!("view {id} not found"),
+    }
+}
+
+/// Every view `viewer` may see (None = all, for maintenance like the bench): shared ones first, then the
+/// viewer's private ones, each in position order. The `/api/meta.views` shape.
+pub fn list(c: &Connection, viewer: Option<&str>) -> Result<Vec<Value>> {
+    let mut st = c.prepare(
+        "SELECT id, entity, name, type, position, config, import_note, version, owner FROM views
+         WHERE ?1 IS NULL OR owner IS NULL OR owner = ?1 ORDER BY entity, owner IS NOT NULL, position, id",
+    )?;
+    let rows = st.query_map([viewer], |r| {
+        Ok(json!({
+            "id": r.get::<_, i64>(0)?, "entity": r.get::<_, String>(1)?, "name": r.get::<_, String>(2)?,
+            "type": r.get::<_, String>(3)?, "position": r.get::<_, i64>(4)?,
+            "config": serde_json::from_str::<Value>(&r.get::<_, String>(5)?).unwrap_or(json!({})),
+            "note": r.get::<_, Option<String>>(6)?, "version": r.get::<_, i64>(7)?, "owner": r.get::<_, Option<String>>(8)?,
+        }))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+/// Apply an id order to every owner scope those ids belong to (`merged_order` per scope); ids of other
+/// entities are ignored. `only_for` Some(user) = the shared scope + that user's (a request); None = every
+/// scope the ids belong to (undo). Returns the scopes' (old, new) orders concatenated.
+fn apply_order(tx: &Connection, entity: &str, ids: &[i64], only_for: Option<&str>) -> Result<(Vec<i64>, Vec<i64>)> {
+    let mut scopes: Vec<Option<String>> = vec![None];
+    if let Some(u) = only_for {
+        scopes.push(Some(u.to_string()));
+    } else {
+        for id in ids {
+            let o: Option<Option<String>> =
+                tx.query_row("SELECT owner FROM views WHERE id = ? AND entity = ?", params![id, entity], |r| r.get(0)).optional()?;
+            if let Some(Some(o)) = o {
+                if !scopes.contains(&Some(o.clone())) {
+                    scopes.push(Some(o));
+                }
+            }
+        }
+    }
+    let (mut old, mut new) = (Vec::new(), Vec::new());
+    for sc in &scopes {
+        let cur = ids_of(tx, entity, sc.as_deref())?;
+        let next = merged_order(&cur, ids);
+        renumber(tx, &next)?;
+        old.extend(cur);
+        new.extend(next);
+    }
+    Ok((old, new))
 }
 
 /// Write positions 0..n in the given order (ids of one entity).
@@ -49,25 +111,26 @@ fn merged_order(cur: &[i64], ids: &[i64]) -> Vec<i64> {
 fn row_json(tx: &Connection, id: i64) -> Result<Option<Value>> {
     Ok(tx
         .query_row(
-            "SELECT entity, name, type, position, config, notion_view_id, import_note, created_at FROM views WHERE id = ?",
+            "SELECT entity, name, type, position, config, notion_view_id, import_note, created_at, owner FROM views WHERE id = ?",
             [id],
             |r| {
                 Ok(json!({
                     "id": id, "entity": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "type": r.get::<_, String>(2)?,
                     "position": r.get::<_, i64>(3)?, "config": r.get::<_, String>(4)?, "notion_view_id": r.get::<_, Option<String>>(5)?,
                     "import_note": r.get::<_, Option<String>>(6)?, "created_at": r.get::<_, String>(7)?,
+                    "owner": r.get::<_, Option<String>>(8)?,
                 }))
             },
         )
         .optional()?)
 }
 
-/// Insert a view at `at` (None = last); later views shift down. Returns the new id.
-fn insert_at(tx: &Connection, entity: &str, name: &str, vtype: &str, config: &str, at: Option<usize>) -> Result<i64> {
-    let mut order = ids_of(tx, entity)?;
+/// Insert a view at `at` (None = last) of its owner scope; later views shift down. Returns the new id.
+fn insert_at(tx: &Connection, entity: &str, name: &str, vtype: &str, config: &str, at: Option<usize>, owner: Option<&str>) -> Result<i64> {
+    let mut order = ids_of(tx, entity, owner)?;
     tx.execute(
-        "INSERT INTO views (entity, name, type, position, config, created_at, updated_at) VALUES (?,?,?,?,?,?,?)",
-        params![entity, name, vtype, order.len() as i64, config, now(), now()],
+        "INSERT INTO views (entity, name, type, position, config, created_at, updated_at, owner) VALUES (?,?,?,?,?,?,?,?)",
+        params![entity, name, vtype, order.len() as i64, config, now(), now(), owner],
     )?;
     let id = tx.last_insert_rowid();
     order.insert(at.unwrap_or(order.len()).min(order.len()), id);
@@ -75,8 +138,9 @@ fn insert_at(tx: &Connection, entity: &str, name: &str, vtype: &str, config: &st
     Ok(id)
 }
 
-/// Create a view (`at` None = append). Audited; returns (id, batch).
-pub fn create(c: &mut Connection, actor: &str, entity: &str, name: &str, vtype: &str, config: &Value, at: Option<usize>) -> Result<(i64, i64)> {
+/// Create a view (`at` None = append to its scope; `owner` Some = private to that user). Audited; returns (id, batch).
+#[allow(clippy::too_many_arguments)]
+pub fn create(c: &mut Connection, actor: &str, entity: &str, name: &str, vtype: &str, config: &Value, at: Option<usize>, owner: Option<&str>) -> Result<(i64, i64)> {
     check_entity(entity)?;
     let name = name.trim();
     if name.is_empty() {
@@ -84,18 +148,16 @@ pub fn create(c: &mut Connection, actor: &str, entity: &str, name: &str, vtype: 
     }
     let tx = c.transaction()?;
     let batch = new_batch(&tx, actor, &format!("Ansicht „{name}“ angelegt"))?;
-    let id = insert_at(&tx, entity, name, vtype, &config.to_string(), at)?;
+    let id = insert_at(&tx, entity, name, vtype, &config.to_string(), at, owner)?;
     audit_pub(&tx, batch, actor, VIEWS, id, "create", Some(entity), &Value::Null, &row_json(&tx, id)?.unwrap_or_default())?;
     tx.commit()?;
     Ok((id, batch))
 }
 
-/// Change name / type / config (any subset). Not audited (see module doc).
-pub fn update(c: &mut Connection, id: i64, name: Option<&str>, vtype: Option<&str>, config: Option<&Value>) -> Result<()> {
+/// Change name / type / config (any subset) of a view `user` may see. Not audited (see module doc).
+pub fn update(c: &mut Connection, user: &str, id: i64, name: Option<&str>, vtype: Option<&str>, config: Option<&Value>) -> Result<()> {
     let tx = c.transaction()?;
-    if tx.query_row("SELECT 1 FROM views WHERE id = ?", [id], |_| Ok(())).optional()?.is_none() {
-        bail!("unknown view {id}");
-    }
+    check_owner(&tx, id, user)?;
     if let Some(n) = name.map(str::trim) {
         if n.is_empty() {
             bail!("name required");
@@ -113,14 +175,14 @@ pub fn update(c: &mut Connection, id: i64, name: Option<&str>, vtype: Option<&st
     Ok(())
 }
 
-/// Delete a view (never an entity's last one). Audited with the full row, so undo restores it in place.
-/// Returns (entity, batch).
+/// Delete a view `actor` may see (never an entity's last shared one). Audited with the full row, so undo
+/// restores it in place. Returns (entity, batch).
 pub fn delete(c: &mut Connection, actor: &str, id: i64) -> Result<(String, i64)> {
     let tx = c.transaction()?;
-    let row = row_json(&tx, id)?.ok_or_else(|| anyhow!("unknown view {id}"))?;
-    let entity = row["entity"].as_str().unwrap_or_default().to_string();
-    let mut order = ids_of(&tx, &entity)?;
-    if order.len() <= 1 {
+    let (entity, owner) = check_owner(&tx, id, actor)?;
+    let row = row_json(&tx, id)?.ok_or_else(|| anyhow!("view {id} not found"))?;
+    let mut order = ids_of(&tx, &entity, owner.as_deref())?;
+    if owner.is_none() && order.len() <= 1 {
         bail!("Die letzte Ansicht einer Datenbank kann nicht gelöscht werden");
     }
     let batch = new_batch(&tx, actor, &format!("Ansicht „{}“ gelöscht", row["name"].as_str().unwrap_or_default()))?;
@@ -132,14 +194,13 @@ pub fn delete(c: &mut Connection, actor: &str, id: i64) -> Result<(String, i64)>
     Ok((entity, batch))
 }
 
-/// Set an entity's view order in one transaction (see `merged_order`). Audited; returns the batch.
+/// Set an entity's view order in one transaction: the shared views and `actor`'s private views, each scope
+/// on its own (see `merged_order`; no cross-scope moves, other users' private ids are ignored). Audited.
 pub fn reorder(c: &mut Connection, actor: &str, entity: &str, ids: &[i64]) -> Result<i64> {
     check_entity(entity)?;
     let tx = c.transaction()?;
     let batch = new_batch(&tx, actor, "Ansichten umsortiert")?;
-    let cur = ids_of(&tx, entity)?;
-    let next = merged_order(&cur, ids);
-    renumber(&tx, &next)?;
+    let (cur, next) = apply_order(&tx, entity, ids, Some(actor))?;
     audit_pub(&tx, batch, actor, VIEWS, 0, "order", Some(entity), &json!(cur), &json!(next))?;
     tx.commit()?;
     Ok(batch)
@@ -152,16 +213,17 @@ pub(crate) fn undo_entry(tx: &Transaction, batch: i64, actor: &str, id: i64, act
             if tx.execute("DELETE FROM views WHERE id = ?", [id])? == 0 {
                 return Ok(false);
             }
-            renumber(tx, &ids_of(tx, entity)?)?;
+            renumber(tx, &ids_of(tx, entity, new["owner"].as_str())?)?;
             audit_pub(tx, batch, actor, VIEWS, id, "delete", Some(entity), new, &Value::Null)?;
             Ok(true)
         }
         "delete" => {
             // restore under the old id when it is still free (links `#v=<id>` keep working), at its old place
             let free = tx.query_row("SELECT 1 FROM views WHERE id = ?", [id], |_| Ok(())).optional()?.is_none();
-            let mut order = ids_of(tx, entity)?;
+            let owner = old["owner"].as_str();
+            let mut order = ids_of(tx, entity, owner)?;
             tx.execute(
-                "INSERT INTO views (id, entity, name, type, position, config, notion_view_id, import_note, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO views (id, entity, name, type, position, config, notion_view_id, import_note, created_at, updated_at, owner) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 params![
                     if free { Some(id) } else { None },
                     entity,
@@ -172,7 +234,8 @@ pub(crate) fn undo_entry(tx: &Transaction, batch: i64, actor: &str, id: i64, act
                     old["notion_view_id"].as_str(),
                     old["import_note"].as_str(),
                     old["created_at"].as_str().unwrap_or_default(),
-                    now()
+                    now(),
+                    owner
                 ],
             )?;
             let nid = tx.last_insert_rowid();
@@ -183,10 +246,9 @@ pub(crate) fn undo_entry(tx: &Transaction, batch: i64, actor: &str, id: i64, act
             Ok(true)
         }
         "order" => {
+            // `old` = every scope's order concatenated (pre-0010 entries: the shared order only)
             let ids: Vec<i64> = serde_json::from_value(old.clone()).unwrap_or_default();
-            let cur = ids_of(tx, entity)?;
-            let next = merged_order(&cur, &ids);
-            renumber(tx, &next)?;
+            let (cur, next) = apply_order(tx, entity, &ids, None)?;
             audit_pub(tx, batch, actor, VIEWS, 0, "order", Some(entity), &json!(cur), &json!(next))?;
             Ok(true)
         }
@@ -200,7 +262,7 @@ mod tests {
     use crate::write::undo;
 
     fn names(c: &Connection, e: &str) -> Vec<String> {
-        let mut st = c.prepare("SELECT name || ':' || position FROM views WHERE entity = ? ORDER BY position, id").unwrap();
+        let mut st = c.prepare("SELECT name || ':' || position FROM views WHERE entity = ? AND owner IS NULL ORDER BY position, id").unwrap();
         st.query_map([e], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap()
     }
 
@@ -210,11 +272,11 @@ mod tests {
         crate::migrate(&c).unwrap();
         c.execute("DELETE FROM views", []).unwrap();
         let cfg = json!({"columns": []});
-        let (a, _) = create(&mut c, "t", "products", "A", "table", &cfg, None).unwrap();
-        let (b, _) = create(&mut c, "t", "products", "B", "table", &cfg, None).unwrap();
-        let (cc, _) = create(&mut c, "t", "products", "C", "gallery", &cfg, Some(0)).unwrap();
+        let (a, _) = create(&mut c, "t", "products", "A", "table", &cfg, None, None).unwrap();
+        let (b, _) = create(&mut c, "t", "products", "B", "table", &cfg, None, None).unwrap();
+        let (cc, _) = create(&mut c, "t", "products", "C", "gallery", &cfg, Some(0), None).unwrap();
         assert_eq!(names(&c, "products"), ["C:0", "A:1", "B:2"]);
-        assert!(create(&mut c, "t", "nope", "X", "table", &cfg, None).is_err());
+        assert!(create(&mut c, "t", "nope", "X", "table", &cfg, None, None).is_err());
 
         // partial list: named first, rest keep their order; foreign ids ignored
         let ob = reorder(&mut c, "t", "products", &[b, 999]).unwrap();
@@ -239,12 +301,64 @@ mod tests {
         assert!(delete(&mut c, "t", cc).is_err());
     }
 
+    fn mine(c: &Connection, e: &str, u: &str) -> Vec<String> {
+        list(c, Some(u)).unwrap().into_iter().filter(|v| v["entity"] == e && v["owner"] == u)
+            .map(|v| format!("{}:{}", v["name"].as_str().unwrap(), v["position"])).collect()
+    }
+
+    #[test]
+    fn private_views_scoped_per_owner() {
+        let mut c = Connection::open_in_memory().unwrap();
+        crate::migrate(&c).unwrap();
+        c.execute("DELETE FROM views", []).unwrap();
+        let cfg = json!({});
+        let (s1, _) = create(&mut c, "philip", "products", "S1", "table", &cfg, None, None).unwrap();
+        let (s2, _) = create(&mut c, "philip", "products", "S2", "table", &cfg, None, None).unwrap();
+        let (p1, _) = create(&mut c, "philip", "products", "P1", "table", &cfg, None, Some("philip")).unwrap();
+        let (p2, pb) = create(&mut c, "philip", "products", "P2", "table", &cfg, None, Some("philip")).unwrap();
+        let (a1, _) = create(&mut c, "artur", "products", "A1", "table", &cfg, None, Some("artur")).unwrap();
+        // dense per scope; each viewer sees shared first, then only their own
+        assert_eq!(names(&c, "products"), ["S1:0", "S2:1"]);
+        assert_eq!(mine(&c, "products", "philip"), ["P1:0", "P2:1"]);
+        assert_eq!(mine(&c, "products", "artur"), ["A1:0"]);
+        let seen: Vec<i64> = list(&c, Some("philip")).unwrap().iter().map(|v| v["id"].as_i64().unwrap()).collect();
+        assert_eq!(seen, [s1, s2, p1, p2]);
+        assert_eq!(list(&c, None).unwrap().len(), 5);
+
+        // nobody edits / deletes a foreign private view by id
+        assert!(update(&mut c, "artur", p1, Some("x"), None, None).unwrap_err().to_string().contains("not found"));
+        assert!(delete(&mut c, "artur", p1).is_err());
+        update(&mut c, "philip", p1, Some("P1b"), None, None).unwrap();
+
+        // reorder: both own scopes at once, artur's id ignored, no cross-scope move
+        let ob = reorder(&mut c, "philip", "products", &[p2, s2, a1, p1, s1]).unwrap();
+        assert_eq!(names(&c, "products"), ["S2:0", "S1:1"]);
+        assert_eq!(mine(&c, "products", "philip"), ["P2:0", "P1b:1"]);
+        assert_eq!(mine(&c, "products", "artur"), ["A1:0"]);
+        undo(&mut c, "artur", ob).unwrap();
+        assert_eq!(names(&c, "products"), ["S1:0", "S2:1"]);
+        assert_eq!(mine(&c, "products", "philip"), ["P1b:0", "P2:1"]);
+
+        // delete + undo restores the private view in its own scope; undo of create removes it again
+        let (_, db) = delete(&mut c, "philip", p1).unwrap();
+        assert_eq!(mine(&c, "products", "philip"), ["P2:0"]);
+        undo(&mut c, "philip", db).unwrap();
+        assert_eq!(mine(&c, "products", "philip"), ["P1b:0", "P2:1"]);
+        undo(&mut c, "philip", pb).unwrap();
+        assert_eq!(mine(&c, "products", "philip"), ["P1b:0"]);
+
+        // the last SHARED view stays; private views never count toward it
+        delete(&mut c, "philip", s1).unwrap();
+        assert!(delete(&mut c, "philip", s2).is_err());
+        delete(&mut c, "philip", p1).unwrap();
+    }
+
     #[test]
     fn undo_create_removes_view() {
         let mut c = Connection::open_in_memory().unwrap();
         crate::migrate(&c).unwrap();
         let before = names(&c, "orders").len();
-        let (_, batch) = create(&mut c, "t", "orders", "Neu", "table", &json!({}), None).unwrap();
+        let (_, batch) = create(&mut c, "t", "orders", "Neu", "table", &json!({}), None, None).unwrap();
         assert_eq!(names(&c, "orders").len(), before + 1);
         undo(&mut c, "t", batch).unwrap();
         assert_eq!(names(&c, "orders").len(), before);

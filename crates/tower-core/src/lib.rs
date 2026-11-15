@@ -2,6 +2,7 @@
 //! version check, audit log, undo and trash.
 
 pub mod module;
+pub mod prefs;
 pub mod query;
 pub mod sale;
 pub mod schema;
@@ -39,6 +40,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { name: "008_sale_model", sql: include_str!("../migrations/008_sale_model.sql") },
     Migration { name: "009_mapping_fields", sql: include_str!("../migrations/009_mapping_fields.sql") },
     Migration { name: "010_views_dense_positions", sql: include_str!("../migrations/010_views_dense_positions.sql") },
+    Migration { name: "011_user_scoped_state", sql: include_str!("../migrations/011_user_scoped_state.sql") },
 ];
 const SEED_OPTIONS: &str = include_str!("seed_options.json");
 
