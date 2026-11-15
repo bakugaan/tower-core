@@ -115,8 +115,9 @@ pub struct McpTool {
 
 /// One insight mark of the X-ray view (hold Opt/Alt in the UI, ADR 0008). `field` = a field key of the
 /// entity (the cell / property gets the colour + tooltip), or `""` = a row-level line in the detail's
-/// insight panel. `state`: `missing` (red) · `warn` (amber) · `ok` (green) · `agent` (blue: value written by
-/// an agent/job, not a person) · `info` (neutral).
+/// insight panel. Readiness states (drawn as a cell frame): `missing` (red) · `warn` (amber) · `ok` (green).
+/// Origin states (cell fill; core emits them for the last writer of each field): `info` (a person, no fill) ·
+/// `research` (blue) · `enrich` (violet) · `legacy` (grey: old mapping tool / Notion import) · `agent` (brown).
 /// `group` names the aspect (e.g. "Pamono", "Enrich") — the panel groups row lines by it.
 #[derive(Serialize, Clone, Debug)]
 pub struct Mark {
