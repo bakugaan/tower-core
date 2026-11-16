@@ -83,6 +83,17 @@ pub struct Entity {
     pub has_images: bool,
 }
 
+/// Image table and its owner column for entities with an image strip (`has_images`): products since the
+/// start, Kunden and Aufträge since 0.10.40 (before that their pictures lived in the note body).
+pub fn image_table(ekey: &str) -> Option<(&'static str, &'static str)> {
+    match ekey {
+        "products" => Some(("product_images", "product_id")),
+        "clients" => Some(("client_images", "client_id")),
+        "orders" => Some(("order_images", "order_id")),
+        _ => None,
+    }
+}
+
 impl Entity {
     pub fn field(&self, key: &str) -> Option<&Field> {
         self.fields.iter().find(|f| f.key == key)
@@ -271,6 +282,8 @@ pub const LEAD_TIME: &str = "CASE WHEN t.repeatable THEN '2-4 Wochen' WHEN COALE
 /// First image of the product of Position `i` (live), the fallback when a Position has no photo snapshot.
 const COVER_ITEM_LIVE: &str = "SELECT f.sha256 || '.' || f.ext FROM product_images pi JOIN files f ON f.id = pi.file_id WHERE pi.product_id = i.product_id ORDER BY pi.position, pi.id LIMIT 1";
 
+const COVER_CLIENT: &str = "SELECT f.sha256 || '.' || f.ext FROM client_images ci JOIN files f ON f.id = ci.file_id WHERE ci.client_id = t.id ORDER BY ci.position, ci.id LIMIT 1";
+const COVER_ORDER: &str = "SELECT f.sha256 || '.' || f.ext FROM order_images oi JOIN files f ON f.id = oi.file_id WHERE oi.order_id = t.id ORDER BY oi.position, oi.id LIMIT 1";
 const COVER_PRODUCT: &str = "SELECT f.sha256 || '.' || f.ext FROM product_images pi JOIN files f ON f.id = pi.file_id WHERE pi.product_id = t.id ORDER BY pi.position, pi.id LIMIT 1";
 
 /// Detail-page section of the mapping/SEO texts.
@@ -371,7 +384,7 @@ fn build() -> Registry {
         title_tpl: title_tpl("clients"),
         title_field: "name",
         icon: "👤",
-        has_images: false,
+        has_images: true,
         fields: vec![
             auto("display_no", "ID", "KD-"),
             col("name", "Name", Title),
@@ -380,8 +393,9 @@ fn build() -> Registry {
                 "cover",
                 "Bild",
                 Image,
+                // own image first (0.10.40), else the product photo of the latest purchase
                 &format!(
-                    "SELECT COALESCE(i.cover, ({COVER_ITEM_LIVE})) AS c FROM orders o JOIN order_items i ON i.order_id = o.id AND i.deleted_at IS NULL WHERE o.client_id = t.id AND o.deleted_at IS NULL AND COALESCE(i.cover, ({COVER_ITEM_LIVE})) IS NOT NULL ORDER BY o.date IS NULL, o.date DESC, o.id DESC, i.id LIMIT 1"
+                    "SELECT COALESCE(({COVER_CLIENT}), (SELECT COALESCE(i.cover, ({COVER_ITEM_LIVE})) AS c FROM orders o JOIN order_items i ON i.order_id = o.id AND i.deleted_at IS NULL WHERE o.client_id = t.id AND o.deleted_at IS NULL AND COALESCE(i.cover, ({COVER_ITEM_LIVE})) IS NOT NULL ORDER BY o.date IS NULL, o.date DESC, o.id DESC, i.id LIMIT 1))"
                 ),
             ),
             col("email", "E-Mail", Email),
@@ -435,7 +449,7 @@ fn build() -> Registry {
         title_tpl: title_tpl("orders"),
         title_field: "title",
         icon: "🧾",
-        has_images: false,
+        has_images: true,
         fields: vec![
             auto("order_no", "Nr.", "OR-"),
             formula("title", "Auftrag", Title, &title_tpl("orders").replace("{a}", "t")),
@@ -444,7 +458,8 @@ fn build() -> Registry {
                 "Bild",
                 Image,
                 // the first Position's photo snapshot (the product's first image at the time of sale)
-                &format!("SELECT COALESCE(i.cover, ({})) FROM order_items i WHERE i.order_id = t.id AND i.deleted_at IS NULL ORDER BY i.id LIMIT 1", COVER_ITEM_LIVE),
+                // own image first (0.10.40), else the first Position's photo
+                &format!("SELECT COALESCE(({COVER_ORDER}), (SELECT COALESCE(i.cover, ({COVER_ITEM_LIVE})) FROM order_items i WHERE i.order_id = t.id AND i.deleted_at IS NULL ORDER BY i.id LIMIT 1))"),
             ),
             rel_fk("client", "Kunde", "client_id", "clients"),
             col("date", "Datum", Date),

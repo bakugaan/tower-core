@@ -42,6 +42,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { name: "010_views_dense_positions", sql: include_str!("../migrations/010_views_dense_positions.sql") },
     Migration { name: "011_user_scoped_state", sql: include_str!("../migrations/011_user_scoped_state.sql") },
     Migration { name: "012_order_kind_multi", sql: include_str!("../migrations/012_order_kind_multi.sql") },
+    Migration { name: "013_row_images", sql: include_str!("../migrations/013_row_images.sql") },
 ];
 const SEED_OPTIONS: &str = include_str!("seed_options.json");
 
