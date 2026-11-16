@@ -67,6 +67,10 @@ pub struct ViewConfig {
     /// board: hide empty columns. Absent: hidden only while a filter is active (legacy)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub board_hide_empty: Option<bool>,
+    /// board: column order of this view (option values, null = "Ohne …"), set by dragging a column header.
+    /// Absent/empty: the field's option order. Values not listed follow in option order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub board_order: Vec<Value>,
     /// conditional colour: first rule whose condition matches colours the row/card
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub colors: Vec<ColorRule>,
@@ -760,7 +764,7 @@ mod tests {
         // a saved pre-panel config: re-serialising must not add any of the new keys
         let old = json!({"columns": [{"field": "name", "width": 200}], "wrap": true, "frozen": 1, "group": {"field": "progress", "by": "option", "dir": null, "hide_empty": false}});
         let s = serde_json::to_value(cfg(old)).unwrap();
-        for k in ["preview", "fit_image", "open_in", "sub_group", "hidden_groups", "hidden_sub_groups", "wrap_cols", "show_empty_groups", "color_groups", "board_hide_empty", "colors"] {
+        for k in ["preview", "fit_image", "open_in", "sub_group", "hidden_groups", "hidden_sub_groups", "wrap_cols", "show_empty_groups", "color_groups", "board_hide_empty", "board_order", "colors"] {
             assert!(s.get(k).is_none(), "{k} leaked into an old config");
         }
         assert_eq!(s["wrap"], json!(true));

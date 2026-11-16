@@ -558,7 +558,7 @@ fn rename_in_views(tx: &Transaction, ekey: &str, fkey: &str, old: &str, new: &st
     for (id, raw) in views {
         let Ok(mut cfg) = serde_json::from_str::<Value>(&raw) else { continue };
         let mut hit = walk(&mut cfg, fkey, old, new);
-        let groups = [("board_by", "hidden_groups"), ("group", "hidden_groups"), ("sub_group", "hidden_sub_groups")];
+        let groups = [("board_by", "hidden_groups"), ("board_by", "board_order"), ("group", "hidden_groups"), ("sub_group", "hidden_sub_groups")];
         for (by, hid) in groups {
             let on = match &cfg[by] {
                 Value::String(s) => s == fkey,
