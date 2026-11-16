@@ -449,7 +449,7 @@ fn build() -> Registry {
             rel_fk("client", "Kunde", "client_id", "clients"),
             col("date", "Datum", Date),
             col("status", "Lieferstatus", Status),
-            col("kind", "Art", Select),
+            col("kind", "Art", Multi),
             col("channel", "Kanal", Select),
             col("salesperson", "Ansprechpartner", Select),
             formula("total", "Summe", Money, order_total),

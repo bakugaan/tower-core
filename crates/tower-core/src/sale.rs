@@ -354,7 +354,7 @@ mod tests {
         let products: i64 = c.query_row("SELECT COUNT(*) FROM products", [], |r| r.get(0)).unwrap();
         assert_eq!(products, 3);
         let kind: String = c.query_row("SELECT kind FROM orders ORDER BY id LIMIT 1", [], |r| r.get(0)).unwrap();
-        assert_eq!(kind, "Verkauf");
+        assert_eq!(kind, r#"["Verkauf"]"#);
     }
 
     #[test]
