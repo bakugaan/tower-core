@@ -96,7 +96,12 @@ impl Store {
         let path = self.original_path(&sha, &ext);
         std::fs::create_dir_all(path.parent().unwrap())?;
         std::fs::write(&path, bytes).with_context(|| format!("write {}", path.display()))?;
-        let (w, h) = if matches!(ext.as_str(), "jpg" | "png" | "gif" | "webp") { self.make_thumbs(&sha, bytes).unwrap_or((None, None)) } else { (None, None) };
+        let (w, h) = match ext.as_str() {
+            "jpg" | "png" | "gif" | "webp" => self.make_thumbs(&sha, bytes).unwrap_or((None, None)),
+            // SketchUp: the embedded preview picture becomes the thumbnail (ADR 0013 §5); width/height = the preview's
+            "skp" => skp_preview(bytes).and_then(|p| self.make_thumbs(&sha, p).ok()).unwrap_or((None, None)),
+            _ => (None, None),
+        };
         c.execute(
             "INSERT INTO files (sha256, ext, mime, bytes, width, height, orig_name, source_url_key, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
             params![sha, ext, mime_for(&ext), bytes.len() as i64, w, h, orig_name, Option::<&str>::None, zwerk_core::now()],
@@ -144,6 +149,12 @@ impl Store {
 }
 
 /// Content type for a stored extension. Script-capable types (html, svg, xml) stay octet-stream on purpose.
+/// Types a browser shows itself (served `inline`; the UI's document viewer shows them, the rest goes to the system
+/// program or downloads). The ONE rule for both — the UI reads it as `inline` on each document.
+pub fn shows_inline(mime: &str) -> bool {
+    mime == "application/pdf" || ["image/", "text/", "video/", "audio/"].iter().any(|p| mime.starts_with(p))
+}
+
 pub fn mime_for(ext: &str) -> &'static str {
     match ext {
         "jpg" | "jpeg" => "image/jpeg",
@@ -316,6 +327,52 @@ pub fn repair_orientation(store: &Store, c: &Connection) -> Result<(usize, Vec<S
     Ok((fixed, failed))
 }
 
+/// The preview picture embedded in a SketchUp file: the first complete PNG (signature … `IEND` chunk), walked
+/// chunk by chunk. Checked on a real file (2026-11-16, SketchUp 2024): PNG at byte 148, 256 × 256 px; later PNGs
+/// in the file are textures. None = no preview → the tile keeps its type icon.
+pub fn skp_preview(b: &[u8]) -> Option<&[u8]> {
+    const SIG: &[u8] = b"\x89PNG\r\n\x1a\n";
+    let start = b.windows(SIG.len()).position(|w| w == SIG)?;
+    let mut i = start + SIG.len();
+    loop {
+        let len = u32::from_be_bytes(b.get(i..i + 4)?.try_into().ok()?) as usize;
+        let kind = b.get(i + 4..i + 8)?;
+        let end = i.checked_add(12)?.checked_add(len)?;   // length + type + data + crc
+        if end > b.len() {
+            return None;
+        }
+        if kind == b"IEND" {
+            return Some(&b[start..end]);
+        }
+        i = end;
+    }
+}
+
+/// One-off backfill (0.10.x, ADR 0013 §5): SKP documents stored before the preview extraction get their
+/// thumbnails + width/height. Idempotent — only files without width are touched. Returns (done, no preview, failed).
+pub fn backfill_skp_previews(store: &Store, c: &Connection) -> Result<(usize, usize, Vec<String>)> {
+    let rows: Vec<(i64, String)> = c
+        .prepare("SELECT id, sha256 FROM files WHERE ext = 'skp' AND width IS NULL")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let (mut done, mut none, mut failed) = (0, 0, vec![]);
+    for (id, sha) in rows {
+        let bytes = match std::fs::read(store.original_path(&sha, "skp")) {
+            Ok(b) => b,
+            Err(e) => { failed.push(format!("{sha}.skp: {e}")); continue; }
+        };
+        let Some(png) = skp_preview(&bytes) else { none += 1; continue };
+        match store.make_thumbs(&sha, png) {
+            Ok((w, h)) => {
+                c.execute("UPDATE files SET width = ?1, height = ?2 WHERE id = ?3", params![w, h, id])?;
+                done += 1;
+            }
+            Err(e) => failed.push(format!("{sha}.skp: {e:#}")),
+        }
+    }
+    Ok((done, none, failed))
+}
+
 pub fn exists(p: &Path) -> bool {
     p.exists()
 }
@@ -328,5 +385,46 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("zwerk-files-test-{}", std::process::id()));
         let c = rusqlite::Connection::open_in_memory().unwrap();
         assert!(super::Store::new(&dir).put(&c, &[], None, None).is_err());
+    }
+
+    fn png(w: u32, h: u32) -> Vec<u8> {
+        let mut out = vec![];
+        image::RgbImage::from_pixel(w, h, image::Rgb([200, 30, 30]))
+            .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+            .unwrap();
+        out
+    }
+
+    #[test]
+    fn skp_preview_is_first_whole_png() {
+        let (a, b) = (png(256, 256), png(8, 8));
+        let mut f = b"\xff\xfe\xff\x0eS\x00k\x00e\x00t\x00c\x00h\x00U\x00p\x00".to_vec();
+        f.extend_from_slice(&a);
+        f.extend_from_slice(b"model data");
+        f.extend_from_slice(&b);
+        let p = super::skp_preview(&f).expect("preview");
+        assert_eq!(p, &a[..]);
+        assert_eq!(image::load_from_memory(p).unwrap().width(), 256);
+        // truncated PNG → none; no PNG → none
+        assert!(super::skp_preview(&f[..20 + a.len() / 2]).is_none());
+        assert!(super::skp_preview(b"SketchUp Model without preview").is_none());
+    }
+
+    #[test]
+    fn skp_document_gets_thumbnails() {
+        let dir = std::env::temp_dir().join(format!("zwerk-files-skp-{}", std::process::id()));
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE files (id INTEGER PRIMARY KEY, sha256 TEXT UNIQUE, ext TEXT, mime TEXT, bytes INTEGER, width INTEGER, height INTEGER, orig_name TEXT, source_url_key TEXT, created_at TEXT)").unwrap();
+        let mut f = b"\xff\xfe\xff\x0eS\x00k\x00".to_vec();
+        f.extend_from_slice(&png(256, 200));
+        let store = super::Store::new(&dir);
+        let st = store.put_document(&c, &f, Some("Sideboard.skp")).unwrap();
+        assert_eq!(st.ext, "skp");
+        let wh: (i64, i64) = c.query_row("SELECT width, height FROM files WHERE id = ?", [st.id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!(wh, (256, 200));
+        assert!(store.thumb_path(&st.sha, 160).exists() && store.thumb_path(&st.sha, 640).exists());
+        // backfill finds nothing left to do
+        assert_eq!(super::backfill_skp_previews(&store, &c).unwrap().0, 0);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
