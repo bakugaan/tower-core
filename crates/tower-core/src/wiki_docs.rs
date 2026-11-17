@@ -1,0 +1,565 @@
+//! The Wiki's prose layer (ADR 0014 §1.3, §3, §3a): authored Markdown read at RUNTIME from zwerk-doc
+//! (`ZWERK_DOC`, default `~/cmd-center/projects/zwerk-doc`), so a doc edit shows without a deploy. A host
+//! without the docs gets [`Docs::empty`] — facts only, never an error.
+//!
+//! Address convention (where the prose of a key lives):
+//! - `module:<id>` → the lead of `modules/<id>.md` (text before its first `##`, else its first `##` section).
+//! - any key → a marker line `<!-- wiki:<key> -->` in any doc file (modules/, platform/, zwerk/, decisions/):
+//!   the marker owns the heading right below it (its whole section, sub-headings included) — or, without a
+//!   heading, the text up to the next heading. Markers are invisible in Obsidian/GitHub; renaming a heading
+//!   cannot break them. Several markers may stand on consecutive lines.
+//! - `adr:<nnnn>` → `decisions/<nnnn>-*.md` and `decisions/archive/<nnnn>-*.md` (whole file).
+//! - `term:<slug>` → one row of `glossary.md` (slug of the bold term, see [`slug`]).
+//! - `guide:<slug>` → `guides/<nn>-<slug>.md` (frontmatter `title:`, `verified:`), ordered by `<nn>`.
+//!
+//! Guide markup (rendered by [`render`]): `[[wiki:<key>]]` / `[[wiki:<key>|Text]]` = inline slot to a page,
+//! `[[open:<zwerk address>]]` = „Ausprobieren“ button (opened through `openIn()`), `> [!tip]` = tip box (GFM
+//! alert). Raw HTML in a doc renders as text (CSP: no inline script, no injected markup); only `http(s):` /
+//! `mailto:` links survive, doc-relative links become plain text.
+
+use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd, html};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+/// One decision record.
+#[derive(Clone, Debug)]
+pub struct Adr {
+    pub num: String,
+    pub title: String,
+    pub status: String,
+    pub file: String,
+    pub archived: bool,
+    pub md: String,
+}
+
+/// One glossary row.
+#[derive(Clone, Debug)]
+pub struct Term {
+    pub slug: String,
+    pub name: String,
+    pub group: String,
+    pub md: String,
+}
+
+/// One guide (Anleitung).
+#[derive(Clone, Debug)]
+pub struct Guide {
+    pub slug: String,
+    pub n: u32,
+    pub title: String,
+    pub verified: String,
+    pub file: String,
+    pub md: String,
+}
+
+/// One `[[wiki:…]]` / `[[open:…]]` link in a guide.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GuideLink {
+    pub guide: String,
+    pub step: String,
+    pub kind: &'static str,
+    pub target: String,
+}
+
+/// Everything the wiki reads from zwerk-doc, loaded once per request (small: a few dozen files).
+#[derive(Clone, Debug, Default)]
+pub struct Docs {
+    pub root: Option<PathBuf>,
+    pub adrs: Vec<Adr>,
+    pub terms: Vec<Term>,
+    pub guides: Vec<Guide>,
+    /// key → [(file, markdown)] from `<!-- wiki:<key> -->` markers and module leads.
+    pub prose: HashMap<String, Vec<(String, String)>>,
+}
+
+/// `ZWERK_DOC`, else `$HOME/cmd-center/projects/zwerk-doc`.
+pub fn default_root() -> PathBuf {
+    if let Some(p) = std::env::var_os("ZWERK_DOC") {
+        return PathBuf::from(p);
+    }
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    home.join("cmd-center/projects/zwerk-doc")
+}
+
+/// URL-ish slug: lower case, umlauts folded (ä→ae …), every other non-alphanumeric run → `-`.
+pub fn slug(s: &str) -> String {
+    let mut out = String::new();
+    for ch in s.to_lowercase().chars() {
+        match ch {
+            'ä' => out.push_str("ae"),
+            'ö' => out.push_str("oe"),
+            'ü' => out.push_str("ue"),
+            'ß' => out.push_str("ss"),
+            c if c.is_ascii_alphanumeric() => out.push(c),
+            _ => {
+                if !out.ends_with('-') {
+                    out.push('-');
+                }
+            }
+        }
+    }
+    out.trim_matches('-').to_string()
+}
+
+fn heading_level(line: &str) -> Option<usize> {
+    let n = line.chars().take_while(|c| *c == '#').count();
+    (n > 0 && n <= 6 && line[n..].starts_with(' ')).then_some(n)
+}
+
+fn marker_keys(line: &str) -> Option<Vec<String>> {
+    let t = line.trim();
+    let inner = t.strip_prefix("<!--")?.strip_suffix("-->")?.trim();
+    let rest = inner.strip_prefix("wiki:")?;
+    Some(rest.split_whitespace().map(|k| k.trim_start_matches("wiki:").to_string()).filter(|k| !k.is_empty()).collect())
+}
+
+/// Lines of one marked section: the heading right below the markers and everything up to the next heading of
+/// the same or a higher level (the heading line itself is kept — it names the section).
+fn marked_sections(text: &str) -> Vec<(String, String)> {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut out = vec![];
+    let mut i = 0;
+    while i < lines.len() {
+        let Some(mut keys) = marker_keys(lines[i]) else {
+            i += 1;
+            continue;
+        };
+        let mut j = i + 1;
+        while j < lines.len() {
+            if let Some(k) = marker_keys(lines[j]) {
+                keys.extend(k);
+                j += 1;
+            } else if lines[j].trim().is_empty() {
+                j += 1;
+            } else {
+                break;
+            }
+        }
+        let start = j;
+        let lvl = lines.get(j).and_then(|l| heading_level(l));
+        let mut end = start + usize::from(lvl.is_some());
+        while end < lines.len() {
+            let l = lines[end];
+            if marker_keys(l).is_some() {
+                break;
+            }
+            match (heading_level(l), lvl) {
+                (Some(h), Some(lv)) if h <= lv => break,
+                (Some(_), None) => break,
+                _ => {}
+            }
+            end += 1;
+        }
+        let body = lines[start..end].join("\n").trim().to_string();
+        for k in keys {
+            out.push((k, body.clone()));
+        }
+        i = end.max(i + 1);
+    }
+    out
+}
+
+/// Text after the H1 up to the first `##`; if that is empty, the first `##` section (without its heading).
+fn module_lead(text: &str) -> String {
+    // a marker ends the lead: what follows it belongs to the marked key
+    let lines: Vec<&str> = text.lines().map(|l| if marker_keys(l).is_some() { "## ·" } else { l }).collect();
+    let after_h1 = lines.iter().position(|l| heading_level(l) == Some(1)).map(|p| p + 1).unwrap_or(0);
+    let rest = &lines[after_h1..];
+    let first_h2 = rest.iter().position(|l| heading_level(l).is_some_and(|n| n <= 2)).unwrap_or(rest.len());
+    let lead = rest[..first_h2].join("\n").trim().to_string();
+    if !lead.is_empty() || first_h2 >= rest.len() {
+        return lead;
+    }
+    let sec = &rest[first_h2 + 1..];
+    let end = sec.iter().position(|l| heading_level(l).is_some()).unwrap_or(sec.len());
+    sec[..end].join("\n").trim().to_string()
+}
+
+fn strip_frontmatter(text: &str) -> (HashMap<String, String>, String) {
+    let mut fm = HashMap::new();
+    if let Some(rest) = text.strip_prefix("---\n")
+        && let Some(end) = rest.find("\n---")
+    {
+        for l in rest[..end].lines() {
+            if let Some((k, v)) = l.split_once(':') {
+                fm.insert(k.trim().to_string(), v.trim().trim_matches('"').to_string());
+            }
+        }
+        let body = rest[end + 4..].trim_start_matches(|c| c != '\n').trim_start_matches('\n');
+        return (fm, body.to_string());
+    }
+    (fm, text.to_string())
+}
+
+fn md_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let mut items: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|e| e.path())).collect();
+    items.sort();
+    for p in items {
+        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if name.starts_with('.') || name == "templates" || name == "guides" {
+            continue;
+        }
+        if p.is_dir() && depth > 0 {
+            md_files(&p, depth - 1, out);
+        } else if name.ends_with(".md") {
+            out.push(p);
+        }
+    }
+}
+
+impl Docs {
+    pub fn empty() -> Docs {
+        Docs::default()
+    }
+
+    /// Read every doc file under `root`. A missing root = [`Docs::empty`]; unreadable files are skipped.
+    pub fn load(root: &Path) -> Docs {
+        if !root.is_dir() {
+            return Docs::empty();
+        }
+        let rel = |p: &Path| p.strip_prefix(root).unwrap_or(p).to_string_lossy().to_string();
+        let mut d = Docs { root: Some(root.to_path_buf()), ..Docs::default() };
+        let mut files = vec![];
+        md_files(root, 3, &mut files);
+        for p in &files {
+            let Ok(text) = std::fs::read_to_string(p) else { continue };
+            let r = rel(p);
+            for (k, md) in marked_sections(&text) {
+                d.prose.entry(k).or_default().push((r.clone(), md));
+            }
+            // module lead
+            if let Some(id) = r.strip_prefix("modules/").and_then(|x| x.strip_suffix(".md"))
+                && !id.contains('/')
+                && id != "README"
+            {
+                let lead = module_lead(&text);
+                if !lead.is_empty() {
+                    d.prose.entry(format!("module:{id}")).or_default().insert(0, (r.clone(), lead));
+                }
+            }
+            // decisions
+            if let Some(f) = r.strip_prefix("decisions/") {
+                let archived = f.starts_with("archive/");
+                let name = f.trim_start_matches("archive/");
+                if name.len() > 5 && name[..4].chars().all(|c| c.is_ascii_digit()) && name.as_bytes()[4] == b'-' {
+                    let num = name[..4].to_string();
+                    let mut title = String::new();
+                    let mut status = String::new();
+                    let mut body = vec![];
+                    for l in text.lines() {
+                        if title.is_empty() && heading_level(l) == Some(1) {
+                            let h = l.trim_start_matches('#').trim();
+                            title = h.split_once(" — ").map(|x| x.1).unwrap_or(h).to_string();
+                            continue;
+                        }
+                        if status.is_empty() && l.starts_with("Status:") {
+                            status = l["Status:".len()..].trim().to_string();
+                            continue;
+                        }
+                        body.push(l);
+                    }
+                    d.adrs.push(Adr { num, title, status, file: r.clone(), archived, md: body.join("\n").trim().to_string() });
+                }
+            }
+            if r == "glossary.md" {
+                d.terms = parse_glossary(&text);
+            }
+        }
+        d.adrs.sort_by(|a, b| a.num.cmp(&b.num));
+        // guides
+        let mut g = vec![];
+        if let Ok(rd) = std::fs::read_dir(root.join("guides")) {
+            for e in rd.flatten() {
+                let p = e.path();
+                let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+                let Some(stem) = name.strip_suffix(".md") else { continue };
+                let Some((nn, s)) = stem.split_once('-') else { continue };
+                let Ok(n) = nn.parse::<u32>() else { continue };
+                let Ok(text) = std::fs::read_to_string(&p) else { continue };
+                let (fm, body) = strip_frontmatter(&text);
+                let mut title = fm.get("title").cloned().unwrap_or_default();
+                let mut lines: Vec<&str> = body.lines().collect();
+                if let Some(pos) = lines.iter().position(|l| heading_level(l) == Some(1)) {
+                    if title.is_empty() {
+                        title = lines[pos].trim_start_matches('#').trim().to_string();
+                    }
+                    lines.remove(pos);
+                }
+                if title.is_empty() {
+                    title = s.to_string();
+                }
+                g.push(Guide { slug: s.to_string(), n, title, verified: fm.get("verified").cloned().unwrap_or_default(), file: rel(&p), md: lines.join("\n").trim().to_string() });
+            }
+        }
+        g.sort_by_key(|x| x.n);
+        d.guides = g;
+        d
+    }
+
+    pub fn adr(&self, num: &str) -> Option<&Adr> {
+        self.adrs.iter().find(|a| a.num == num)
+    }
+    pub fn term(&self, slug: &str) -> Option<&Term> {
+        self.terms.iter().find(|t| t.slug == slug)
+    }
+    pub fn guide(&self, slug: &str) -> Option<&Guide> {
+        self.guides.iter().find(|g| g.slug == slug)
+    }
+
+    /// Authored prose of a key: `[(source file, markdown)]` (empty = no prose).
+    pub fn prose_of(&self, key: &str) -> Vec<(String, String)> {
+        self.prose.get(key).cloned().unwrap_or_default()
+    }
+
+    /// Every `[[wiki:…]]` / `[[open:…]]` of every guide, with the step (`##` heading) it stands in.
+    pub fn guide_links(&self) -> Vec<GuideLink> {
+        let mut out = vec![];
+        for g in &self.guides {
+            let mut step = g.title.clone();
+            for l in g.md.lines() {
+                if let Some(n) = heading_level(l)
+                    && n <= 3
+                {
+                    step = l.trim_start_matches('#').trim().to_string();
+                }
+                for (kind, target, _) in links_in(l) {
+                    out.push(GuideLink { guide: g.slug.clone(), step: step.clone(), kind, target });
+                }
+            }
+        }
+        out
+    }
+}
+
+fn parse_glossary(text: &str) -> Vec<Term> {
+    let mut out: Vec<Term> = vec![];
+    let mut group = String::new();
+    for l in text.lines() {
+        if heading_level(l) == Some(2) {
+            group = l.trim_start_matches('#').trim().to_string();
+            continue;
+        }
+        let Some(row) = l.strip_prefix("| **") else { continue };
+        let Some((name, rest)) = row.split_once("**") else { continue };
+        let Some((_, meaning)) = rest.split_once('|') else { continue };
+        let meaning = meaning.trim().trim_end_matches('|').trim();
+        let name = name.trim().to_string();
+        let mut s = slug(&name.replace('`', ""));
+        if s.is_empty() {
+            continue;
+        }
+        if out.iter().any(|t| t.slug == s) {
+            s = format!("{s}-{}", slug(&group));
+        }
+        out.push(Term { slug: s, name, group: group.clone(), md: meaning.to_string() });
+    }
+    out
+}
+
+/// `[[wiki:<key>]]`, `[[wiki:<key>|Text]]`, `[[open:<address>]]` in one string: `(kind, target, label)`.
+pub fn links_in(s: &str) -> Vec<(&'static str, String, Option<String>)> {
+    let mut out = vec![];
+    let mut rest = s;
+    while let Some(p) = rest.find("[[") {
+        let after = &rest[p + 2..];
+        let Some(end) = after.find("]]") else { break };
+        let inner = &after[..end];
+        let (kind, body) = if let Some(b) = inner.strip_prefix("wiki:") {
+            ("wiki", b)
+        } else if let Some(b) = inner.strip_prefix("open:") {
+            ("open", b)
+        } else {
+            rest = &after[end + 2..];
+            continue;
+        };
+        let (t, label) = match body.split_once('|') {
+            Some((t, l)) => (t.trim().to_string(), Some(l.trim().to_string())),
+            None => (body.trim().to_string(), None),
+        };
+        out.push((kind, t, label));
+        rest = &after[end + 2..];
+    }
+    out
+}
+
+pub fn esc(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&#39;")
+}
+
+fn md_esc(s: &str) -> String {
+    let mut o = String::new();
+    for c in s.chars() {
+        if "\\`*_[]<>#|".contains(c) {
+            o.push('\\');
+        }
+        o.push(c);
+    }
+    o
+}
+
+/// Rewrite the guide markup into ordinary Markdown links with private schemes (`zwwiki:` / `zwopen:`) that
+/// [`render`] turns into slots/buttons. `name_of(key)` = `(icon, name)` from the wiki index.
+fn pre(md: &str, name_of: &dyn Fn(&str) -> Option<(String, String)>) -> String {
+    let mut out = String::new();
+    let mut rest = md;
+    while let Some(p) = rest.find("[[") {
+        out.push_str(&rest[..p]);
+        let after = &rest[p + 2..];
+        let Some(end) = after.find("]]") else {
+            out.push_str(&rest[p..]);
+            return out;
+        };
+        let inner = &after[..end];
+        let l = links_in(&format!("[[{inner}]]"));
+        match l.first() {
+            Some(("wiki", key, label)) => {
+                let text = match (label, name_of(key)) {
+                    (Some(lb), _) => lb.clone(),
+                    (None, Some((icon, name))) => format!("{icon} {name}"),
+                    (None, None) => key.clone(),
+                };
+                out.push_str(&format!("[{}](zwwiki:{})", md_esc(&text), key.replace(' ', "")));
+            }
+            Some(("open", addr, label)) => {
+                out.push_str(&format!("[{}](zwopen:{})", md_esc(label.as_deref().unwrap_or("▶ Ausprobieren")), addr.trim_start_matches('#').replace(' ', "")));
+            }
+            _ => out.push_str(&rest[p..p + 2 + end + 2]),
+        }
+        rest = &after[end + 2..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Markdown → sanitised HTML for the wiki window. Raw HTML → text, comments dropped, only `http(s):`/`mailto:`
+/// links kept (new tab); `[[wiki:]]` → `<a class="wk-ln" data-wiki>`; `[[open:]]` → `<a class="wk-open"
+/// data-open>`; GFM alerts (`> [!tip]`) → `blockquote.markdown-alert-tip`. Images are dropped to their alt text.
+pub fn render(md: &str, name_of: &dyn Fn(&str) -> Option<(String, String)>) -> String {
+    let src = pre(md, name_of);
+    let mut opts = Options::empty();
+    opts.insert(Options::ENABLE_TABLES);
+    opts.insert(Options::ENABLE_TASKLISTS);
+    opts.insert(Options::ENABLE_STRIKETHROUGH);
+    opts.insert(Options::ENABLE_GFM);
+    let mut stack: Vec<bool> = vec![];
+    let mut evs = vec![];
+    for e in Parser::new_ext(&src, opts) {
+        match e {
+            Event::Html(s) | Event::InlineHtml(s) => {
+                if !s.trim_start().starts_with("<!--") {
+                    evs.push(Event::Text(s));
+                }
+            }
+            Event::Start(Tag::Link { dest_url, .. }) => {
+                let d = dest_url.trim();
+                if let Some(k) = d.strip_prefix("zwwiki:") {
+                    evs.push(Event::Html(format!("<a class=\"wk-ln\" data-wiki=\"{0}\" data-href=\"#wiki={0}\" href=\"#wiki={0}\">", esc(k)).into()));
+                    stack.push(true);
+                } else if let Some(a) = d.strip_prefix("zwopen:") {
+                    evs.push(Event::Html(format!("<a class=\"btn sm wk-open\" data-open=\"#{0}\" href=\"#{0}\">", esc(a)).into()));
+                    stack.push(true);
+                } else if d.starts_with("https://") || d.starts_with("http://") || d.starts_with("mailto:") {
+                    evs.push(Event::Html(format!("<a href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\">", esc(d)).into()));
+                    stack.push(true);
+                } else {
+                    stack.push(false);
+                }
+            }
+            Event::End(TagEnd::Link) => {
+                if stack.pop().unwrap_or(false) {
+                    evs.push(Event::Html("</a>".into()));
+                }
+            }
+            Event::Start(Tag::Image { .. }) | Event::End(TagEnd::Image) => {}
+            e => evs.push(e),
+        }
+    }
+    let mut out = String::new();
+    html::push_html(&mut out, evs.into_iter());
+    out
+}
+
+/// The same Markdown for an MCP reader: guide markup → `` `key` `` / the address, nothing else changed.
+pub fn plain(md: &str) -> String {
+    let mut out = String::new();
+    let mut rest = md;
+    while let Some(p) = rest.find("[[") {
+        out.push_str(&rest[..p]);
+        let after = &rest[p + 2..];
+        let Some(end) = after.find("]]") else {
+            out.push_str(&rest[p..]);
+            return out;
+        };
+        match links_in(&format!("[[{}]]", &after[..end])).first() {
+            Some(("wiki", k, l)) => out.push_str(&match l {
+                Some(l) => format!("{l} (`{k}`)"),
+                None => format!("`{k}`"),
+            }),
+            Some(("open", a, _)) => out.push_str(&format!("[Ausprobieren: `#{}`]", a.trim_start_matches('#'))),
+            _ => out.push_str(&rest[p..p + end + 4]),
+        }
+        rest = &after[end + 2..];
+    }
+    out.push_str(rest);
+    out.lines().filter(|l| marker_keys(l).is_none()).collect::<Vec<_>>().join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(k: &str) -> Option<(String, String)> {
+        (k == "entity:products").then(|| ("📦".to_string(), "Produkte".to_string()))
+    }
+
+    #[test]
+    fn render_is_sanitised_and_knows_the_markup() {
+        let h = render("Hi <script>alert(1)</script> [[wiki:entity:products]] [[open:e=products&v=2]] [x](../a.md) [y](javascript:alert(1)) [z](https://a.b)\n\n> [!tip]\n> Alt drücken\n\n<!-- wiki:x -->\n![bild](guides/_assets/a.png)", &names);
+        assert!(!h.contains("<script"), "{h}");
+        assert!(h.contains("&lt;script&gt;"));
+        assert!(h.contains(r##"<a class="wk-ln" data-wiki="entity:products" data-href="#wiki=entity:products" href="#wiki=entity:products">📦 Produkte</a>"##), "{h}");
+        assert!(h.contains(r##"data-open="#e=products&amp;v=2""##), "{h}");
+        assert!(h.contains("▶ Ausprobieren"));
+        assert!(!h.contains("../a.md") && !h.contains("javascript:"), "{h}");
+        assert!(h.contains(r#"<a href="https://a.b" target="_blank""#));
+        assert!(h.contains("markdown-alert-tip"), "{h}");
+        assert!(!h.contains("wiki:x") && !h.contains("<img"), "{h}");
+        assert_eq!(plain("a [[wiki:entity:products]] b [[open:#start]]"), "a `entity:products` b [Ausprobieren: `#start`]");
+    }
+
+    #[test]
+    fn markers_leads_glossary_guides() {
+        let dir = std::env::temp_dir().join(format!("zwdocs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("modules")).unwrap();
+        std::fs::create_dir_all(dir.join("platform")).unwrap();
+        std::fs::create_dir_all(dir.join("decisions/archive")).unwrap();
+        std::fs::create_dir_all(dir.join("guides")).unwrap();
+        std::fs::write(dir.join("modules/lab.md"), "# Module `lab`\n\n## What it does\nPaints.\n\n<!-- wiki:action:lab.lab -->\n### Open\nOpens it.\n#### Sub\nmore\n### Next\nno\n").unwrap();
+        std::fs::write(dir.join("platform/architecture.md"), "# A\n<!-- wiki:platform:sse -->\n<!-- wiki:platform:events -->\n## SSE\nRows.\n## Other\n").unwrap();
+        std::fs::write(dir.join("decisions/archive/0008-xray.md"), "# ADR 0008 — Alt-View\n\nStatus: accepted\n\nBody\n").unwrap();
+        std::fs::write(dir.join("glossary.md"), "## UI\n\n| Term | Meaning |\n|---|---|\n| **Alt-View / xray** | The layer (ADR 0008). |\n| **`@entity:id` token** | Ref. |\n").unwrap();
+        std::fs::write(dir.join("guides/02-zwei.md"), "---\ntitle: Zwei\nverified: 0.11.0\n---\n# Zwei\n\n## Schritt A\nSiehe [[wiki:entity:products]] und [[open:start]].\n").unwrap();
+        std::fs::write(dir.join("guides/01-eins.md"), "# Eins\ntext\n").unwrap();
+        let d = Docs::load(&dir);
+        assert_eq!(d.prose_of("module:lab")[0].1, "Paints.");
+        let a = &d.prose_of("action:lab.lab")[0];
+        assert_eq!(a.0, "modules/lab.md");
+        assert!(a.1.starts_with("### Open") && a.1.contains("more") && !a.1.contains("no"), "{}", a.1);
+        assert_eq!(d.prose_of("platform:sse")[0].1, "## SSE\nRows.");
+        assert_eq!(d.prose_of("platform:events").len(), 1);
+        assert_eq!(d.adr("0008").unwrap().title, "Alt-View");
+        assert_eq!(d.adr("0008").unwrap().status, "accepted");
+        assert!(d.adr("0008").unwrap().archived);
+        assert_eq!(d.term("alt-view-xray").unwrap().group, "UI");
+        assert!(d.term("entity-id-token").is_some());
+        assert_eq!(d.guides.iter().map(|g| g.slug.as_str()).collect::<Vec<_>>(), ["eins", "zwei"]);
+        assert_eq!(d.guide("zwei").unwrap().verified, "0.11.0");
+        let l = d.guide_links();
+        assert_eq!(l[0], GuideLink { guide: "zwei".into(), step: "Schritt A".into(), kind: "wiki", target: "entity:products".into() });
+        assert_eq!(l[1].kind, "open");
+        assert!(Docs::load(&dir.join("nope")).root.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

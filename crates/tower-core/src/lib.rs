@@ -8,6 +8,7 @@ pub mod sale;
 pub mod schema;
 pub mod views;
 pub mod wiki;
+pub mod wiki_docs;
 pub mod write;
 
 use anyhow::{Context, Result};

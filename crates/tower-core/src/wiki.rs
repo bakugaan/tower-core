@@ -25,6 +25,8 @@
 
 use crate::module::{ActionKind, ActionScope, JobKind, McpTool, Module, RowAction, permits};
 use crate::schema::{Entity, Field, Kind, registry};
+use crate::wiki_docs::{self, Docs};
+use std::collections::HashMap;
 use anyhow::Result;
 use rusqlite::Connection;
 use serde::Serialize;
@@ -41,16 +43,16 @@ pub struct Category {
 
 /// The category tabs, in UI order (ADR 0014 §4). Anleitungen leads once Part 3b fills it.
 pub const CATEGORIES: &[Category] = &[
-    Category { id: "guides", label: "Anleitungen", ready: false },
+    Category { id: "guides", label: "Anleitungen", ready: true },
     Category { id: "data", label: "Daten", ready: true },
     Category { id: "fields", label: "Felder", ready: true },
     Category { id: "actions", label: "Aktionen & Jobs", ready: true },
     Category { id: "mcp", label: "MCP", ready: true },
     Category { id: "modules", label: "Module", ready: true },
-    Category { id: "ui", label: "Oberfläche", ready: false },
-    Category { id: "platform", label: "Plattform", ready: false },
-    Category { id: "adr", label: "Entscheidungen", ready: false },
-    Category { id: "terms", label: "Glossar", ready: false },
+    Category { id: "ui", label: "Oberfläche", ready: true },
+    Category { id: "platform", label: "Plattform", ready: true },
+    Category { id: "adr", label: "Entscheidungen", ready: true },
+    Category { id: "terms", label: "Glossar", ready: true },
 ];
 
 /// One MCP tool as data: its real definition (`def()` = `{name, description, inputSchema}`).
@@ -79,6 +81,8 @@ pub struct ModInfo {
 /// The wiki of one viewer: modules + actions filtered by `permits()` like `/api/meta`.
 pub struct Wiki {
     pub mods: Vec<ModInfo>,
+    /// The prose layer (zwerk-doc, read at runtime); [`Docs::empty`] = facts only.
+    pub docs: Docs,
 }
 
 #[derive(Serialize)]
@@ -219,6 +223,7 @@ impl Sections {
     fn new() -> Self {
         Sections(
             [
+                ("anleitung", "Anleitung"),
                 ("bestandteile", "Bestandteile"),
                 ("ergebnis", "Ergebnis"),
                 ("gebaut_in", "Gebaut in"),
@@ -227,6 +232,9 @@ impl Sections {
                 ("rueckgaengig", "Rückgängig"),
                 ("voraussetzungen", "Voraussetzungen"),
                 ("mcp", "MCP"),
+                ("architektur", "Architektur"),
+                ("hintergrund", "Hintergrund"),
+                ("erwaehnt_in", "Erwähnt in"),
             ]
             .into_iter()
             .map(|(i, t)| (i, t, vec![]))
@@ -272,7 +280,13 @@ impl Wiki {
                 entities: m.entities().iter().map(|e| e.key).collect(),
             });
         }
-        Wiki { mods: out }
+        Wiki { mods: out, docs: Docs::empty() }
+    }
+
+    /// Attach the prose layer (`Docs::load(&wiki_docs::default_root())` on the server).
+    pub fn with_docs(mut self, docs: Docs) -> Wiki {
+        self.docs = docs;
+        self
     }
 
     fn module(&self, id: &str) -> Option<&ModInfo> {
