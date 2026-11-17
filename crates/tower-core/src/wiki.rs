@@ -26,6 +26,7 @@
 use crate::module::{ActionKind, ActionScope, JobKind, McpTool, Module, RowAction, permits};
 use crate::schema::{Entity, Field, Kind, registry};
 use crate::wiki_docs::{self, Docs};
+use crate::wiki_i18n::{Lang, tr};
 use std::collections::HashMap;
 use anyhow::Result;
 use rusqlite::Connection;
@@ -43,16 +44,16 @@ pub struct Category {
 
 /// The category tabs, in UI order (ADR 0014 §4). Anleitungen leads once Part 3b fills it.
 pub const CATEGORIES: &[Category] = &[
-    Category { id: "guides", label: "Anleitungen", ready: true },
-    Category { id: "data", label: "Daten", ready: true },
-    Category { id: "fields", label: "Felder", ready: true },
-    Category { id: "actions", label: "Aktionen & Jobs", ready: true },
+    Category { id: "guides", label: "Guides", ready: true },
+    Category { id: "data", label: "Data", ready: true },
+    Category { id: "fields", label: "Fields", ready: true },
+    Category { id: "actions", label: "Actions & jobs", ready: true },
     Category { id: "mcp", label: "MCP", ready: true },
-    Category { id: "modules", label: "Module", ready: true },
-    Category { id: "ui", label: "Oberfläche", ready: true },
-    Category { id: "platform", label: "Plattform", ready: true },
-    Category { id: "adr", label: "Entscheidungen", ready: true },
-    Category { id: "terms", label: "Glossar", ready: true },
+    Category { id: "modules", label: "Modules", ready: true },
+    Category { id: "ui", label: "UI", ready: true },
+    Category { id: "platform", label: "Platform", ready: true },
+    Category { id: "adr", label: "Decisions", ready: true },
+    Category { id: "terms", label: "Glossary", ready: true },
 ];
 
 /// One MCP tool as data: its real definition (`def()` = `{name, description, inputSchema}`).
@@ -78,11 +79,18 @@ pub struct ModInfo {
     pub entities: Vec<&'static str>,
 }
 
+/// The category tabs with labels in `lang` (source = English).
+pub fn categories(lang: Lang) -> Vec<Category> {
+    CATEGORIES.iter().map(|c| Category { label: tr(lang, c.label), ..*c }).collect()
+}
+
 /// The wiki of one viewer: modules + actions filtered by `permits()` like `/api/meta`.
 pub struct Wiki {
     pub mods: Vec<ModInfo>,
     /// The prose layer (zwerk-doc, read at runtime); [`Docs::empty`] = facts only.
     pub docs: Docs,
+    /// Language of the generated text (personal pref `wiki_lang`; source text = English).
+    pub lang: Lang,
 }
 
 #[derive(Serialize)]
@@ -218,27 +226,28 @@ fn deep(mut v: Value) -> Value {
 }
 
 /// Sections in template order; empty ones are dropped.
-struct Sections(Vec<(&'static str, &'static str, Vec<Value>)>);
+struct Sections(Vec<(&'static str, &'static str, Vec<Value>)>, Lang);
 impl Sections {
     fn new() -> Self {
         Sections(
             [
-                ("anleitung", "Anleitung"),
-                ("bestandteile", "Bestandteile"),
-                ("ergebnis", "Ergebnis"),
-                ("gebaut_in", "Gebaut in"),
-                ("verwendet_in", "Verwendet in"),
-                ("andere_wege", "Andere Wege"),
-                ("rueckgaengig", "Rückgängig"),
-                ("voraussetzungen", "Voraussetzungen"),
+                ("anleitung", "Guide"),
+                ("bestandteile", "Components"),
+                ("ergebnis", "Result"),
+                ("gebaut_in", "Built in"),
+                ("verwendet_in", "Used in"),
+                ("andere_wege", "Other ways"),
+                ("rueckgaengig", "Undo"),
+                ("voraussetzungen", "Prerequisites"),
                 ("mcp", "MCP"),
-                ("architektur", "Architektur"),
-                ("hintergrund", "Hintergrund"),
-                ("erwaehnt_in", "Erwähnt in"),
+                ("architektur", "Architecture"),
+                ("hintergrund", "Background"),
+                ("erwaehnt_in", "Mentioned in"),
             ]
             .into_iter()
             .map(|(i, t)| (i, t, vec![]))
             .collect(),
+            Lang::En,
         )
     }
     fn add(&mut self, id: &str, v: Value) {
@@ -247,7 +256,8 @@ impl Sections {
         }
     }
     fn json(self) -> Value {
-        json!(self.0.into_iter().filter(|s| !s.2.is_empty()).map(|(id, title, items)| json!({"id": id, "title": title, "items": items})).collect::<Vec<_>>())
+        let lang = self.1;
+        json!(self.0.into_iter().filter(|s| !s.2.is_empty()).map(|(id, title, items)| json!({"id": id, "title": tr(lang, title), "items": items})).collect::<Vec<_>>())
     }
 }
 
@@ -280,12 +290,18 @@ impl Wiki {
                 entities: m.entities().iter().map(|e| e.key).collect(),
             });
         }
-        Wiki { mods: out, docs: Docs::empty() }
+        Wiki { mods: out, docs: Docs::empty(), lang: Lang::En }
     }
 
     /// Attach the prose layer (`Docs::load(&wiki_docs::default_root())` on the server).
     pub fn with_docs(mut self, docs: Docs) -> Wiki {
         self.docs = docs;
+        self
+    }
+
+    /// Generated text in `lang` (and guides from `guides/de/` when the docs were loaded with it).
+    pub fn with_lang(mut self, lang: Lang) -> Wiki {
+        self.lang = lang;
         self
     }
 
@@ -337,7 +353,7 @@ impl Wiki {
         for ent in &reg.entities {
             for f in ent.fields.iter().filter(|f| f.rel.is_some()) {
                 let t = reg.get(f.rel.as_ref().unwrap().target).map(|x| x.label).unwrap_or("?");
-                v.push(e(format!("rel:{}.{}", ent.key, f.key), format!("{} → {}", ent.singular, t), "⇄", "data", "Beziehungen".into()));
+                v.push(e(format!("rel:{}.{}", ent.key, f.key), format!("{} → {}", ent.singular, t), "⇄", "data", tr(self.lang, "Relations").into()));
             }
         }
         for ent in &reg.entities {
@@ -359,20 +375,20 @@ impl Wiki {
             v.push(e(format!("mcp:{}", t.name), t.name.to_string(), if t.writer { "✎" } else { "🔌" }, "mcp", ml.to_string()));
         }
         for m in &self.mods {
-            v.push(e(format!("module:{}", m.id), m.label.to_string(), "🧩", "modules", "Module".into()));
+            v.push(e(format!("module:{}", m.id), m.label.to_string(), "🧩", "modules", tr(self.lang, "Modules").into()));
         }
         for c in CONCEPTS {
             let cat = if c.key.starts_with("ui:") { "ui" } else { "platform" };
             v.push(e(c.key.to_string(), c.name.to_string(), c.icon, cat, c.group.to_string()));
         }
         for a in &self.docs.adrs {
-            v.push(e(format!("adr:{}", a.num), format!("{} · {}", a.num, a.title), "⚖", "adr", if a.archived { "Umgesetzt (Archiv)".into() } else { "Offen / in Arbeit".into() }));
+            v.push(e(format!("adr:{}", a.num), format!("{} · {}", a.num, a.title), "⚖", "adr", if a.archived { tr(self.lang, "Implemented (archive)").into() } else { tr(self.lang, "Open / in progress").into() }));
         }
         for t in &self.docs.terms {
             v.push(e(format!("term:{}", t.slug), t.name.replace('`', ""), "📖", "terms", t.group.clone()));
         }
         // guides lead the index (first tab), in their numbered order
-        let mut g: Vec<IndexEntry> = self.docs.guides.iter().map(|x| e(format!("guide:{}", x.slug), x.title.clone(), "📘", "guides", "Anleitungen".into())).collect();
+        let mut g: Vec<IndexEntry> = self.docs.guides.iter().map(|x| e(format!("guide:{}", x.slug), x.title.clone(), "📘", "guides", tr(self.lang, "Guides").into())).collect();
         g.append(&mut v);
         g
     }
@@ -460,11 +476,11 @@ impl Wiki {
         let mut extra = vec![];
         let arch = self.architektur(key, kind, rest);
         if !arch.is_empty() {
-            extra.push(json!({"id": "architektur", "title": "Architektur", "items": arch}));
+            extra.push(json!({"id": "architektur", "title": tr(self.lang, "Architecture"), "items": arch}));
         }
         let bg = self.hintergrund(key, kind, &name_of);
         if !bg.is_empty() {
-            extra.push(json!({"id": "hintergrund", "title": "Hintergrund", "items": bg}));
+            extra.push(json!({"id": "hintergrund", "title": tr(self.lang, "Background"), "items": bg}));
         }
         if kind != "guide" {
             let mut seen = vec![];
@@ -478,7 +494,7 @@ impl Wiki {
                 ein.push(slot(format!("guide:{}", l.guide), g, "📘", Some(l.step)));
             }
             if !ein.is_empty() {
-                extra.push(json!({"id": "erwaehnt_in", "title": "Erwähnt in", "items": ein}));
+                extra.push(json!({"id": "erwaehnt_in", "title": tr(self.lang, "Mentioned in"), "items": ein}));
             }
         }
         if let Some(a) = page["sections"].as_array_mut() {
@@ -583,6 +599,7 @@ impl Wiki {
             stats.push(deep_stat("Bild-Tabelle", format!("{it}.{own}")));
         }
         let mut s = Sections::new();
+        s.1 = self.lang;
         for f in &e.fields {
             let mut it = slot(format!("field:{}.{}", e.key, f.key), f.label, field_icon(f), Some(format!("{}{}", kind_name(f.kind), if f.computed { " · berechnet" } else { "" })));
             if row.is_some() {
@@ -662,6 +679,7 @@ impl Wiki {
             stats.insert(0, stat("Wert (dieser Datensatz)", value_text(f, v)));
         }
         let mut s = Sections::new();
+        s.1 = self.lang;
         s.add("bestandteile", slot(format!("entity:{}", e.key), e.label, e.icon, Some("Entität".into())));
         if let Some(rel) = &f.rel {
             if let Some(t) = registry().get(rel.target) {
@@ -745,6 +763,7 @@ impl Wiki {
             stats.push(deep_stat("Speicher", "keiner — aus anderen Tabellen berechnet"));
         }
         let mut s = Sections::new();
+        s.1 = self.lang;
         s.add("bestandteile", slot(format!("entity:{}", e.key), e.label, e.icon, Some("Quelle".into())));
         s.add("bestandteile", slot(format!("field:{}.{}", e.key, f.key), f.label, "⇄", Some("Feld".into())));
         if let Some(t) = t {
@@ -781,6 +800,7 @@ impl Wiki {
             deep_stat("UI-Skript", if m.has_ui { format!("{}/ui/{}.js (in /modules.js)", crate_of(m.id), m.id) } else { "—".into() }),
         ];
         let mut s = Sections::new();
+        s.1 = self.lang;
         for ek in &m.entities {
             if let Some(e) = registry().get(ek) {
                 s.add("bestandteile", slot(format!("entity:{ek}"), e.label, e.icon, Some("Entität".into())));
@@ -829,6 +849,7 @@ impl Wiki {
         }
         stats.push(deep_stat("target", a.target));
         let mut s = Sections::new();
+        s.1 = self.lang;
         for x in acts {
             s.add("bestandteile", line(format!("{} {}", x.icon, x.label).trim().to_string(), Some(format!("{} — {}", scope(x), x.title))));
         }
@@ -874,6 +895,7 @@ impl Wiki {
     fn job_page(&self, m: &ModInfo, j: &JobKind) -> Value {
         let stats = vec![stat("Art", j.kind), stat("Name", j.label), stat("Modul", m.label), deep_stat("Start", format!("POST /api/m/{}/jobs {{kind: \"{}\", ids}}", m.id, j.kind))];
         let mut s = Sections::new();
+        s.1 = self.lang;
         s.add("gebaut_in", slot(format!("module:{}", m.id), m.label, "🧩", None));
         s.add("gebaut_in", deep(line(format!("{}/src", crate_of(m.id)), Some("JOB_KINDS + Worker".into()))));
         for (id, acts) in self.action_groups(m) {
@@ -897,6 +919,7 @@ impl Wiki {
             stat("Pflichtfelder", if req.is_empty() { "—".to_string() } else { req.join(", ") }),
         ];
         let mut s = Sections::new();
+        s.1 = self.lang;
         if let Some(props) = schema["properties"].as_object() {
             for (k, p) in props {
                 let ty = p["type"].as_str().map(str::to_string).or_else(|| p["anyOf"].as_array().map(|a| a.iter().filter_map(|x| x["type"].as_str()).collect::<Vec<_>>().join(" | "))).unwrap_or_else(|| "?".into());
@@ -1177,6 +1200,7 @@ impl Wiki {
             stats.push(stat("Entscheidungen", c.adrs.iter().map(|a| format!("ADR {a}")).collect::<Vec<_>>().join(", ")));
         }
         let mut s = Sections::new();
+        s.1 = self.lang;
         for (w, h) in c.how {
             s.add("anleitung", line(*w, Some(h.to_string())));
         }
@@ -1193,6 +1217,7 @@ impl Wiki {
     fn adr_page(&self, a: &wiki_docs::Adr) -> Value {
         let stats = vec![stat("Nummer", a.num.as_str()), stat("Status", a.status.as_str()), stat("Stand", if a.archived { "umgesetzt (Archiv)" } else { "offen / in Arbeit" }), deep_stat("Datei", a.file.as_str())];
         let mut s = Sections::new();
+        s.1 = self.lang;
         for c in CONCEPTS.iter().filter(|c| c.adrs.contains(&a.num.as_str())) {
             s.add("verwendet_in", slot(c.key, c.name, c.icon, Some("geprägt von dieser Entscheidung".into())));
         }
@@ -1201,6 +1226,7 @@ impl Wiki {
 
     fn term_page(&self, t: &wiki_docs::Term) -> Value {
         let mut s = Sections::new();
+        s.1 = self.lang;
         // a term that names a registry entity or a concept links there
         // the term's name words + every `code` span of its meaning that is an entity key
         let low = t.name.to_lowercase().replace('`', "");
@@ -1222,16 +1248,17 @@ impl Wiki {
         }
         stats.push(deep_stat("Datei", g.file.as_str()));
         let mut s = Sections::new();
+        s.1 = self.lang;
         let idx = self.index();
         let names: HashMap<&str, (&str, &str)> = idx.iter().map(|e| (e.key.as_str(), (e.icon.as_str(), e.name.as_str()))).collect();
         let name_of = |k: &str| names.get(k).map(|(i, n)| (i.to_string(), n.to_string()));
         s.add("anleitung", prose_item(&g.file, wiki_docs::render(&g.md, &name_of), &g.md));
         // neighbours: previous / next guide
         if let Some(p) = self.docs.guides.iter().rev().find(|x| x.n < g.n) {
-            s.add("andere_wege", slot(format!("guide:{}", p.slug), format!("{}. {}", p.n, p.title), "📘", Some("vorherige".into())));
+            s.add("andere_wege", slot(format!("guide:{}", p.slug), format!("{}. {}", p.n, p.title), "📘", Some(tr(self.lang, "previous").into())));
         }
         if let Some(n) = self.docs.guides.iter().find(|x| x.n > g.n) {
-            s.add("andere_wege", slot(format!("guide:{}", n.slug), format!("{}. {}", n.n, n.title), "📘", Some("nächste".into())));
+            s.add("andere_wege", slot(format!("guide:{}", n.slug), format!("{}. {}", n.n, n.title), "📘", Some(tr(self.lang, "next").into())));
         }
         json!({"kind": "guide", "kinds": ["Anleitung"], "name": format!("{}. {}", g.n, g.title), "icon": "📘", "stats": stats, "sections": s.json(), "verified": g.verified})
     }
@@ -1542,6 +1569,27 @@ mod tests {
         // no docs = facts only, never an error
         assert!(w.page(None, "adr:9999", None).unwrap().is_none());
         assert!(wiki().page(None, "platform:sse", None).unwrap().unwrap()["sections"].to_string().find("hintergrund").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn english_by_default_german_with_lang_de() {
+        let c = db();
+        let en = wiki().page(Some(&c), "entity:products", None).unwrap().unwrap();
+        assert_eq!(en["sections"][0]["title"], "Components");
+        let de = wiki().with_lang(Lang::De).page(Some(&c), "entity:products", None).unwrap().unwrap();
+        assert_eq!(de["sections"][0]["title"], "Bestandteile");
+        assert_eq!(categories(Lang::En)[0].label, "Guides");
+        assert_eq!(categories(Lang::De)[0].label, "Anleitungen");
+        // guides: de dir first, English fallback, same keys
+        let dir = docs_dir();
+        std::fs::create_dir_all(dir.join("guides/de")).unwrap();
+        std::fs::write(dir.join("guides/de/01-start.md"), "---\ntitle: Anfang\n---\n# Anfang\n\n## Schritt\n[[wiki:entity:products]]\n").unwrap();
+        let wd = wiki().with_lang(Lang::De).with_docs(Docs::load_lang(&dir, Lang::De));
+        assert_eq!(wd.docs.guide("start").unwrap().title, "Anfang");
+        assert_eq!(wd.docs.guide("mehr").unwrap().title, "Mehr", "fallback to English");
+        assert_eq!(wiki().with_docs(Docs::load(&dir)).docs.guide("start").unwrap().title, "Start");
+        assert!(wd.dead_links().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

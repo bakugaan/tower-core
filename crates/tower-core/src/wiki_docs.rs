@@ -215,6 +215,12 @@ impl Docs {
 
     /// Read every doc file under `root`. A missing root = [`Docs::empty`]; unreadable files are skipped.
     pub fn load(root: &Path) -> Docs {
+        Docs::load_lang(root, crate::wiki_i18n::Lang::En)
+    }
+
+    /// Like [`Docs::load`]; guides in `lang`: `en` → `guides/`, `de` → `guides/de/`, each German guide missing
+    /// there falls back to the English one in `guides/` (same `<nn>-<slug>.md` file name = same key).
+    pub fn load_lang(root: &Path, lang: crate::wiki_i18n::Lang) -> Docs {
         if !root.is_dir() {
             return Docs::empty();
         }
@@ -268,10 +274,22 @@ impl Docs {
         }
         d.adrs.sort_by(|a, b| a.num.cmp(&b.num));
         // guides
-        let mut g = vec![];
+        let mut g: Vec<Guide> = vec![];
+        let mut paths: Vec<PathBuf> = vec![];
+        if lang == crate::wiki_i18n::Lang::De
+            && let Ok(rd) = std::fs::read_dir(root.join("guides/de"))
+        {
+            paths.extend(rd.flatten().map(|e| e.path()).filter(|p| p.is_file()));
+        }
         if let Ok(rd) = std::fs::read_dir(root.join("guides")) {
-            for e in rd.flatten() {
-                let p = e.path();
+            for p in rd.flatten().map(|e| e.path()).filter(|p| p.is_file()) {
+                if !paths.iter().any(|q| q.file_name() == p.file_name()) {
+                    paths.push(p);
+                }
+            }
+        }
+        {
+            for p in paths {
                 let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
                 let Some(stem) = name.strip_suffix(".md") else { continue };
                 let Some((nn, s)) = stem.split_once('-') else { continue };
@@ -454,7 +472,7 @@ fn pre(md: &str, name_of: &dyn Fn(&str) -> Option<(String, String)>) -> String {
             };
             format!("[{}](zwwiki:{})", md_esc(&text), key.replace(' ', ""))
         }
-        _ => format!("[{}](zwopen:{})", md_esc(label.unwrap_or("▶ Ausprobieren")), key.trim_start_matches('#').replace(' ', "")),
+        _ => format!("[{}](zwopen:{})", md_esc(label.unwrap_or("▶ Try it")), key.trim_start_matches('#').replace(' ', "")),
     })
 }
 
@@ -532,7 +550,7 @@ pub fn plain(md: &str) -> String {
     let out = rewrite(md, &|kind, t, label| match (kind, label) {
         ("wiki", Some(l)) => format!("{l} (`{t}`)"),
         ("wiki", None) => format!("`{t}`"),
-        _ => format!("[Ausprobieren: `#{}`]", t.trim_start_matches('#')),
+        _ => format!("[Try it: `#{}`]", t.trim_start_matches('#')),
     });
     out.lines().filter(|l| marker_keys(l).is_none()).collect::<Vec<_>>().join("\n")
 }
@@ -552,12 +570,12 @@ mod tests {
         assert!(h.contains("&lt;script&gt;"));
         assert!(h.contains(r##"<a class="wk-ln" data-wiki="entity:products" data-href="#wiki=entity:products" href="#wiki=entity:products">📦 Produkte</a>"##), "{h}");
         assert!(h.contains(r##"data-open="#e=products&amp;v=2""##), "{h}");
-        assert!(h.contains("▶ Ausprobieren"));
+        assert!(h.contains("▶ Try it"));
         assert!(!h.contains("../a.md") && !h.contains("javascript:"), "{h}");
         assert!(h.contains(r#"<a href="https://a.b" target="_blank""#));
         assert!(h.contains("markdown-alert-tip"), "{h}");
         assert!(!h.contains("wiki:x") && !h.contains("<img"), "{h}");
-        assert_eq!(plain("a [[wiki:entity:products]] b [[open:#start]]"), "a `entity:products` b [Ausprobieren: `#start`]");
+        assert_eq!(plain("a [[wiki:entity:products]] b [[open:#start]]"), "a `entity:products` b [Try it: `#start`]");
         // markup inside code is an example, not a link
         assert!(links_in("see `[[wiki:<key>]]` and\n```\n[[open:x]]\n```\n[[wiki:a]]").len() == 1);
         assert!(render("`[[wiki:entity:products]]`", &names).contains("<code>[[wiki:entity:products]]</code>"));

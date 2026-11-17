@@ -1,0 +1,557 @@
+//! Wiki language (personal pref `wiki_lang`, `?lang=de|en` on the wiki routes). The generated wiki text is ENGLISH
+//! in source ([`crate::wiki`]); this module holds the ONE German catalog: English text → German text. Format
+//! templates use positional `{0}`, `{1}` … (see [`fill`]) so a sentence is translated whole, not in pieces.
+//! Keys/addresses never change between languages. zwerk UI elements are quoted by their German label verbatim in
+//! both languages (the app UI itself stays German).
+
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Lang {
+    #[default]
+    En,
+    De,
+}
+
+impl Lang {
+    /// `"de"` → German, anything else (absent, `"en"`, junk) → English.
+    pub fn parse(s: Option<&str>) -> Lang {
+        match s.map(str::trim) {
+            Some(x) if x.eq_ignore_ascii_case("de") => Lang::De,
+            _ => Lang::En,
+        }
+    }
+    pub fn code(self) -> &'static str {
+        match self {
+            Lang::En => "en",
+            Lang::De => "de",
+        }
+    }
+}
+
+fn catalog() -> &'static HashMap<&'static str, &'static str> {
+    static M: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
+    M.get_or_init(|| DE.iter().copied().collect())
+}
+
+/// German text of an English catalog entry (`None` = not in the catalog).
+pub fn de(en: &str) -> Option<&'static str> {
+    catalog().get(en).copied()
+}
+
+#[cfg(test)]
+pub(crate) static MISSES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// `en` in `lang`. Strict: a German request for a text that is not in the catalog is a bug (tests collect it).
+pub fn tr(lang: Lang, en: &'static str) -> &'static str {
+    match lang {
+        Lang::En => en,
+        Lang::De => de(en).unwrap_or_else(|| {
+            #[cfg(test)]
+            MISSES.lock().unwrap().push(en.to_string());
+            en
+        }),
+    }
+}
+
+/// Like [`tr`], for text that may be code only (paths, commands): a miss is expected and not reported.
+pub fn tr_soft(lang: Lang, en: &'static str) -> &'static str {
+    match lang {
+        Lang::En => en,
+        Lang::De => de(en).unwrap_or(en),
+    }
+}
+
+/// Fill `{0}`, `{1}` … of a (translated) template.
+pub fn fill(t: &str, args: &[&dyn std::fmt::Display]) -> String {
+    let mut s = t.to_string();
+    for (i, a) in args.iter().enumerate() {
+        s = s.replace(&format!("{{{i}}}"), &a.to_string());
+    }
+    s
+}
+
+/// English → German. One entry per English text; sorted by where it is used.
+const DE: &[(&str, &str)] = &[
+    // categories / subgroups
+    ("Guides", "Anleitungen"),
+    ("Data", "Daten"),
+    ("Fields", "Felder"),
+    ("Actions & jobs", "Aktionen & Jobs"),
+    ("Modules", "Module"),
+    ("UI", "Oberfläche"),
+    ("Platform", "Plattform"),
+    ("Decisions", "Entscheidungen"),
+    ("Glossary", "Glossar"),
+    ("Relations", "Beziehungen"),
+    ("Implemented (archive)", "Umgesetzt (Archiv)"),
+    ("Open / in progress", "Offen / in Arbeit"),
+    // field kinds
+    ("Title", "Titel"),
+    ("Text", "Text"),
+    ("Number", "Zahl"),
+    ("Amount (€)", "Betrag (€)"),
+    ("Select", "Auswahl"),
+    ("Multi-select", "Mehrfachauswahl"),
+    ("Status", "Status"),
+    ("Checkbox", "Checkbox"),
+    ("Date", "Datum"),
+    ("Email", "E-Mail"),
+    ("Phone", "Telefon"),
+    ("URL", "URL"),
+    ("Running no.", "Laufende Nr."),
+    ("Created (automatic)", "Erstellt (automatisch)"),
+    ("Edited (automatic)", "Geändert (automatisch)"),
+    ("Relation", "Beziehung"),
+    ("Image", "Bild"),
+    ("Yes", "Ja"),
+    ("No", "Nein"),
+    ("Zeitwerk (core)", "Zeitwerk (Kern)"),
+    // section titles
+    ("Guide", "Anleitung"),
+    ("Components", "Bestandteile"),
+    ("Result", "Ergebnis"),
+    ("Built in", "Gebaut in"),
+    ("Used in", "Verwendet in"),
+    ("Other ways", "Andere Wege"),
+    ("Undo", "Rückgängig"),
+    ("Prerequisites", "Voraussetzungen"),
+    ("MCP", "MCP"),
+    ("Architecture", "Architektur"),
+    ("Background", "Hintergrund"),
+    ("Mentioned in", "Erwähnt in"),
+    // entity page
+    ("Key", "Schlüssel"),
+    ("Singular", "Einzahl"),
+    ("{0} ({1} computed)", "{0} ({1} berechnet)"),
+    ("Title field", "Titel-Feld"),
+    ("Module", "Modul"),
+    ("Table", "Tabelle"),
+    ("Images", "Bilder"),
+    ("yes (image strip)", "ja (Bildleiste)"),
+    ("Image table", "Bild-Tabelle"),
+    (" · computed", " · berechnet"),
+    ("Registry: entity + fields", "Registry: Entity + Felder"),
+    ("relation to here", "Beziehung hierher"),
+    ("Action · {0}", "Aktion · {0}"),
+    ("MCP · writing", "MCP · schreibend"),
+    ("MCP · reading", "MCP · lesend"),
+    ("Sidebar → {0} {1} (table, gallery, list, board) · detail page per record", "Seitenleiste → {0} {1} (Tabelle, Galerie, Liste, Board) · Detailseite je Datensatz"),
+    ("MCP (Hermes)", "MCP (Hermes)"),
+    ("Every change = one audit batch", "Jede Änderung = ein Audit-Batch"),
+    ("Undo (Ctrl/⌘+Z) reverts the last batch (zwerk_core::write::undo)", "Rückgängig (Strg/⌘+Z) nimmt den letzten Batch zurück (zwerk_core::write::undo)"),
+    ("Delete = trash", "Löschen = Papierkorb"),
+    ("deleted_at is set; restore from the trash (write::set_trashed)", "deleted_at wird gesetzt; Wiederherstellen aus dem Papierkorb (write::set_trashed)"),
+    ("Read this record", "Diesen Datensatz lesen"),
+    ("Read a record (example id)", "Einen Datensatz lesen (Beispiel-id)"),
+    ("Search", "Suchen"),
+    ("History of this record", "Verlauf dieses Datensatzes"),
+    ("Entity", "Entität"),
+    // field page
+    ("Type", "Typ"),
+    ("Editable", "Bearbeitbar"),
+    ("yes", "ja"),
+    ("no", "nein"),
+    ("Origin", "Herkunft"),
+    ("computed (formula)", "berechnet (Formel)"),
+    ("stored (column)", "gespeichert (Spalte)"),
+    ("automatic", "automatisch"),
+    ("Section", "Abschnitt"),
+    ("Prefix", "Präfix"),
+    ("Column", "Spalte"),
+    ("Value (this record)", "Wert (dieser Datensatz)"),
+    ("Target · many", "Ziel · mehrere"),
+    ("Target · one", "Ziel · eines"),
+    ("Options come from there", "Optionen kommen von dort"),
+    ("Options ({0})", "Optionen ({0})"),
+    ("Formula (SQL over row t)", "Formel (SQL über Zeile t)"),
+    ("Entity {0} · field {1}", "Entity {0} · Feld {1}"),
+    ("reverse direction", "Gegenrichtung"),
+    ("takes over the options", "übernimmt die Optionen"),
+    ("Click the cell in the table or the property on the detail page", "Zelle in der Tabelle oder Eigenschaft auf der Detailseite anklicken"),
+    ("MCP, writer role", "MCP, writer-Rolle"),
+    ("Change = audit entry", "Änderung = Audit-Eintrag"),
+    ("Ctrl/⌘+Z reverts the batch (write::undo); the old value is in the history entry", "Strg/⌘+Z nimmt den Batch zurück (write::undo); alter Wert steht im History-Eintrag"),
+    ("Computed — never written", "Berechnet — wird nie geschrieben"),
+    ("Set automatically — not editable", "Automatisch gesetzt — nicht bearbeitbar"),
+    ("Read (example id)", "Lesen (Beispiel-id)"),
+    ("Field in a list", "Feld in einer Liste"),
+    ("Change (writer; version from get)", "Ändern (writer; version aus get)"),
+    ("Field", "Feld"),
+    ("Formula", "Formel"),
+    // relation page
+    ("From", "Von"),
+    ("To", "Nach"),
+    ("Count", "Anzahl"),
+    ("many", "mehrere"),
+    ("one", "eines"),
+    ("no (derived)", "nein (abgeleitet)"),
+    ("Storage", "Speicher"),
+    ("Foreign key {0}", "Fremdschlüssel {0}"),
+    ("Join table {0}", "Join-Tabelle {0}"),
+    ("none — computed from other tables", "keiner — aus anderen Tabellen berechnet"),
+    ("Source", "Quelle"),
+    ("Target", "Ziel"),
+    ("ids SQL", "ids-SQL"),
+    ("{0}(…) in entity {1}", "{0}(…) in Entity {1}"),
+    ("Link/unlink = audit entry", "Verknüpfen/Lösen = Audit-Eintrag"),
+    ("Ctrl/⌘+Z (write::undo)", "Strg/⌘+Z (write::undo)"),
+    ("Link (writer; ids)", "Verknüpfen (writer; ids)"),
+    // module page
+    ("Permission", "Berechtigung"),
+    ("all signed-in users", "alle angemeldeten"),
+    ("Actions", "Aktionen"),
+    ("MCP tools", "MCP-Werkzeuge"),
+    ("Migrations", "Migrationen"),
+    ("Routes", "Routen"),
+    ("Core REST /api/…", "Kern-REST /api/…"),
+    ("UI script", "UI-Skript"),
+    ("Action", "Aktion"),
+    ("Migrations ({0})", "Migrationen ({0})"),
+    ("modules(): a Cargo feature switches the module on", "modules(): Cargo-Feature schaltet das Modul ein"),
+    ("Permission {0}", "Berechtigung {0}"),
+    // action / job page
+    ("Detail page (one row)", "Detailseite (eine Zeile)"),
+    ("Selection (several rows)", "Auswahl (mehrere Zeilen)"),
+    ("UI only", "nur UI"),
+    ("Where", "Wo"),
+    ("Kind", "Art"),
+    ("everyone who sees the entity", "alle, die die Entität sehen"),
+    ("Visible", "Sichtbar"),
+    ("no (hidden; still callable via MCP/job)", "nein (ausgeblendet; per MCP/Job weiter aufrufbar)"),
+    ("UI handler {0}", "UI-Handler {0}"),
+    ("opens a UI of the module", "öffnet eine Oberfläche des Moduls"),
+    ("ROW_ACTIONS (Rust, as data)", "ROW_ACTIONS (Rust, als Daten)"),
+    ("Record not in the trash", "Datensatz nicht im Papierkorb"),
+    ("Opened from record #{0}", "Aus Datensatz #{0} geöffnet"),
+    ("JOB_KINDS + worker", "JOB_KINDS + Worker"),
+    ("starts this job", "startet diesen Job"),
+    ("Status file data/jobs/<id>.json", "Status-Datei data/jobs/<id>.json"),
+    // mcp page
+    ("Role", "Rolle"),
+    ("writing (ZWERK_MCP_ROLE=writer)", "schreibend (ZWERK_MCP_ROLE=writer)"),
+    ("reading (reader)", "lesend (reader)"),
+    ("Required fields", "Pflichtfelder"),
+    (" · required", " · Pflicht"),
+    ("Writes via zwerk_core::write", "Schreibt über zwerk_core::write"),
+    ("Audit batch under the MCP actor; undo in the web UI (history)", "Audit-Batch unter dem MCP-Actor; Rückgängig in der Web-UI (History)"),
+    ("otherwise not listed and not callable", "sonst nicht gelistet und nicht aufrufbar"),
+    ("Call", "Aufruf"),
+    ("From Hermes", "Aus Hermes"),
+    ("Tool mcp__zwerk__{0}", "Werkzeug mcp__zwerk__{0}"),
+    ("Writing", "Schreibend"),
+    ("Reading", "Lesend"),
+    // adr / term / guide pages
+    ("ADR number", "Nummer"),
+    ("State", "Stand"),
+    ("implemented (archive)", "umgesetzt (Archiv)"),
+    ("open / in progress", "offen / in Arbeit"),
+    ("File", "Datei"),
+    ("shaped by this decision", "geprägt von dieser Entscheidung"),
+    ("Decision", "Entscheidung"),
+    ("Term", "Begriff"),
+    ("Group", "Gruppe"),
+    ("{0} of {1}", "{0} von {1}"),
+    ("Verified with", "Geprüft mit"),
+    ("previous", "vorherige"),
+    ("next", "nächste"),
+    // architecture chains
+    ("Route", "Route"),
+    ("Write door", "Schreibtür"),
+    ("zwerk_core::write::update → update_in normalises „{0}“ and checks version", "zwerk_core::write::update → update_in normalisiert „{0}“ und prüft version"),
+    ("Audit", "Audit"),
+    ("Other tabs", "Andere Tabs"),
+    ("Write path", "Schreibweg"),
+    ("whole chain", "ganze Kette"),
+    ("Query", "Abfrage"),
+    ("query.rs Query::build reads {0}", "query.rs Query::build liest {0}"),
+    ("Write", "Schreiben"),
+    ("never — computed on every read", "nie — berechnet bei jedem Lesen"),
+    ("only automatically (zwerk_core::write)", "nur automatisch (zwerk_core::write)"),
+    ("Read", "Lesen"),
+    ("Create", "Anlegen"),
+    ("Change", "Ändern"),
+    ("Delete", "Löschen"),
+    ("Live", "Live"),
+    ("every change: audit_log + SSE rows", "jede Änderung: audit_log + SSE rows"),
+    ("/api/meta delivers the RowAction {0}.{1} (Rust, module {0})", "/api/meta liefert die RowAction {0}.{1} (Rust, Modul {0})"),
+    ("Button", "Knopf"),
+    ("Handler", "Handler"),
+    ("zw.modules['{0}'].actions['{1}'] in the module script (/modules.js)", "zw.modules['{0}'].actions['{1}'] im Modul-Skript (/modules.js)"),
+    ("Job {0} of the module (module route under /api/m/{1}/…)", "Job {0} des Moduls (Modul-Route unter /api/m/{1}/…)"),
+    ("UI only ({0})", "nur Oberfläche ({0})"),
+    ("Start", "Start"),
+    ("POST /api/m/{0}/jobs {kind:\"{1}\", ids} (action or MCP)", "POST /api/m/{0}/jobs {kind:\"{1}\", ids} (Aktion oder MCP)"),
+    ("Worker", "Worker"),
+    ("in the server process; writes via zwerk_core::write", "im Server-Prozess; schreibt über zwerk_core::write"),
+    ("Jobs", "Jobs"),
+    ("Hermes", "Hermes"),
+    ("Server::call: only with ZWERK_MCP_ROLE=writer", "Server::call: nur mit ZWERK_MCP_ROLE=writer"),
+    ("Server::call: reader is enough", "Server::call: reader genügt"),
+    ("Module::mcp_tools() of {0}", "Module::mcp_tools() von {0}"),
+    ("zwerk_core::write / sale → audit_log under the MCP actor", "zwerk_core::write / sale → audit_log unter dem MCP-Actor"),
+    ("No SSE", "Kein SSE"),
+    ("own process without broadcast: open tabs see it on the next load", "eigener Prozess ohne Broadcast: offene Tabs sehen es beim nächsten Laden"),
+    ("MCP server (zwerk-mcp)", "MCP-Server (zwerk-mcp)"),
+    ("Switch on", "Einschalten"),
+    ("zwerk-server main.rs modules() (Cargo feature)", "zwerk-server main.rs modules() (Cargo-Feature)"),
+    ("/api/m/{0}/… (same auth/CSRF)", "/api/m/{0}/… (gleiche Auth/CSRF)"),
+    ("/api/meta (actions, jobs) + /modules.js", "/api/meta (Aktionen, Jobs) + /modules.js"),
+    // ── CONCEPTS ─────────────────────────────────────────────────────────
+    // groups + kinds
+    ("View", "Ansehen"),
+    ("Navigate", "Navigieren"),
+    ("Edit", "Bearbeiten"),
+    ("Planned (ADR 0011)", "Geplant (ADR 0011)"),
+    ("Access", "Zugänge"),
+    ("Build", "Bauen"),
+    ("Operations", "Betrieb"),
+    ("Insight", "Einblick"),
+    ("Reference", "Nachschlagewerk"),
+    ("Planned", "Geplant"),
+    ("Contract", "Vertrag"),
+    ("Wiki", "Wiki"),
+    // ui:alt-view
+    ("Alt-View", "Alt-View"),
+    ("Key (keyboard)", "Taste"),
+    ("Tap Alt/Opt briefly (on/off)", "Alt/Opt kurz tippen (an/aus)"),
+    ("Code name", "Code-Name"),
+    ("Switch on/off", "Einschalten"),
+    ("Press Alt (Mac: Opt) alone briefly and release; again = off", "Alt (Mac: Opt) allein kurz drücken und loslassen; noch einmal = aus"),
+    ("Reading it", "Lesen"),
+    ("Field keys, versions, origin and marks appear; cells/properties are tinted", "Feldschlüssel, Versionen, Herkunft und Markierungen erscheinen; Zellen/Eigenschaften sind eingefärbt"),
+    ("To the wiki", "Zum Wiki"),
+    ("Detail page: „→ Wiki“ next to a field key", "Detailseite: „→ Wiki“ neben einem Feldschlüssel"),
+    ("Alt tap without another key in between → xraySet() toggles body.xray", "Alt-Tipp ohne andere Taste dazwischen → xraySet() schaltet body.xray"),
+    ("Core origin + Module::insights() of every module → marks {row, field, state, group, note}", "Kern-Herkunft + Module::insights() jedes Moduls → Marks {row, field, state, group, note}"),
+    ("Marks per entity:id; SSE rows clears the entry", "Marks je entity:id; SSE rows löscht den Eintrag"),
+    ("Elements that are only visible in the Alt-View", "Elemente, die nur in der Alt-View sichtbar sind"),
+    // ui:wiki
+    ("Open", "Öffnen"),
+    ("📖 at the top · Ctrl/⌘ + middle click on something · Ctrl/⌘+K · right click „Im Wiki erklären“", "📖 oben · Strg/⌘ + Mittelklick auf etwas · Strg/⌘+K · Rechtsklick „Im Wiki erklären“"),
+    ("Address", "Adresse"),
+    ("Explain something", "Erklären lassen"),
+    ("Hold Ctrl (Mac: ⌘) and click a cell, property or action with the middle mouse button", "Strg (Mac: ⌘) halten und mit der mittleren Maustaste auf eine Zelle, Eigenschaft, Aktion klicken"),
+    ("Browse", "Blättern"),
+    ("◀ ▶ · Alt+←/→ (Mac ⌘[ ⌘]) · mouse back/forward", "◀ ▶ · Alt+←/→ (Mac ⌘[ ⌘]) · Maus zurück/vor"),
+    ("Depth", "Tiefe"),
+    ("on = tables, source files, schemas, architecture chain; off = usage only", "an = Tabellen, Quelldateien, Schemas, Architektur-Kette; aus = nur Bedienung"),
+    ("Pin", "Anheften"),
+    ("Side panel on the right, follows the open record", "Seitenleiste rechts, folgt dem geöffneten Datensatz"),
+    ("Language", "Sprache"),
+    ("EN/DE in the title bar: English (default) or German, remembered per user", "EN/DE in der Titelleiste: Englisch (Standard) oder Deutsch, je Benutzer gemerkt"),
+    ("Element → entry: data-wiki › data-act › data-q › relation chip › data-f/.pk[data-fk] › data-href", "Element → Eintrag: data-wiki › data-act › data-q › Beziehungs-Chip › data-f/.pk[data-fk] › data-href"),
+    ("Facts from registry() + module walk (actions, jobs, MCP tools)", "Fakten aus registry() + Modul-Durchlauf (Aktionen, Jobs, MCP-Werkzeuge)"),
+    ("Prose at runtime from ZWERK_DOC (changeable without a deploy)", "Prosa zur Laufzeit aus ZWERK_DOC (ohne Deploy änderbar)"),
+    ("Page building", "Seitenbau"),
+    ("Prose + guides", "Prosa + Anleitungen"),
+    ("Window + click verb", "Fenster + Klick-Verb"),
+    ("English text → German catalog", "Englischer Text → deutscher Katalog"),
+    // ui:search
+    ("Quick search (Ctrl/⌘+K)", "Schnellsuche (Strg/⌘+K)"),
+    ("Ctrl+K / ⌘K", "Strg+K / ⌘K"),
+    ("Ctrl/⌘+K, type: records, databases, views and wiki entries in groups", "Strg/⌘+K, tippen: Datensätze, Datenbanken, Ansichten und Wiki-Einträge in Gruppen"),
+    ("↑/↓ and Enter, or click", "↑/↓ und Enter, oder Klick"),
+    ("Databases + views from /api/meta, records from GET /api/search?q=", "Datenbanken + Ansichten aus /api/meta, Datensätze aus GET /api/search?q="),
+    ("Full text over the title/search fields", "Volltext über die Titel-/Suchfelder"),
+    ("Wiki index as the group „Wiki“", "Wiki-Index als Gruppe „Wiki“"),
+    // ui:views
+    ("Views", "Ansichten"),
+    ("Layouts", "Layouts"),
+    ("Table · gallery · list · board", "Tabelle · Galerie · Liste · Board"),
+    ("Switch", "Wechseln"),
+    ("Tabs at the top; 1–9 jumps to the n-th view", "Tabs oben; 1–9 springt zur n-ten Ansicht"),
+    ("Configure", "Einstellen"),
+    ("⚙: filter, sort, groups, columns, layout — saves itself", "⚙: Filter, Sortierung, Gruppen, Spalten, Layout — speichert sich selbst"),
+    ("Only for me", "Nur für mich"),
+    ("private view (owner = you), „Nur für mich“", "private Ansicht (owner = du)"),
+    ("ViewConfig → one SELECT with bound values", "ViewConfig → ein SELECT mit gebundenen Werten"),
+    ("the only write door of the views table; create/delete/reorder audited (pseudo-entity _views)", "einzige Schreibtür der views-Tabelle; create/delete/reorder auditiert (Pseudo-Entität _views)"),
+    ("other tabs reload /api/meta", "andere Tabs laden /api/meta neu"),
+    ("⚙ view settings", "⚙ Ansichtseinstellungen"),
+    // ui:detail
+    ("Detail page", "Detailseite"),
+    ("Open as", "Öffnen als"),
+    ("Side (right) · centre · full screen — per view", "Seite (rechts) · Mitte · Vollbild — je Ansicht"),
+    ("Click a row/card", "Klick auf eine Zeile/Karte"),
+    ("Click a property; page content (note) below", "Eigenschaft anklicken; Seiteninhalt (Notiz) unten"),
+    ("Module buttons at the top (RowAction, scope row)", "Knöpfe der Module oben (RowAction, Bereich Zeile)"),
+    ("GET /api/rows/{entity}/{id} → values, images, documents, note_html", "GET /api/rows/{entity}/{id} → Werte, Bilder, Dokumente, note_html"),
+    ("if someone else changes the record, the page reloads (notice)", "ändert jemand anderes den Datensatz, lädt die Seite neu (Hinweis)"),
+    // ui:worktabs
+    ("Work tabs & windows", "Arbeitstabs & Fenster"),
+    ("New tab", "Neuer Tab"),
+    ("Ctrl+click (Mac app ⌘+click) · middle click", "Strg+Klick (Mac-App ⌘+Klick) · Mittelklick"),
+    ("New window", "Neues Fenster"),
+    ("⌘+click (Mac app ⌘⇧+click)", "⌘+Klick (Mac-App ⌘⇧+Klick)"),
+    ("Click anything that has an address (data-href) with a modifier", "Mit Modifikator auf alles klicken, das eine Adresse hat (data-href)"),
+    ("Desktop keys", "Desktop-Tasten"),
+    ("Ctrl/⌘+T new · +W close · +Tab next · +1…9 jump", "Strg/⌘+T neu · +W schließen · +Tab weiter · +1…9 springen"),
+    ("Remembered", "Merken"),
+    ("a window's tabs survive a reload (sessionStorage, user_prefs worktabs)", "die Tabs eines Fensters überleben das Neuladen (sessionStorage, user_prefs worktabs)"),
+    ("one bottleneck: here · tab · window · system", "eine Engstelle: here · tab · window · system"),
+    ("Tab = one zwerk address (#e=…, #doc=…, #wiki=…)", "Tab = eine zwerk-Adresse (#e=…, #doc=…, #wiki=…)"),
+    ("new window with &wt=new", "neues Fenster mit &wt=new"),
+    // ui:context-menu
+    ("Right-click menu", "Rechtsklick-Menü"),
+    ("every element with data-href", "jedes Element mit data-href"),
+    ("Right-click a row, card, link, document", "Rechtsklick auf Zeile, Karte, Link, Dokument"),
+    ("Entries", "Einträge"),
+    ("„In neuem Tab / Fenster öffnen“ · „Link kopieren“ · „Mit Programm öffnen“ / „Herunterladen“ · „Im Wiki erklären“", "In neuem Tab / Fenster öffnen · Link kopieren · Mit Programm öffnen / Herunterladen · Im Wiki erklären"),
+    ("one capture contextmenu listener on [data-href]", "ein capture-contextmenu-Listener auf [data-href]"),
+    ("Desktop: open_system (Tauri) · browser: download", "Desktop: open_system (Tauri) · Browser: Download"),
+    // ui:start
+    ("Start page", "Startseite"),
+    ("user_prefs dashboard (per user)", "user_prefs dashboard (je Benutzer)"),
+    ("⚙ → „Auf Startseite“", "⚙ → Auf Startseite"),
+    ("Arrange", "Ordnen"),
+    ("Drag cards; ⚙ on a card: „Inline anzeigen“, „An Seitenleiste anheften“", "Karten ziehen; ⚙ auf einer Karte: Inline anzeigen, An Seitenleiste anheften"),
+    ("Cards from user_prefs dashboard", "Karten aus user_prefs dashboard"),
+    ("zwerk_core::prefs::set (fixed key list prefs::KEYS)", "zwerk_core::prefs::set (feste Schlüsselliste prefs::KEYS)"),
+    // ui:undo
+    ("Unit", "Einheit"),
+    ("one batch (one write transaction)", "ein Batch (eine Schreib-Transaktion)"),
+    ("Last change", "Letzte Änderung"),
+    ("Ctrl/⌘+Z or „Rückgängig“ in the notice", "Strg/⌘+Z oder „Rückgängig“ im Hinweis"),
+    ("Older ones", "Ältere"),
+    ("History (#history) — every batch on its own", "Verlauf (#history) — jeder Batch einzeln"),
+    ("replays the batch's audit_log rows backwards — as a new batch", "spielt die audit_log-Zeilen des Batches rückwärts ab — als neuer Batch"),
+    ("affected entities reload", "betroffene Entitäten laden neu"),
+    // ui:quickbar / ui:pipette
+    ("Quick bar", "Schnellleiste"),
+    ("planned — not built yet", "geplant — noch nicht gebaut"),
+    ("Shape", "Form"),
+    ("2×8 slots, navigation targets only", "2×8 Plätze, nur Navigationsziele"),
+    ("Idea", "Idee"),
+    ("fixed slots for views/records, per user in user_prefs; filled with the pipette", "feste Plätze für Ansichten/Datensätze, per Benutzer in user_prefs; mit der Pipette belegt"),
+    ("Pipette (Q)", "Pipette (Q)"),
+    ("Q grabs what is under the mouse pointer ({entity, id} …); the target decides what happens (fill a slot, link, @entity:id to Hermes)", "Q greift, was unter dem Mauszeiger liegt ({entity, id} …); das Ziel entscheidet, was passiert (Platz belegen, verknüpfen, @entity:id an Hermes)"),
+    ("the same resolver will serve the pipette: data-q payloads are already prepared", "derselbe Auflöser wird der Pipette dienen: data-q-Nutzlasten sind schon vorbereitet"),
+    // platform:write-path
+    ("Door", "Tür"),
+    ("zwerk_core::write (the only one)", "zwerk_core::write (einzige)"),
+    ("Batch = transaction = one undo step", "Batch = Transaktion = ein Rückgängig-Schritt"),
+    ("Conflict", "Konflikt"),
+    ("stale version → Conflict → HTTP 409", "veraltete version → Conflict → HTTP 409"),
+    ("Rule", "Regel"),
+    ("Never change business data directly via SQL — always through zwerk_core::write (or sale.rs)", "Geschäftsdaten nie direkt per SQL ändern — immer über zwerk_core::write (oder sale.rs)"),
+    ("api.rs patch_row (auth_mw: cookie zw + header x-csrf)", "api.rs patch_row (auth_mw: Cookie zw + Header x-csrf)"),
+    ("zwerk_core::write::update → new_batch + update_in (check version, normalise values)", "zwerk_core::write::update → new_batch + update_in (Version prüfen, Werte normalisieren)"),
+    ("audit_log: one row per changed field (old/new, actor, batch_id)", "audit_log: eine Zeile je geändertem Feld (old/new, actor, batch_id)"),
+    ("app.js sse() → load(true) of the open view", "app.js sse() → load(true) der offenen Ansicht"),
+    // platform:sse
+    ("Live update (SSE)", "Live-Aktualisierung (SSE)"),
+    ("Endpoint", "Endpunkt"),
+    ("Events", "Ereignisse"),
+    ("Effect", "Wirkung"),
+    ("a change in one tab shows in all other open tabs/windows", "eine Änderung in einem Tab erscheint in allen anderen offenen Tabs/Fenstern"),
+    ("broadcast channel in the server process (AppState.events)", "broadcast-Kanal im Server-Prozess (AppState.events)"),
+    ("Server-sent events per connected tab", "Server-Sent Events je verbundenem Tab"),
+    ("rows → reload the view (150 ms debounced), reload an open detail page of another author", "rows → Ansicht neu laden (150 ms entprellt), offene Detailseite eines anderen Autors neu laden"),
+    ("Limit", "Grenze"),
+    ("zwerk-mcp is a separate process without broadcast: MCP writes trigger NO SSE — open tabs show them only on the next load", "zwerk-mcp ist ein eigener Prozess ohne Broadcast: MCP-Schreibzugriffe lösen KEIN SSE aus — offene Tabs zeigen sie erst beim nächsten Laden"),
+    // platform:database
+    ("Database", "Datenbank"),
+    ("Engine", "Engine"),
+    ("Connections", "Verbindungen"),
+    ("1 writer (BEGIN IMMEDIATE, busy_timeout 5 s) + 4 readers", "1 Schreiber (BEGIN IMMEDIATE, busy_timeout 5 s) + 4 Leser"),
+    ("Backup", "Sicherung"),
+    ("never copy zwerk.db without -wal; use the backup API (operations)", "nie zwerk.db ohne -wal kopieren; Backup-API benutzen (Betrieb)"),
+    ("Writer behind a mutex — the server and zwerk-mcp both write", "Schreiber hinter einem Mutex — Server und zwerk-mcp schreiben beide"),
+    ("4 read connections in turn", "4 Lese-Verbindungen reihum"),
+    ("embedded SQL, _migrations(module, name); modules bring their own", "eingebettetes SQL, _migrations(module, name); Module bringen eigene"),
+    // platform:mcp
+    ("stdio, JSON-RPC 2.0 (no network)", "stdio, JSON-RPC 2.0 (kein Netz)"),
+    ("Roles", "Rollen"),
+    ("reader (default) · writer", "reader (Standard) · writer"),
+    ("tools are named mcp__zwerk__<name>", "Werkzeuge heißen mcp__zwerk__<name>"),
+    ("Read first", "Erst lesen"),
+    ("list_databases shows fields and options", "list_databases zeigt Felder und Optionen"),
+    ("starts zwerk-mcp as a child process", "startet zwerk-mcp als Kindprozess"),
+    ("core_tools() + mcp_tools() of the linked modules; writer tools only with role writer", "core_tools() + mcp_tools() der verlinkten Module; writer-Werkzeuge nur mit Rolle writer"),
+    ("check the role, run the tool", "Rolle prüfen, Werkzeug ausführen"),
+    ("same version check, audit, batches as the UI", "gleiche Versionsprüfung, Audit, Batches wie die Oberfläche"),
+    ("no SSE", "kein SSE"),
+    ("own process without broadcast — open tabs see MCP changes only after a reload", "eigener Prozess ohne Broadcast — offene Tabs sehen MCP-Änderungen erst beim Neuladen"),
+    ("stdio loop", "stdio-Schleife"),
+    // platform:modules
+    ("Cargo feature in zwerk-server (+ zwerk-mcp for tools)", "Cargo-Feature in zwerk-server (+ zwerk-mcp für Werkzeuge)"),
+    ("New module", "Neues Modul"),
+    ("copy templates/module/; wire it in 3 places (Cargo.toml, zwerk-server/Cargo.toml, main.rs modules())", "templates/module/ kopieren; an 3 Stellen verdrahten (Cargo.toml, zwerk-server/Cargo.toml, main.rs modules())"),
+    ("list from Cargo features", "Liste aus Cargo-Features"),
+    ("migrations per module (_migrations)", "Migrationen je Modul (_migrations)"),
+    ("nested under /api/m/<id>, same auth/CSRF", "unter /api/m/<id> verschachtelt, gleiche Auth/CSRF"),
+    ("row_actions + job_kinds as data to the UI", "row_actions + job_kinds als Daten an die Oberfläche"),
+    ("ui_js() of all modules, joined", "ui_js() aller Module, zusammengefügt"),
+    ("mcp_tools() of the modules linked there", "mcp_tools() der dort verlinkten Module"),
+    // platform:jobs
+    ("action of kind Job, or MCP", "Aktion vom Typ Job oder MCP"),
+    ("Restart", "Neustart"),
+    ("ends running jobs", "beendet laufende Jobs"),
+    ("Before every restart", "Vor jedem Neustart"),
+    ("grep -l '\"status\":\"running\"' data/jobs/*.json — a hit = wait", "grep -l '\"status\":\"running\"' data/jobs/*.json — Treffer = warten"),
+    ("button → module UI handler → module route", "Knopf → Modul-UI-Handler → Modul-Route"),
+    ("Module worker", "Modul-Worker"),
+    ("runs in the server process, writes via zwerk_core::write", "läuft im Server-Prozess, schreibt über zwerk_core::write"),
+    ("Mapping: data/jobs/<id>.json; on server start, stuck „running“ jobs are marked interrupted", "Mapping: data/jobs/<id>.json; beim Serverstart werden hängende „running“ als unterbrochen markiert"),
+    // platform:auth
+    ("Sign-in & security", "Anmeldung & Sicherheit"),
+    ("Password", "Passwort"),
+    ("Session", "Sitzung"),
+    ("cookie zw (HttpOnly, SameSite=Lax), only SHA-256 stored", "Cookie zw (HttpOnly, SameSite=Lax), nur SHA-256 gespeichert"),
+    ("header x-csrf on every non-GET", "Header x-csrf bei jedem Nicht-GET"),
+    ("Network", "Netz"),
+    ("127.0.0.1; from outside only via tailscale serve", "127.0.0.1; außen nur über tailscale serve"),
+    ("Create a user", "Benutzer anlegen"),
+    ("public paths (/health, /login, /app.js, /wiki.js …) open; otherwise cookie + CSRF", "öffentliche Pfade (/health, /login, /app.js, /wiki.js …) frei; sonst Cookie + CSRF"),
+    ("CSP script-src 'self' (no inline JS), nosniff, X-Frame-Options", "CSP script-src 'self' (kein Inline-JS), nosniff, X-Frame-Options"),
+    // platform:docs
+    ("Documentation (ZWERK_DOC)", "Dokumentation (ZWERK_DOC)"),
+    ("Location", "Ort"),
+    ("ZWERK_DOC, else ~/cmd-center/projects/zwerk-doc", "ZWERK_DOC, sonst ~/cmd-center/projects/zwerk-doc"),
+    ("Read", "Lesen"),
+    ("at runtime, per request — no deploy", "zur Laufzeit, je Anfrage — ohne Deploy"),
+    ("Attach prose to an entry", "Prosa an einen Eintrag hängen"),
+    ("line <!-- wiki:<key> --> above a heading in a doc file", "Zeile <!-- wiki:<key> --> über eine Überschrift in einer Doc-Datei"),
+    ("lead of modules/<id>.md", "Einleitung von modules/<id>.md"),
+    ("guides/<nn>-<slug>.md with verified: <version> (German: guides/de/, same file name)", "guides/<nn>-<slug>.md mit verified: <Version> (Deutsch: guides/de/, gleicher Dateiname)"),
+    ("reads modules/, platform/, zwerk/, decisions/, glossary.md, guides/ (lang de: guides/de/, fallback guides/)", "liest modules/, platform/, zwerk/, decisions/, glossary.md, guides/ (Sprache de: guides/de/, sonst guides/)"),
+    ("Markdown → sanitised HTML; [[wiki:…]] → slot, [[open:…]] → try-it button", "Markdown → bereinigtes HTML; [[wiki:…]] → Slot, [[open:…]] → Ausprobieren"),
+    // platform:deploy
+    ("Deploy & operations", "Deploy & Betrieb"),
+    ("Service", "Dienst"),
+    ("systemd --user zwerk.service, port 8797", "systemd --user zwerk.service, Port 8797"),
+    ("Binary", "Binärdatei"),
+    ("data/bin/zwerk-server (copy)", "data/bin/zwerk-server (Kopie)"),
+    ("Check", "Prüfen"),
+    ("Swap", "Tauschen"),
+    ("target/release/zwerk-server → data/bin/zwerk-server (cp + mv), zwerk-mcp likewise", "target/release/zwerk-server → data/bin/zwerk-server (cp + mv), zwerk-mcp ebenso"),
+    ("first check running jobs, then systemctl --user restart zwerk.service", "erst laufende Jobs prüfen, dann systemctl --user restart zwerk.service"),
+    ("Test first", "Testen vorher"),
+    ("sandbox on :8899 with a DB copy", "Sandbox auf :8899 mit einer DB-Kopie"),
+    ("default-members: server crates, never the desktop app", "default-members: Server-Crates, nie die Desktop-App"),
+    ("the running service uses a copy — building swaps nothing under it", "laufender Dienst nutzt eine Kopie — Bauen tauscht nichts unter ihm"),
+    // wiki_docs (guide markup)
+    ("▶ Try it", "▶ Ausprobieren"),
+    ("Try it", "Ausprobieren"),
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn catalog_has_no_conflicting_duplicates() {
+        let mut seen: HashMap<&str, &str> = HashMap::new();
+        for (en, de) in DE {
+            if let Some(prev) = seen.insert(en, de) {
+                assert_eq!(prev, *de, "conflicting German for {en:?}");
+            }
+        }
+        assert_eq!(Lang::parse(Some("de")), Lang::De);
+        assert_eq!(Lang::parse(None), Lang::En);
+        assert_eq!(Lang::parse(Some("xx")), Lang::En);
+        assert_eq!(fill(tr(Lang::De, "{0} of {1}"), &[&1, &6]), "1 von 6");
+    }
+}

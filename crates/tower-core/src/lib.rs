@@ -9,6 +9,7 @@ pub mod schema;
 pub mod views;
 pub mod wiki;
 pub mod wiki_docs;
+pub mod wiki_i18n;
 pub mod write;
 
 use anyhow::{Context, Result};
