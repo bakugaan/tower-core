@@ -9,7 +9,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Map, Value};
 
 /// Keys a client may write (v1: the Start page; `worktabs` = the open work tabs, ADR 0012). Unknown keys are refused so the table stays a closed list.
-pub const KEYS: &[&str] = &["dashboard", "worktabs", "sidebar"];
+pub const KEYS: &[&str] = &["dashboard", "worktabs", "sidebar", "wiki_depth"];
 /// Upper bound of one value (bytes of JSON) — a layout, not a document store.
 const MAX_LEN: usize = 64 * 1024;
 
