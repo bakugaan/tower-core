@@ -1185,8 +1185,8 @@ fn adr_mentions(md: &str) -> Vec<String> {
     out
 }
 
-fn prose_item(src: &str, html: String, md: &str) -> Value {
-    json!({"name": src, "html": html, "md": wiki_docs::plain(md)})
+fn prose_item(src: &str, html: String, md: &str, lang: crate::wiki_i18n::Lang) -> Value {
+    json!({"name": src, "html": html, "md": wiki_docs::plain(md, lang)})
 }
 
 impl Wiki {
@@ -1252,7 +1252,7 @@ impl Wiki {
         let idx = self.index();
         let names: HashMap<&str, (&str, &str)> = idx.iter().map(|e| (e.key.as_str(), (e.icon.as_str(), e.name.as_str()))).collect();
         let name_of = |k: &str| names.get(k).map(|(i, n)| (i.to_string(), n.to_string()));
-        s.add("anleitung", prose_item(&g.file, wiki_docs::render(&g.md, &name_of), &g.md));
+        s.add("anleitung", prose_item(&g.file, wiki_docs::render(&g.md, &name_of, self.lang), &g.md, self.lang));
         // neighbours: previous / next guide
         if let Some(p) = self.docs.guides.iter().rev().find(|x| x.n < g.n) {
             s.add("andere_wege", slot(format!("guide:{}", p.slug), format!("{}. {}", p.n, p.title), "📘", Some(tr(self.lang, "previous").into())));
@@ -1271,7 +1271,7 @@ impl Wiki {
             if !md.trim().is_empty() {
                 text.push_str(md);
                 text.push('\n');
-                items.push(prose_item(src, wiki_docs::render(md, name_of), md));
+                items.push(prose_item(src, wiki_docs::render(md, name_of, self.lang), md, self.lang));
             }
         };
         match kind {

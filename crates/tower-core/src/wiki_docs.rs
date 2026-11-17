@@ -462,7 +462,7 @@ fn md_esc(s: &str) -> String {
 
 /// Rewrite the guide markup into ordinary Markdown links with private schemes (`zwwiki:` / `zwopen:`) that
 /// [`render`] turns into slots/buttons. `name_of(key)` = `(icon, name)` from the wiki index.
-fn pre(md: &str, name_of: &dyn Fn(&str) -> Option<(String, String)>) -> String {
+fn pre(md: &str, name_of: &dyn Fn(&str) -> Option<(String, String)>, lang: crate::wiki_i18n::Lang) -> String {
     rewrite(md, &|kind, key, label| match kind {
         "wiki" => {
             let text = match (label, name_of(key)) {
@@ -472,7 +472,7 @@ fn pre(md: &str, name_of: &dyn Fn(&str) -> Option<(String, String)>) -> String {
             };
             format!("[{}](zwwiki:{})", md_esc(&text), key.replace(' ', ""))
         }
-        _ => format!("[{}](zwopen:{})", md_esc(label.unwrap_or("▶ Try it")), key.trim_start_matches('#').replace(' ', "")),
+        _ => format!("[{}](zwopen:{})", md_esc(label.unwrap_or(crate::wiki_i18n::tr(lang, "▶ Try it"))), key.trim_start_matches('#').replace(' ', "")),
     })
 }
 
@@ -500,8 +500,8 @@ fn rewrite(md: &str, f: &dyn Fn(&str, &str, Option<&str>) -> String) -> String {
 /// Markdown → sanitised HTML for the wiki window. Raw HTML → text, comments dropped, only `http(s):`/`mailto:`
 /// links kept (new tab); `[[wiki:]]` → `<a class="wk-ln" data-wiki>`; `[[open:]]` → `<a class="wk-open"
 /// data-open>`; GFM alerts (`> [!tip]`) → `blockquote.markdown-alert-tip`. Images are dropped to their alt text.
-pub fn render(md: &str, name_of: &dyn Fn(&str) -> Option<(String, String)>) -> String {
-    let src = pre(md, name_of);
+pub fn render(md: &str, name_of: &dyn Fn(&str) -> Option<(String, String)>, lang: crate::wiki_i18n::Lang) -> String {
+    let src = pre(md, name_of, lang);
     let mut opts = Options::empty();
     opts.insert(Options::ENABLE_TABLES);
     opts.insert(Options::ENABLE_TASKLISTS);
@@ -546,11 +546,11 @@ pub fn render(md: &str, name_of: &dyn Fn(&str) -> Option<(String, String)>) -> S
 }
 
 /// The same Markdown for an MCP reader: guide markup → `` `key` `` / the address, nothing else changed.
-pub fn plain(md: &str) -> String {
+pub fn plain(md: &str, lang: crate::wiki_i18n::Lang) -> String {
     let out = rewrite(md, &|kind, t, label| match (kind, label) {
         ("wiki", Some(l)) => format!("{l} (`{t}`)"),
         ("wiki", None) => format!("`{t}`"),
-        _ => format!("[Try it: `#{}`]", t.trim_start_matches('#')),
+        _ => format!("[{}: `#{}`]", crate::wiki_i18n::tr(lang, "Try it"), t.trim_start_matches('#')),
     });
     out.lines().filter(|l| marker_keys(l).is_none()).collect::<Vec<_>>().join("\n")
 }
@@ -565,7 +565,7 @@ mod tests {
 
     #[test]
     fn render_is_sanitised_and_knows_the_markup() {
-        let h = render("Hi <script>alert(1)</script> [[wiki:entity:products]] [[open:e=products&v=2]] [x](../a.md) [y](javascript:alert(1)) [z](https://a.b)\n\n> [!tip]\n> Alt drücken\n\n<!-- wiki:x -->\n![bild](guides/_assets/a.png)", &names);
+        let h = render("Hi <script>alert(1)</script> [[wiki:entity:products]] [[open:e=products&v=2]] [x](../a.md) [y](javascript:alert(1)) [z](https://a.b)\n\n> [!tip]\n> Alt drücken\n\n<!-- wiki:x -->\n![bild](guides/_assets/a.png)", &names, crate::wiki_i18n::Lang::En);
         assert!(!h.contains("<script"), "{h}");
         assert!(h.contains("&lt;script&gt;"));
         assert!(h.contains(r##"<a class="wk-ln" data-wiki="entity:products" data-href="#wiki=entity:products" href="#wiki=entity:products">📦 Produkte</a>"##), "{h}");
@@ -575,10 +575,12 @@ mod tests {
         assert!(h.contains(r#"<a href="https://a.b" target="_blank""#));
         assert!(h.contains("markdown-alert-tip"), "{h}");
         assert!(!h.contains("wiki:x") && !h.contains("<img"), "{h}");
-        assert_eq!(plain("a [[wiki:entity:products]] b [[open:#start]]"), "a `entity:products` b [Try it: `#start`]");
+        assert_eq!(plain("a [[wiki:entity:products]] b [[open:#start]]", crate::wiki_i18n::Lang::En), "a `entity:products` b [Try it: `#start`]");
+        assert_eq!(plain("a [[open:#start]]", crate::wiki_i18n::Lang::De), "a [Ausprobieren: `#start`]");
+        assert!(render("[[open:#start]]", &names, crate::wiki_i18n::Lang::De).contains("▶ Ausprobieren"));
         // markup inside code is an example, not a link
         assert!(links_in("see `[[wiki:<key>]]` and\n```\n[[open:x]]\n```\n[[wiki:a]]").len() == 1);
-        assert!(render("`[[wiki:entity:products]]`", &names).contains("<code>[[wiki:entity:products]]</code>"));
+        assert!(render("`[[wiki:entity:products]]`", &names, crate::wiki_i18n::Lang::En).contains("<code>[[wiki:entity:products]]</code>"));
     }
 
     #[test]
