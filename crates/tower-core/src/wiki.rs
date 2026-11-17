@@ -989,11 +989,11 @@ pub const CONCEPTS: &[Concept] = &[
     },
     Concept {
         key: "ui:wiki", name: "Wiki", icon: "📖", group: "Ansehen", kinds: &["Oberfläche", "Nachschlagewerk"], adrs: &["0014"],
-        stats: &[("Öffnen", "📖 oben · Strg/⌘ + Mittelklick auf etwas · Strg/⌘+K · Rechtsklick „Im Wiki erklären“"), ("Adresse", "#wiki=<key>"), ("MCP", "explain {key}")],
+        stats: &[("Öffnen", "📖 oben · Strg/⌘ + Mittelklick auf etwas · Strg/⌘+K · Rechtsklick „Im Wiki erklären“"), ("Adresse", "#wiki=<key>")],
         how: &[("Erklären lassen", "Strg (Mac: ⌘) halten und mit der mittleren Maustaste auf eine Zelle, Eigenschaft, Aktion klicken"), ("Blättern", "◀ ▶ · Alt+←/→ (Mac ⌘[ ⌘]) · Maus zurück/vor"), ("Tiefe", "an = Tabellen, Quelldateien, Schemas, Architektur-Kette; aus = nur Bedienung"), ("Anheften", "Seitenleiste rechts, folgt dem geöffneten Datensatz")],
         chain: &[("ui/wiki.js wikiRef(el)", "Element → Eintrag: data-wiki › data-act › data-q › Beziehungs-Chip › data-f/.pk[data-fk] › data-href"), ("GET /api/wiki/{key}?record=", "api.rs wiki_page → zwerk_core::wiki::Wiki::page"), ("zwerk_core::wiki", "Fakten aus registry() + Modul-Durchlauf (Aktionen, Jobs, MCP-Werkzeuge)"), ("zwerk_core::wiki_docs", "Prosa zur Laufzeit aus ZWERK_DOC (ohne Deploy änderbar)")],
         src: &[("crates/zwerk-core/src/wiki.rs", "Seitenbau"), ("crates/zwerk-core/src/wiki_docs.rs", "Prosa + Anleitungen"), ("crates/zwerk-server/ui/wiki.js", "Fenster + Klick-Verb")],
-        refs: &["platform:docs", "ui:alt-view", "ui:search", "mcp:explain"],
+        refs: &["platform:docs", "ui:alt-view", "ui:search"],
     },
     Concept {
         key: "ui:search", name: "Schnellsuche (Strg/⌘+K)", icon: "⌕", group: "Navigieren", kinds: &["Oberfläche"], adrs: &[],
@@ -1094,10 +1094,10 @@ pub const CONCEPTS: &[Concept] = &[
     Concept {
         key: "platform:mcp", name: "MCP-Server (zwerk-mcp)", icon: "🔌", group: "Zugänge", kinds: &["Plattform", "MCP"], adrs: &["0006"],
         stats: &[("Transport", "stdio, JSON-RPC 2.0 (kein Netz)"), ("Rollen", "reader (Standard) · writer"), ("Env", "ZWERK_MCP_ROLE · ZWERK_MCP_ACTOR · ZWERK_DATA · ZWERK_DB")],
-        how: &[("Aus Hermes", "Werkzeuge heißen mcp__zwerk__<name>"), ("Erst lesen", "list_databases zeigt Felder und Optionen"), ("Erklären", "explain {key} liefert eine Wiki-Seite als Markdown")],
+        how: &[("Aus Hermes", "Werkzeuge heißen mcp__zwerk__<name>"), ("Erst lesen", "list_databases zeigt Felder und Optionen")],
         chain: &[("Hermes", "startet zwerk-mcp als Kindprozess"), ("tools/list", "core_tools() + mcp_tools() der verlinkten Module; writer-Werkzeuge nur mit Rolle writer"), ("tools/call → Server::call", "Rolle prüfen, Werkzeug ausführen"), ("zwerk_core::write / sale", "gleiche Versionsprüfung, Audit, Batches wie die Oberfläche"), ("kein SSE", "eigener Prozess ohne Broadcast — offene Tabs sehen MCP-Änderungen erst beim Neuladen")],
         src: &[("crates/zwerk-mcp/src/lib.rs", "core_tools · all_tools · Server::handle"), ("crates/zwerk-mcp/src/main.rs", "stdio-Schleife")],
-        refs: &["platform:write-path", "platform:sse", "mcp:explain"],
+        refs: &["platform:write-path", "platform:sse"],
     },
     Concept {
         key: "platform:modules", name: "Module", icon: "🧩", group: "Bauen", kinds: &["Plattform", "Vertrag"], adrs: &["0006"],
