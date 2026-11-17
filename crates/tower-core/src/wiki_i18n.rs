@@ -40,15 +40,15 @@ pub fn de(en: &str) -> Option<&'static str> {
     catalog().get(en).copied()
 }
 
-#[cfg(test)]
-pub(crate) static MISSES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+#[cfg(any(test, feature = "i18n_scan"))]
+pub static MISSES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 /// `en` in `lang`. Strict: a German request for a text that is not in the catalog is a bug (tests collect it).
 pub fn tr(lang: Lang, en: &'static str) -> &'static str {
     match lang {
         Lang::En => en,
         Lang::De => de(en).unwrap_or_else(|| {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "i18n_scan"))]
             MISSES.lock().unwrap().push(en.to_string());
             en
         }),
@@ -447,6 +447,9 @@ const DE: &[(&str, &str)] = &[
     ("Effect", "Wirkung"),
     ("a change in one tab shows in all other open tabs/windows", "eine Änderung in einem Tab erscheint in allen anderen offenen Tabs/Fenstern"),
     ("broadcast channel in the server process (AppState.events)", "broadcast-Kanal im Server-Prozess (AppState.events)"),
+    ("Name", "Name"),
+    ("Crate", "Crate"),
+    ("api.rs patch_row (cookie zw + header x-csrf)", "api.rs patch_row (Cookie zw + Header x-csrf)"),
     ("Server-sent events per connected tab", "Server-Sent Events je verbundenem Tab"),
     ("rows → reload the view (150 ms debounced), reload an open detail page of another author", "rows → Ansicht neu laden (150 ms entprellt), offene Detailseite eines anderen Autors neu laden"),
     ("Limit", "Grenze"),
@@ -510,7 +513,6 @@ const DE: &[(&str, &str)] = &[
     ("Documentation (ZWERK_DOC)", "Dokumentation (ZWERK_DOC)"),
     ("Location", "Ort"),
     ("ZWERK_DOC, else ~/cmd-center/projects/zwerk-doc", "ZWERK_DOC, sonst ~/cmd-center/projects/zwerk-doc"),
-    ("Read", "Lesen"),
     ("at runtime, per request — no deploy", "zur Laufzeit, je Anfrage — ohne Deploy"),
     ("Attach prose to an entry", "Prosa an einen Eintrag hängen"),
     ("line <!-- wiki:<key> --> above a heading in a doc file", "Zeile <!-- wiki:<key> --> über eine Überschrift in einer Doc-Datei"),
