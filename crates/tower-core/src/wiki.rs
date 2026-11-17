@@ -1260,7 +1260,7 @@ impl Wiki {
         if let Some(n) = self.docs.guides.iter().find(|x| x.n > g.n) {
             s.add("andere_wege", slot(format!("guide:{}", n.slug), format!("{}. {}", n.n, n.title), "📘", Some(tr(self.lang, "next").into())));
         }
-        json!({"kind": "guide", "kinds": ["Anleitung"], "name": format!("{}. {}", g.n, g.title), "icon": "📘", "stats": stats, "sections": s.json(), "verified": g.verified})
+        json!({"kind": "guide", "kinds": [tr(self.lang, "Guide")], "name": format!("{}. {}", g.n, g.title), "icon": "📘", "stats": stats, "sections": s.json(), "verified": g.verified})
     }
 
     /// Hintergrund: the authored prose of a key + slots to the ADRs it names (or that shaped a concept).
