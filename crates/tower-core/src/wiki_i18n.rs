@@ -393,6 +393,18 @@ const DE: &[(&str, &str)] = &[
     ("one bottleneck: here · tab · window · system", "eine Engstelle: here · tab · window · system"),
     ("Tab = one zwerk address (#e=…, #doc=…, #wiki=…)", "Tab = eine zwerk-Adresse (#e=…, #doc=…, #wiki=…)"),
     ("new window with &wt=new", "neues Fenster mit &wt=new"),
+    // ui:breadcrumbs
+    ("Breadcrumbs", "Brotkrumen"),
+    ("after the page title at the top · after the record kind in the detail head", "oben nach dem Seitentitel · im Kopf der Detailseite nach der Datensatzart"),
+    ("Jump back", "Zurückspringen"),
+    ("Click a crumb: that level opens, Back returns to the deeper record", "Klick auf eine Krume: diese Stufe öffnet sich, Zurück führt wieder zum tieferen Datensatz"),
+    ("Record chain", "Datensatzkette"),
+    ("Relation chips and linked rows inside a record extend the chain; at most 6 shown, older ones behind „…“", "Relations-Chips und verknüpfte Zeilen im Datensatz verlängern die Kette; höchstens 6 sichtbar, ältere hinter „…“"),
+    ("Elsewhere", "Woanders öffnen"),
+    ("Ctrl/⌘/middle/right click on a crumb as on any link", "Strg/⌘-, Mittel- und Rechtsklick auf eine Krume wie auf jeden Link"),
+    ("Page trail derived from the open page (view, document → record)", "Seitenpfad aus der offenen Seite abgeleitet (Ansicht, Dokument → Datensatz)"),
+    ("Walked record chain, kept per history entry (Back/Forward/reload)", "Gegangene Datensatzkette, je Verlaufseintrag gespeichert (Zurück/Vor/Neu laden)"),
+    ("Each crumb carries data-href + data-title → openIn() / openDetail()", "Jede Krume trägt data-href + data-title → openIn() / openDetail()"),
     // ui:context-menu
     ("Right-click menu", "Rechtsklick-Menü"),
     ("every element with data-href", "jedes Element mit data-href"),

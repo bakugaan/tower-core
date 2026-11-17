@@ -1051,6 +1051,14 @@ pub const CONCEPTS: &[Concept] = &[
         refs: &["ui:context-menu", "ui:wiki"],
     },
     Concept {
+        key: "ui:breadcrumbs", name: "Breadcrumbs", icon: "›", group: "Navigate", kinds: &["UI"], adrs: &["0015"],
+        stats: &[("Where","after the page title at the top · after the record kind in the detail head")],
+        how: &[("Jump back","Click a crumb: that level opens, Back returns to the deeper record"), ("Record chain","Relation chips and linked rows inside a record extend the chain; at most 6 shown, older ones behind „…“"), ("Elsewhere","Ctrl/⌘/middle/right click on a crumb as on any link")],
+        chain: &[("app.js crumbsPage() / renderCrumbs()","Page trail derived from the open page (view, document → record)"), ("app.js nextTrail() → history.state.trail","Walked record chain, kept per history entry (Back/Forward/reload)"), ("app.js crumbsEl()","Each crumb carries data-href + data-title → openIn() / openDetail()")],
+        src: &[("crates/zwerk-server/ui/app.js","crumbsEl · crumbsPage · renderCrumbs · nextTrail · crumbsRec")],
+        refs: &["ui:worktabs", "ui:context-menu", "ui:detail"],
+    },
+    Concept {
         key: "ui:context-menu", name: "Right-click menu", icon: "☰", group: "Navigate", kinds: &["UI"], adrs: &["0013"],
         stats: &[("Where","every element with data-href")],
         how: &[("Open","Right-click a row, card, link, document"), ("Entries","„In neuem Tab / Fenster öffnen“ · „Link kopieren“ · „Mit Programm öffnen“ / „Herunterladen“ · „Im Wiki erklären“")],
