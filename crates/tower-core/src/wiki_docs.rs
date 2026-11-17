@@ -357,20 +357,65 @@ fn parse_glossary(text: &str) -> Vec<Term> {
     out
 }
 
+/// Byte offsets of `[[` that stand outside code (inline `` `…` `` spans and ``` fenced blocks): markup shown as
+/// an example inside code is text, not a link.
+fn open_brackets(s: &str) -> Vec<usize> {
+    let b = s.as_bytes();
+    let mut out = vec![];
+    let (mut i, mut fence, mut tick) = (0usize, false, 0usize);
+    let mut line_start = true;
+    while i < b.len() {
+        if line_start && s[i..].trim_start_matches(' ').starts_with("```") {
+            fence = !fence;
+            // the fence line itself (``` + info string) is never a link and never an inline code span
+            i = s[i..].find('\n').map(|n| i + n).unwrap_or(b.len());
+            continue;
+        }
+        line_start = b[i] == b'\n';
+        if fence {
+            i += 1;
+            continue;
+        }
+        if b[i] == b'`' {
+            let mut n = 0;
+            while i + n < b.len() && b[i + n] == b'`' {
+                n += 1;
+            }
+            if tick == 0 {
+                tick = n;
+            } else if tick == n {
+                tick = 0;
+            }
+            i += n;
+            continue;
+        }
+        if tick == 0 && b[i] == b'[' && b.get(i + 1) == Some(&b'[') {
+            out.push(i);
+            i += 2;
+            continue;
+        }
+        i += 1;
+    }
+    out
+}
+
 /// `[[wiki:<key>]]`, `[[wiki:<key>|Text]]`, `[[open:<address>]]` in one string: `(kind, target, label)`.
 pub fn links_in(s: &str) -> Vec<(&'static str, String, Option<String>)> {
     let mut out = vec![];
-    let mut rest = s;
-    while let Some(p) = rest.find("[[") {
-        let after = &rest[p + 2..];
+    let mut skip_to = 0;
+    for p in open_brackets(s) {
+        if p < skip_to {
+            continue;
+        }
+        let after = &s[p + 2..];
         let Some(end) = after.find("]]") else { break };
+        skip_to = p + 2 + end + 2;
         let inner = &after[..end];
         let (kind, body) = if let Some(b) = inner.strip_prefix("wiki:") {
             ("wiki", b)
         } else if let Some(b) = inner.strip_prefix("open:") {
             ("open", b)
         } else {
-            rest = &after[end + 2..];
             continue;
         };
         let (t, label) = match body.split_once('|') {
@@ -378,7 +423,6 @@ pub fn links_in(s: &str) -> Vec<(&'static str, String, Option<String>)> {
             None => (body.trim().to_string(), None),
         };
         out.push((kind, t, label));
-        rest = &after[end + 2..];
     }
     out
 }
@@ -401,34 +445,37 @@ fn md_esc(s: &str) -> String {
 /// Rewrite the guide markup into ordinary Markdown links with private schemes (`zwwiki:` / `zwopen:`) that
 /// [`render`] turns into slots/buttons. `name_of(key)` = `(icon, name)` from the wiki index.
 fn pre(md: &str, name_of: &dyn Fn(&str) -> Option<(String, String)>) -> String {
-    let mut out = String::new();
-    let mut rest = md;
-    while let Some(p) = rest.find("[[") {
-        out.push_str(&rest[..p]);
-        let after = &rest[p + 2..];
-        let Some(end) = after.find("]]") else {
-            out.push_str(&rest[p..]);
-            return out;
-        };
-        let inner = &after[..end];
-        let l = links_in(&format!("[[{inner}]]"));
-        match l.first() {
-            Some(("wiki", key, label)) => {
-                let text = match (label, name_of(key)) {
-                    (Some(lb), _) => lb.clone(),
-                    (None, Some((icon, name))) => format!("{icon} {name}"),
-                    (None, None) => key.clone(),
-                };
-                out.push_str(&format!("[{}](zwwiki:{})", md_esc(&text), key.replace(' ', "")));
-            }
-            Some(("open", addr, label)) => {
-                out.push_str(&format!("[{}](zwopen:{})", md_esc(label.as_deref().unwrap_or("▶ Ausprobieren")), addr.trim_start_matches('#').replace(' ', "")));
-            }
-            _ => out.push_str(&rest[p..p + 2 + end + 2]),
+    rewrite(md, &|kind, key, label| match kind {
+        "wiki" => {
+            let text = match (label, name_of(key)) {
+                (Some(lb), _) => lb.to_string(),
+                (None, Some((icon, name))) => format!("{icon} {name}"),
+                (None, None) => key.to_string(),
+            };
+            format!("[{}](zwwiki:{})", md_esc(&text), key.replace(' ', ""))
         }
-        rest = &after[end + 2..];
+        _ => format!("[{}](zwopen:{})", md_esc(label.unwrap_or("▶ Ausprobieren")), key.trim_start_matches('#').replace(' ', "")),
+    })
+}
+
+/// Replace every `[[wiki:…]]` / `[[open:…]]` outside code with `f(kind, target, label)`; anything else stays.
+fn rewrite(md: &str, f: &dyn Fn(&str, &str, Option<&str>) -> String) -> String {
+    let mut out = String::new();
+    let mut last = 0;
+    for p in open_brackets(md) {
+        if p < last {
+            continue;
+        }
+        let after = &md[p + 2..];
+        let Some(end) = after.find("]]") else { break };
+        let whole = &md[p..p + 2 + end + 2];
+        if let Some((kind, t, label)) = links_in(whole).into_iter().next() {
+            out.push_str(&md[last..p]);
+            out.push_str(&f(kind, &t, label.as_deref()));
+            last = p + whole.len();
+        }
     }
-    out.push_str(rest);
+    out.push_str(&md[last..]);
     out
 }
 
@@ -482,26 +529,11 @@ pub fn render(md: &str, name_of: &dyn Fn(&str) -> Option<(String, String)>) -> S
 
 /// The same Markdown for an MCP reader: guide markup → `` `key` `` / the address, nothing else changed.
 pub fn plain(md: &str) -> String {
-    let mut out = String::new();
-    let mut rest = md;
-    while let Some(p) = rest.find("[[") {
-        out.push_str(&rest[..p]);
-        let after = &rest[p + 2..];
-        let Some(end) = after.find("]]") else {
-            out.push_str(&rest[p..]);
-            return out;
-        };
-        match links_in(&format!("[[{}]]", &after[..end])).first() {
-            Some(("wiki", k, l)) => out.push_str(&match l {
-                Some(l) => format!("{l} (`{k}`)"),
-                None => format!("`{k}`"),
-            }),
-            Some(("open", a, _)) => out.push_str(&format!("[Ausprobieren: `#{}`]", a.trim_start_matches('#'))),
-            _ => out.push_str(&rest[p..p + end + 4]),
-        }
-        rest = &after[end + 2..];
-    }
-    out.push_str(rest);
+    let out = rewrite(md, &|kind, t, label| match (kind, label) {
+        ("wiki", Some(l)) => format!("{l} (`{t}`)"),
+        ("wiki", None) => format!("`{t}`"),
+        _ => format!("[Ausprobieren: `#{}`]", t.trim_start_matches('#')),
+    });
     out.lines().filter(|l| marker_keys(l).is_none()).collect::<Vec<_>>().join("\n")
 }
 
@@ -526,6 +558,9 @@ mod tests {
         assert!(h.contains("markdown-alert-tip"), "{h}");
         assert!(!h.contains("wiki:x") && !h.contains("<img"), "{h}");
         assert_eq!(plain("a [[wiki:entity:products]] b [[open:#start]]"), "a `entity:products` b [Ausprobieren: `#start`]");
+        // markup inside code is an example, not a link
+        assert!(links_in("see `[[wiki:<key>]]` and\n```\n[[open:x]]\n```\n[[wiki:a]]").len() == 1);
+        assert!(render("`[[wiki:entity:products]]`", &names).contains("<code>[[wiki:entity:products]]</code>"));
     }
 
     #[test]

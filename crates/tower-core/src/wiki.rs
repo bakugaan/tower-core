@@ -361,7 +361,20 @@ impl Wiki {
         for m in &self.mods {
             v.push(e(format!("module:{}", m.id), m.label.to_string(), "🧩", "modules", "Module".into()));
         }
-        v
+        for c in CONCEPTS {
+            let cat = if c.key.starts_with("ui:") { "ui" } else { "platform" };
+            v.push(e(c.key.to_string(), c.name.to_string(), c.icon, cat, c.group.to_string()));
+        }
+        for a in &self.docs.adrs {
+            v.push(e(format!("adr:{}", a.num), format!("{} · {}", a.num, a.title), "⚖", "adr", if a.archived { "Umgesetzt (Archiv)".into() } else { "Offen / in Arbeit".into() }));
+        }
+        for t in &self.docs.terms {
+            v.push(e(format!("term:{}", t.slug), t.name.replace('`', ""), "📖", "terms", t.group.clone()));
+        }
+        // guides lead the index (first tab), in their numbered order
+        let mut g: Vec<IndexEntry> = self.docs.guides.iter().map(|x| e(format!("guide:{}", x.slug), x.title.clone(), "📘", "guides", "Anleitungen".into())).collect();
+        g.append(&mut v);
+        g
     }
 
     /// Every key of [`Wiki::index`] (the test walks them all).
@@ -417,15 +430,131 @@ impl Wiki {
                 Some(t) => self.mcp_page(t, record),
                 None => return Ok(None),
             },
+            "ui" | "platform" => match concept(key) {
+                Some(cn) => self.concept_page(cn),
+                None => return Ok(None),
+            },
+            "adr" => match self.docs.adr(rest) {
+                Some(a) => self.adr_page(a),
+                None => return Ok(None),
+            },
+            "term" => match self.docs.term(rest) {
+                Some(t) => self.term_page(t),
+                None => return Ok(None),
+            },
+            "guide" => match self.docs.guide(rest) {
+                Some(g) => self.guide_page(g),
+                None => return Ok(None),
+            },
             _ => return Ok(None),
         };
         page["key"] = json!(key);
-        let entry = self.index().into_iter().find(|e| e.key == key);
-        if let Some(e) = entry {
+        let index = self.index();
+        if let Some(e) = index.iter().find(|e| e.key == key) {
             page["category"] = json!(e.category);
             page["subgroup"] = json!(e.subgroup);
         }
+        // Part 3 sections, always last in template order: Architektur (Tiefe only), Hintergrund, Erwähnt in
+        let names: HashMap<&str, (&str, &str)> = index.iter().map(|e| (e.key.as_str(), (e.icon.as_str(), e.name.as_str()))).collect();
+        let name_of = |k: &str| names.get(k).map(|(i, n)| (i.to_string(), n.to_string()));
+        let mut extra = vec![];
+        let arch = self.architektur(key, kind, rest);
+        if !arch.is_empty() {
+            extra.push(json!({"id": "architektur", "title": "Architektur", "items": arch}));
+        }
+        let bg = self.hintergrund(key, kind, &name_of);
+        if !bg.is_empty() {
+            extra.push(json!({"id": "hintergrund", "title": "Hintergrund", "items": bg}));
+        }
+        if kind != "guide" {
+            let mut seen = vec![];
+            let mut ein = vec![];
+            for l in self.docs.guide_links().into_iter().filter(|l| l.kind == "wiki" && l.target == key) {
+                if seen.contains(&(l.guide.clone(), l.step.clone())) {
+                    continue;
+                }
+                seen.push((l.guide.clone(), l.step.clone()));
+                let g = self.docs.guide(&l.guide).map(|g| format!("{}. {}", g.n, g.title)).unwrap_or(l.guide.clone());
+                ein.push(slot(format!("guide:{}", l.guide), g, "📘", Some(l.step)));
+            }
+            if !ein.is_empty() {
+                extra.push(json!({"id": "erwaehnt_in", "title": "Erwähnt in", "items": ein}));
+            }
+        }
+        if let Some(a) = page["sections"].as_array_mut() {
+            a.extend(extra);
+        }
         Ok(Some(page))
+    }
+
+    /// Staleness guard (ADR 0014 §3a): every `[[wiki:…]]` / `[[open:…]]` in guides and marker prose that does
+    /// not resolve, plus markers for unknown keys. The server's test runs it over the real zwerk-doc and FAILS.
+    pub fn dead_links(&self) -> Vec<String> {
+        let mut dead = vec![];
+        let ok = |kind: &str, t: &str| if kind == "wiki" { self.page(None, t, None).ok().flatten().is_some() } else { self.address_ok(t) };
+        for l in self.docs.guide_links() {
+            if !ok(l.kind, &l.target) {
+                dead.push(format!("guide {} › {}: [[{}:{}]]", l.guide, l.step, l.kind, l.target));
+            }
+        }
+        let mut keys: Vec<&String> = self.docs.prose.keys().collect();
+        keys.sort();
+        for k in keys {
+            for (src, md) in &self.docs.prose[k] {
+                for (kind, t, _) in wiki_docs::links_in(md) {
+                    if !ok(kind, &t) {
+                        dead.push(format!("{src} ({k}): [[{kind}:{t}]]"));
+                    }
+                }
+            }
+            // module leads are automatic (modules/<id>.md): a doc for a module this build does not link is fine
+            let auto = k.strip_prefix("module:").is_some_and(|id| self.docs.prose[k].iter().all(|(src, _)| *src == format!("modules/{id}.md")));
+            if !auto && self.page(None, k, None).ok().flatten().is_none() {
+                dead.push(format!("marker for unknown key {k} ({})", self.docs.prose[k][0].0));
+            }
+        }
+        dead
+    }
+
+    /// Report (never an error): index keys without authored prose, per category.
+    pub fn prose_missing(&self) -> Vec<(&'static str, Vec<String>)> {
+        let mut miss: Vec<(&'static str, Vec<String>)> = vec![];
+        for e in self.index() {
+            let has = matches!(e.key.split(':').next(), Some("guide" | "adr" | "term")) || !self.docs.prose_of(&e.key).is_empty();
+            if !has {
+                match miss.iter_mut().find(|m| m.0 == e.category) {
+                    Some(m) => m.1.push(e.key),
+                    None => miss.push((e.category, vec![e.key])),
+                }
+            }
+        }
+        miss
+    }
+
+    /// Is `addr` a zwerk address the UI can open (`[[open:…]]` targets)? Same grammar as app.js' hash router:
+    /// `start` · `history` · `review` · `e=<entity>[&v=<view id>][&row=<id>&re=<entity>]` · `wiki=<key>`.
+    pub fn address_ok(&self, addr: &str) -> bool {
+        let a = addr.trim_start_matches('#');
+        if a.is_empty() {
+            return false;
+        }
+        let reg = registry();
+        let mut any = false;
+        for part in a.split('&') {
+            let (k, v) = part.split_once('=').unwrap_or((part, ""));
+            let ok = match k {
+                "start" | "history" | "review" => v.is_empty(),
+                "e" | "re" => reg.get(v).is_some(),
+                "v" | "row" => v.is_empty() || v.parse::<i64>().is_ok(),
+                "wiki" => self.page(None, v, None).ok().flatten().is_some(),
+                _ => false,
+            };
+            if !ok {
+                return false;
+            }
+            any = any || matches!(k, "start" | "history" | "review" | "e" | "wiki");
+        }
+        any
     }
 
     fn record_of(&self, c: Option<&Connection>, e: &Entity, record: Option<i64>) -> Result<Option<serde_json::Map<String, Value>>> {
@@ -825,6 +954,416 @@ impl Wiki {
     }
 }
 
+// ── UI concepts + platform (Part 3) ─────────────────────────────────────────
+
+/// One UI concept (`ui:`) or platform piece (`platform:`). These are not in the registry, so they are a small
+/// table here — every claim names the code that does it (file + function), and a test checks the refs.
+/// Prose comes from zwerk-doc markers `<!-- wiki:<key> -->` (see `wiki_docs`).
+pub struct Concept {
+    pub key: &'static str,
+    pub name: &'static str,
+    pub icon: &'static str,
+    pub group: &'static str,
+    pub kinds: &'static [&'static str],
+    /// Shaping decisions (`adr:<nnnn>` pages, shown when zwerk-doc is present).
+    pub adrs: &'static [&'static str],
+    pub stats: &'static [(&'static str, &'static str)],
+    /// How to use it (Anleitung section): (what, how).
+    pub how: &'static [(&'static str, &'static str)],
+    /// Request path / mechanics (Architektur section, Tiefe only): (slot, what happens).
+    pub chain: &'static [(&'static str, &'static str)],
+    /// Source files (Gebaut in, Tiefe only).
+    pub src: &'static [(&'static str, &'static str)],
+    /// Related entries (Verwendet in / Gehört zu); dropped when the key does not exist for this viewer.
+    pub refs: &'static [&'static str],
+}
+
+pub const CONCEPTS: &[Concept] = &[
+    Concept {
+        key: "ui:alt-view", name: "Alt-View", icon: "🔍", group: "Ansehen", kinds: &["Oberfläche", "Einblick"], adrs: &["0008"],
+        stats: &[("Taste", "Alt/Opt kurz tippen (an/aus)"), ("Code-Name", "xray")],
+        how: &[("Einschalten", "Alt (Mac: Opt) allein kurz drücken und loslassen; noch einmal = aus"), ("Lesen", "Feldschlüssel, Versionen, Herkunft und Markierungen erscheinen; Zellen/Eigenschaften sind eingefärbt"), ("Zum Wiki", "Detailseite: „→ Wiki“ neben einem Feldschlüssel")],
+        chain: &[("app.js xrayKeys()", "Alt-Tipp ohne andere Taste dazwischen → xraySet() schaltet body.xray"), ("POST /api/insight/{entity}", "Kern-Herkunft + Module::insights() jedes Moduls → Marks {row, field, state, group, note}"), ("app.js XR.cache", "Marks je entity:id; SSE rows löscht den Eintrag"), ("CSS .xr-only", "Elemente, die nur in der Alt-View sichtbar sind")],
+        src: &[("crates/zwerk-server/ui/app.js", "xrayKeys · xraySet · xrayPaint"), ("crates/zwerk-core/src/module.rs", "Module::insights · Mark")],
+        refs: &["ui:wiki", "platform:modules"],
+    },
+    Concept {
+        key: "ui:wiki", name: "Wiki", icon: "📖", group: "Ansehen", kinds: &["Oberfläche", "Nachschlagewerk"], adrs: &["0014"],
+        stats: &[("Öffnen", "📖 oben · Strg/⌘ + Mittelklick auf etwas · Strg/⌘+K · Rechtsklick „Im Wiki erklären“"), ("Adresse", "#wiki=<key>"), ("MCP", "explain {key}")],
+        how: &[("Erklären lassen", "Strg (Mac: ⌘) halten und mit der mittleren Maustaste auf eine Zelle, Eigenschaft, Aktion klicken"), ("Blättern", "◀ ▶ · Alt+←/→ (Mac ⌘[ ⌘]) · Maus zurück/vor"), ("Tiefe", "an = Tabellen, Quelldateien, Schemas, Architektur-Kette; aus = nur Bedienung"), ("Anheften", "Seitenleiste rechts, folgt dem geöffneten Datensatz")],
+        chain: &[("ui/wiki.js wikiRef(el)", "Element → Eintrag: data-wiki › data-act › data-q › Beziehungs-Chip › data-f/.pk[data-fk] › data-href"), ("GET /api/wiki/{key}?record=", "api.rs wiki_page → zwerk_core::wiki::Wiki::page"), ("zwerk_core::wiki", "Fakten aus registry() + Modul-Durchlauf (Aktionen, Jobs, MCP-Werkzeuge)"), ("zwerk_core::wiki_docs", "Prosa zur Laufzeit aus ZWERK_DOC (ohne Deploy änderbar)")],
+        src: &[("crates/zwerk-core/src/wiki.rs", "Seitenbau"), ("crates/zwerk-core/src/wiki_docs.rs", "Prosa + Anleitungen"), ("crates/zwerk-server/ui/wiki.js", "Fenster + Klick-Verb")],
+        refs: &["platform:docs", "ui:alt-view", "ui:search", "mcp:explain"],
+    },
+    Concept {
+        key: "ui:search", name: "Schnellsuche (Strg/⌘+K)", icon: "⌕", group: "Navigieren", kinds: &["Oberfläche"], adrs: &[],
+        stats: &[("Taste", "Strg+K / ⌘K")],
+        how: &[("Suchen", "Strg/⌘+K, tippen: Datensätze, Datenbanken, Ansichten und Wiki-Einträge in Gruppen"), ("Öffnen", "↑/↓ und Enter, oder Klick")],
+        chain: &[("app.js openQS() / qsSearch()", "Datenbanken + Ansichten aus /api/meta, Datensätze aus GET /api/search?q="), ("zwerk_core::query::search", "Volltext über die Titel-/Suchfelder"), ("zw.wiki.search", "Wiki-Index als Gruppe „Wiki“")],
+        src: &[("crates/zwerk-server/ui/app.js", "openQS · qsSearch · drawQS")],
+        refs: &["ui:wiki", "ui:detail"],
+    },
+    Concept {
+        key: "ui:views", name: "Ansichten", icon: "▦", group: "Ansehen", kinds: &["Oberfläche", "Daten"], adrs: &["0009", "0010"],
+        stats: &[("Tabelle", "views"), ("Layouts", "Tabelle · Galerie · Liste · Board")],
+        how: &[("Wechseln", "Tabs oben; 1–9 springt zur n-ten Ansicht"), ("Einstellen", "⚙: Filter, Sortierung, Gruppen, Spalten, Layout — speichert sich selbst"), ("Nur für mich", "private Ansicht (owner = du)")],
+        chain: &[("app.js load()", "POST /api/query {entity, config, trash}"), ("zwerk_core::query::Query::build", "ViewConfig → ein SELECT mit gebundenen Werten"), ("zwerk_core::views", "einzige Schreibtür der views-Tabelle; create/delete/reorder auditiert (Pseudo-Entität _views)"), ("SSE views", "andere Tabs laden /api/meta neu")],
+        src: &[("crates/zwerk-core/src/views.rs", "create · update · delete · reorder"), ("crates/zwerk-core/src/query.rs", "ViewConfig · Query::build"), ("crates/zwerk-server/ui/views.js", "⚙ Ansichtseinstellungen")],
+        refs: &["ui:start", "platform:write-path"],
+    },
+    Concept {
+        key: "ui:detail", name: "Detailseite", icon: "🗎", group: "Ansehen", kinds: &["Oberfläche"], adrs: &[],
+        stats: &[("Öffnen als", "Seite (rechts) · Mitte · Vollbild — je Ansicht")],
+        how: &[("Öffnen", "Klick auf eine Zeile/Karte"), ("Bearbeiten", "Eigenschaft anklicken; Seiteninhalt (Notiz) unten"), ("Aktionen", "Knöpfe der Module oben (RowAction, Bereich Zeile)")],
+        chain: &[("app.js openDetail(ek, id)", "GET /api/rows/{entity}/{id} → Werte, Bilder, Dokumente, note_html"), ("SSE rows", "ändert jemand anderes den Datensatz, lädt die Seite neu (Hinweis)")],
+        src: &[("crates/zwerk-server/ui/app.js", "openDetail · saveField")],
+        refs: &["platform:write-path", "ui:context-menu"],
+    },
+    Concept {
+        key: "ui:worktabs", name: "Arbeitstabs & Fenster", icon: "🗂", group: "Navigieren", kinds: &["Oberfläche"], adrs: &["0012"],
+        stats: &[("Neuer Tab", "Strg+Klick (Mac-App ⌘+Klick) · Mittelklick"), ("Neues Fenster", "⌘+Klick (Mac-App ⌘⇧+Klick)")],
+        how: &[("Öffnen", "Mit Modifikator auf alles klicken, das eine Adresse hat (data-href)"), ("Desktop-Tasten", "Strg/⌘+T neu · +W schließen · +Tab weiter · +1…9 springen"), ("Merken", "die Tabs eines Fensters überleben das Neuladen (sessionStorage, user_prefs worktabs)")],
+        chain: &[("app.js openIn(href, target)", "eine Engstelle: here · tab · window · system"), ("app.js wtAdd / wtActivate", "Tab = eine zwerk-Adresse (#e=…, #doc=…, #wiki=…)"), ("Desktop on_new_window", "neues Fenster mit &wt=new")],
+        src: &[("crates/zwerk-server/ui/app.js", "openIn · wtInit · wtAdd · wtRender")],
+        refs: &["ui:context-menu", "ui:wiki"],
+    },
+    Concept {
+        key: "ui:context-menu", name: "Rechtsklick-Menü", icon: "☰", group: "Navigieren", kinds: &["Oberfläche"], adrs: &["0013"],
+        stats: &[("Wo", "jedes Element mit data-href")],
+        how: &[("Öffnen", "Rechtsklick auf Zeile, Karte, Link, Dokument"), ("Einträge", "In neuem Tab / Fenster öffnen · Link kopieren · Mit Programm öffnen / Herunterladen · Im Wiki erklären")],
+        chain: &[("app.js ctxMenu(el, x, y)", "ein capture-contextmenu-Listener auf [data-href]"), ("openIn(…, 'system')", "Desktop: open_system (Tauri) · Browser: Download")],
+        src: &[("crates/zwerk-server/ui/app.js", "ctxMenu · ctxHints · openSystem")],
+        refs: &["ui:worktabs", "ui:wiki"],
+    },
+    Concept {
+        key: "ui:start", name: "Startseite", icon: "⌂", group: "Navigieren", kinds: &["Oberfläche"], adrs: &["0010"],
+        stats: &[("Adresse", "#start"), ("Speicher", "user_prefs dashboard (je Benutzer)")],
+        how: &[("Anheften", "⚙ → Auf Startseite"), ("Ordnen", "Karten ziehen; ⚙ auf einer Karte: Inline anzeigen, An Seitenleiste anheften")],
+        chain: &[("app.js showStart()", "Karten aus user_prefs dashboard"), ("PUT /api/prefs/{key}", "zwerk_core::prefs::set (feste Schlüsselliste prefs::KEYS)")],
+        src: &[("crates/zwerk-core/src/prefs.rs", "KEYS · set"), ("crates/zwerk-server/ui/app.js", "showStart")],
+        refs: &["ui:views"],
+    },
+    Concept {
+        key: "ui:undo", name: "Rückgängig", icon: "↶", group: "Bearbeiten", kinds: &["Oberfläche", "Audit"], adrs: &[],
+        stats: &[("Taste", "Strg/⌘+Z"), ("Einheit", "ein Batch (eine Schreib-Transaktion)")],
+        how: &[("Letzte Änderung", "Strg/⌘+Z oder „Rückgängig“ im Hinweis"), ("Ältere", "Verlauf (#history) — jeder Batch einzeln")],
+        chain: &[("app.js doUndo(batch)", "POST /api/undo {batch}"), ("zwerk_core::write::undo", "spielt die audit_log-Zeilen des Batches rückwärts ab — als neuer Batch"), ("SSE rows", "betroffene Entitäten laden neu")],
+        src: &[("crates/zwerk-core/src/write.rs", "undo"), ("crates/zwerk-server/src/api.rs", "undo")],
+        refs: &["platform:write-path"],
+    },
+    Concept {
+        key: "ui:quickbar", name: "Schnellleiste", icon: "▭", group: "Geplant (ADR 0011)", kinds: &["Oberfläche", "Geplant"], adrs: &["0011"],
+        stats: &[("Stand", "geplant — noch nicht gebaut"), ("Form", "2×8 Plätze, nur Navigationsziele")],
+        how: &[("Idee", "feste Plätze für Ansichten/Datensätze, per Benutzer in user_prefs; mit der Pipette belegt")],
+        chain: &[],
+        src: &[],
+        refs: &["ui:pipette", "ui:start"],
+    },
+    Concept {
+        key: "ui:pipette", name: "Pipette (Q)", icon: "💧", group: "Geplant (ADR 0011)", kinds: &["Oberfläche", "Geplant"], adrs: &["0011"],
+        stats: &[("Stand", "geplant — noch nicht gebaut"), ("Taste", "Q")],
+        how: &[("Idee", "Q greift, was unter dem Mauszeiger liegt ({entity, id} …); das Ziel entscheidet, was passiert (Platz belegen, verknüpfen, @entity:id an Hermes)")],
+        chain: &[("ui/wiki.js wikiRef(el)", "derselbe Auflöser wird der Pipette dienen: data-q-Nutzlasten sind schon vorbereitet")],
+        src: &[],
+        refs: &["ui:quickbar", "ui:wiki"],
+    },
+    Concept {
+        key: "platform:write-path", name: "Schreibweg", icon: "✎", group: "Daten", kinds: &["Plattform", "Architektur"], adrs: &["0001", "0009"],
+        stats: &[("Tür", "zwerk_core::write (einzige)"), ("Einheit", "Batch = Transaktion = ein Rückgängig-Schritt"), ("Konflikt", "veraltete version → Conflict → HTTP 409")],
+        how: &[("Regel", "Geschäftsdaten nie direkt per SQL ändern — immer über zwerk_core::write (oder sale.rs)")],
+        chain: &[("Oberfläche", "app.js saveField() → PATCH /api/rows/{entity}/{id} {version, changes}"), ("Route", "api.rs patch_row (auth_mw: Cookie zw + Header x-csrf)"), ("Schreibtür", "zwerk_core::write::update → new_batch + update_in (Version prüfen, Werte normalisieren)"), ("Audit", "audit_log: eine Zeile je geändertem Feld (old/new, actor, batch_id)"), ("SSE", "emit → {kind:\"rows\", entity, ids, actor, batch} an /api/events (+ related_emit)"), ("Andere Tabs", "app.js sse() → load(true) der offenen Ansicht"), ("Rückgängig", "POST /api/undo {batch} → write::undo")],
+        src: &[("crates/zwerk-core/src/write.rs", "new_batch · update_in · create_in · set_trashed · undo"), ("crates/zwerk-server/src/api.rs", "patch_row · create_row · trash · undo · emit")],
+        refs: &["platform:sse", "platform:database", "ui:undo", "platform:mcp"],
+    },
+    Concept {
+        key: "platform:sse", name: "Live-Aktualisierung (SSE)", icon: "📡", group: "Daten", kinds: &["Plattform"], adrs: &[],
+        stats: &[("Endpunkt", "GET /api/events"), ("Ereignisse", "rows · views")],
+        how: &[("Wirkung", "eine Änderung in einem Tab erscheint in allen anderen offenen Tabs/Fenstern")],
+        chain: &[("zwerk_core::module::emit", "broadcast-Kanal im Server-Prozess (AppState.events)"), ("api.rs events()", "Server-Sent Events je verbundenem Tab"), ("app.js sse()", "rows → Ansicht neu laden (150 ms entprellt), offene Detailseite eines anderen Autors neu laden"), ("Grenze", "zwerk-mcp ist ein eigener Prozess ohne Broadcast: MCP-Schreibzugriffe lösen KEIN SSE aus — offene Tabs zeigen sie erst beim nächsten Laden")],
+        src: &[("crates/zwerk-core/src/module.rs", "emit"), ("crates/zwerk-server/src/api.rs", "events · related_emit")],
+        refs: &["platform:write-path", "platform:mcp"],
+    },
+    Concept {
+        key: "platform:database", name: "Datenbank", icon: "🗄", group: "Daten", kinds: &["Plattform"], adrs: &["0001"],
+        stats: &[("Engine", "SQLite, WAL"), ("Datei", "data/zwerk.db"), ("Verbindungen", "1 Schreiber (BEGIN IMMEDIATE, busy_timeout 5 s) + 4 Leser")],
+        how: &[("Sicherung", "nie zwerk.db ohne -wal kopieren; Backup-API benutzen (Betrieb)")],
+        chain: &[("zwerk_core::Db::write", "Schreiber hinter einem Mutex — Server und zwerk-mcp schreiben beide"), ("zwerk_core::Db::read", "4 Lese-Verbindungen reihum"), ("Migrationen", "eingebettetes SQL, _migrations(module, name); Module bringen eigene")],
+        src: &[("crates/zwerk-core/src/lib.rs", "Db · migrate · migrate_module")],
+        refs: &["platform:write-path", "platform:deploy"],
+    },
+    Concept {
+        key: "platform:mcp", name: "MCP-Server (zwerk-mcp)", icon: "🔌", group: "Zugänge", kinds: &["Plattform", "MCP"], adrs: &["0006"],
+        stats: &[("Transport", "stdio, JSON-RPC 2.0 (kein Netz)"), ("Rollen", "reader (Standard) · writer"), ("Env", "ZWERK_MCP_ROLE · ZWERK_MCP_ACTOR · ZWERK_DATA · ZWERK_DB")],
+        how: &[("Aus Hermes", "Werkzeuge heißen mcp__zwerk__<name>"), ("Erst lesen", "list_databases zeigt Felder und Optionen"), ("Erklären", "explain {key} liefert eine Wiki-Seite als Markdown")],
+        chain: &[("Hermes", "startet zwerk-mcp als Kindprozess"), ("tools/list", "core_tools() + mcp_tools() der verlinkten Module; writer-Werkzeuge nur mit Rolle writer"), ("tools/call → Server::call", "Rolle prüfen, Werkzeug ausführen"), ("zwerk_core::write / sale", "gleiche Versionsprüfung, Audit, Batches wie die Oberfläche"), ("kein SSE", "eigener Prozess ohne Broadcast — offene Tabs sehen MCP-Änderungen erst beim Neuladen")],
+        src: &[("crates/zwerk-mcp/src/lib.rs", "core_tools · all_tools · Server::handle"), ("crates/zwerk-mcp/src/main.rs", "stdio-Schleife")],
+        refs: &["platform:write-path", "platform:sse", "mcp:explain"],
+    },
+    Concept {
+        key: "platform:modules", name: "Module", icon: "🧩", group: "Bauen", kinds: &["Plattform", "Vertrag"], adrs: &["0006"],
+        stats: &[("Vertrag", "zwerk_core::module::Module"), ("Einschalten", "Cargo-Feature in zwerk-server (+ zwerk-mcp für Werkzeuge)")],
+        how: &[("Neues Modul", "templates/module/ kopieren; an 3 Stellen verdrahten (Cargo.toml, zwerk-server/Cargo.toml, main.rs modules())")],
+        chain: &[("main.rs modules()", "Liste aus Cargo-Features"), ("init_modules", "Migrationen je Modul (_migrations)"), ("Module::routes", "unter /api/m/<id> verschachtelt, gleiche Auth/CSRF"), ("/api/meta", "row_actions + job_kinds als Daten an die Oberfläche"), ("/modules.js", "ui_js() aller Module, zusammengefügt"), ("zwerk-mcp all_tools()", "mcp_tools() der dort verlinkten Module")],
+        src: &[("crates/zwerk-core/src/module.rs", "Module · RowAction · JobKind · McpTool"), ("crates/zwerk-server/src/main.rs", "modules · init_modules")],
+        refs: &["platform:mcp", "platform:jobs"],
+    },
+    Concept {
+        key: "platform:jobs", name: "Jobs", icon: "⚙", group: "Bauen", kinds: &["Plattform"], adrs: &["0006"],
+        stats: &[("Start", "Aktion vom Typ Job oder MCP"), ("Neustart", "beendet laufende Jobs")],
+        how: &[("Vor jedem Neustart", "grep -l '\"status\":\"running\"' data/jobs/*.json — Treffer = warten")],
+        chain: &[("RowAction kind Job", "Knopf → Modul-UI-Handler → Modul-Route"), ("Modul-Worker", "läuft im Server-Prozess, schreibt über zwerk_core::write"), ("Status", "Mapping: data/jobs/<id>.json; beim Serverstart werden hängende „running“ als unterbrochen markiert")],
+        src: &[("crates/zwerk-core/src/module.rs", "JobKind")],
+        refs: &["platform:modules", "platform:deploy"],
+    },
+    Concept {
+        key: "platform:auth", name: "Anmeldung & Sicherheit", icon: "🔐", group: "Zugänge", kinds: &["Plattform"], adrs: &["0004", "0003"],
+        stats: &[("Passwort", "argon2id"), ("Sitzung", "Cookie zw (HttpOnly, SameSite=Lax), nur SHA-256 gespeichert"), ("CSRF", "Header x-csrf bei jedem Nicht-GET"), ("Netz", "127.0.0.1; außen nur über tailscale serve")],
+        how: &[("Benutzer anlegen", "zwerk-server user <name> --password …")],
+        chain: &[("api.rs auth_mw", "öffentliche Pfade (/health, /login, /app.js, /wiki.js …) frei; sonst Cookie + CSRF"), ("security_headers", "CSP script-src 'self' (kein Inline-JS), nosniff, X-Frame-Options")],
+        src: &[("crates/zwerk-server/src/api.rs", "auth_mw · security_headers · login")],
+        refs: &["platform:deploy"],
+    },
+    Concept {
+        key: "platform:docs", name: "Dokumentation (ZWERK_DOC)", icon: "📚", group: "Bauen", kinds: &["Plattform", "Wiki"], adrs: &["0014"],
+        stats: &[("Ort", "ZWERK_DOC, sonst ~/cmd-center/projects/zwerk-doc"), ("Gelesen", "zur Laufzeit, je Anfrage — ohne Deploy")],
+        how: &[("Prosa an einen Eintrag hängen", "Zeile <!-- wiki:<key> --> über eine Überschrift in einer Doc-Datei"), ("Modul", "Einleitung von modules/<id>.md"), ("Anleitung", "guides/<nn>-<slug>.md mit verified: <Version>")],
+        chain: &[("Docs::load", "liest modules/, platform/, zwerk/, decisions/, glossary.md, guides/"), ("wiki_docs::render", "Markdown → bereinigtes HTML; [[wiki:…]] → Slot, [[open:…]] → Ausprobieren")],
+        src: &[("crates/zwerk-core/src/wiki_docs.rs", "Docs · render · plain")],
+        refs: &["ui:wiki"],
+    },
+    Concept {
+        key: "platform:deploy", name: "Deploy & Betrieb", icon: "🚀", group: "Betrieb", kinds: &["Plattform", "Betrieb"], adrs: &[],
+        stats: &[("Dienst", "systemd --user zwerk.service, Port 8797"), ("Binärdatei", "data/bin/zwerk-server (Kopie)"), ("Prüfen", "curl -s 127.0.0.1:8797/health")],
+        how: &[("Bauen", "cargo build --release"), ("Tauschen", "target/release/zwerk-server → data/bin/zwerk-server (cp + mv), zwerk-mcp ebenso"), ("Neustart", "erst laufende Jobs prüfen, dann systemctl --user restart zwerk.service"), ("Testen vorher", "Sandbox auf :8899 mit einer DB-Kopie")],
+        chain: &[("cargo build --release", "default-members: Server-Crates, nie die Desktop-App"), ("data/bin/", "laufender Dienst nutzt eine Kopie — Bauen tauscht nichts unter ihm"), ("/health", "{ok, app, version}")],
+        src: &[],
+        refs: &["platform:jobs", "platform:database"],
+    },
+];
+
+pub fn concept(key: &str) -> Option<&'static Concept> {
+    CONCEPTS.iter().find(|c| c.key == key)
+}
+
+/// `ADR 0011` / `ADR-0011` / `adr:0011` mentions in a text → the numbers, in order, once each.
+fn adr_mentions(md: &str) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    let b = md.as_bytes();
+    for (i, _) in md.match_indices("ADR") {
+        let j = i + 3;
+        let k = if b.get(j).is_some_and(|c| *c == b' ' || *c == b'-') { j + 1 } else { continue };
+        if k + 4 <= b.len() && b[k..k + 4].iter().all(u8::is_ascii_digit) && !b.get(k + 4).is_some_and(u8::is_ascii_digit) {
+            let n = md[k..k + 4].to_string();
+            if !out.contains(&n) {
+                out.push(n);
+            }
+        }
+    }
+    out
+}
+
+fn prose_item(src: &str, html: String, md: &str) -> Value {
+    json!({"name": src, "html": html, "md": wiki_docs::plain(md)})
+}
+
+impl Wiki {
+    fn has(&self, key: &str) -> bool {
+        self.index().iter().any(|e| e.key == key)
+    }
+
+    fn concept_page(&self, c: &Concept) -> Value {
+        let mut stats: Vec<Value> = c.stats.iter().map(|(l, v)| stat(l, *v)).collect();
+        if !c.adrs.is_empty() {
+            stats.push(stat("Entscheidungen", c.adrs.iter().map(|a| format!("ADR {a}")).collect::<Vec<_>>().join(", ")));
+        }
+        let mut s = Sections::new();
+        for (w, h) in c.how {
+            s.add("anleitung", line(*w, Some(h.to_string())));
+        }
+        for (f, w) in c.src {
+            s.add("gebaut_in", deep(line(*f, Some(w.to_string()))));
+        }
+        for r in c.refs.iter().filter(|r| self.has(r)) {
+            let (icon, name) = self.index().into_iter().find(|e| e.key == *r).map(|e| (e.icon, e.name)).unwrap_or_default();
+            s.add("verwendet_in", slot(*r, name, &icon, None));
+        }
+        json!({"kind": c.key.split(':').next().unwrap_or("ui"), "kinds": c.kinds, "name": c.name, "icon": c.icon, "stats": stats, "sections": s.json()})
+    }
+
+    fn adr_page(&self, a: &wiki_docs::Adr) -> Value {
+        let stats = vec![stat("Nummer", a.num.as_str()), stat("Status", a.status.as_str()), stat("Stand", if a.archived { "umgesetzt (Archiv)" } else { "offen / in Arbeit" }), deep_stat("Datei", a.file.as_str())];
+        let mut s = Sections::new();
+        for c in CONCEPTS.iter().filter(|c| c.adrs.contains(&a.num.as_str())) {
+            s.add("verwendet_in", slot(c.key, c.name, c.icon, Some("geprägt von dieser Entscheidung".into())));
+        }
+        json!({"kind": "adr", "kinds": ["Entscheidung"], "name": format!("ADR {} — {}", a.num, a.title), "icon": "⚖", "stats": stats, "sections": s.json()})
+    }
+
+    fn term_page(&self, t: &wiki_docs::Term) -> Value {
+        let mut s = Sections::new();
+        // a term that names a registry entity or a concept links there
+        // the term's name words + every `code` span of its meaning that is an entity key
+        let low = t.name.to_lowercase().replace('`', "");
+        let mut words: Vec<String> = low.split(|c: char| !c.is_alphanumeric() && c != '_').map(str::to_string).collect();
+        words.extend(t.md.split('`').skip(1).step_by(2).flat_map(|c| c.split([',', ' ']).map(|w| w.trim().to_string()).collect::<Vec<_>>()));
+        for e in &registry().entities {
+            if words.iter().any(|w| w == e.key) {
+                s.add("verwendet_in", slot(format!("entity:{}", e.key), e.label, e.icon, None));
+            }
+        }
+        let stats = vec![stat("Begriff", t.name.replace('`', "")), stat("Gruppe", t.group.as_str())];
+        json!({"kind": "term", "kinds": ["Begriff"], "name": t.name.replace('`', ""), "icon": "📖", "stats": stats, "sections": s.json()})
+    }
+
+    fn guide_page(&self, g: &wiki_docs::Guide) -> Value {
+        let mut stats = vec![stat("Anleitung", format!("{} von {}", g.n, self.docs.guides.len()))];
+        if !g.verified.is_empty() {
+            stats.push(stat("Geprüft mit", format!("zwerk {}", g.verified)));
+        }
+        stats.push(deep_stat("Datei", g.file.as_str()));
+        let mut s = Sections::new();
+        let idx = self.index();
+        let names: HashMap<&str, (&str, &str)> = idx.iter().map(|e| (e.key.as_str(), (e.icon.as_str(), e.name.as_str()))).collect();
+        let name_of = |k: &str| names.get(k).map(|(i, n)| (i.to_string(), n.to_string()));
+        s.add("anleitung", prose_item(&g.file, wiki_docs::render(&g.md, &name_of), &g.md));
+        // neighbours: previous / next guide
+        if let Some(p) = self.docs.guides.iter().rev().find(|x| x.n < g.n) {
+            s.add("andere_wege", slot(format!("guide:{}", p.slug), format!("{}. {}", p.n, p.title), "📘", Some("vorherige".into())));
+        }
+        if let Some(n) = self.docs.guides.iter().find(|x| x.n > g.n) {
+            s.add("andere_wege", slot(format!("guide:{}", n.slug), format!("{}. {}", n.n, n.title), "📘", Some("nächste".into())));
+        }
+        json!({"kind": "guide", "kinds": ["Anleitung"], "name": format!("{}. {}", g.n, g.title), "icon": "📘", "stats": stats, "sections": s.json(), "verified": g.verified})
+    }
+
+    /// Hintergrund: the authored prose of a key + slots to the ADRs it names (or that shaped a concept).
+    fn hintergrund(&self, key: &str, kind: &str, name_of: &dyn Fn(&str) -> Option<(String, String)>) -> Vec<Value> {
+        let mut items = vec![];
+        let mut text = String::new();
+        let mut push = |src: &str, md: &str, items: &mut Vec<Value>| {
+            if !md.trim().is_empty() {
+                text.push_str(md);
+                text.push('\n');
+                items.push(prose_item(src, wiki_docs::render(md, name_of), md));
+            }
+        };
+        match kind {
+            "adr" => {
+                if let Some(a) = self.docs.adr(key.trim_start_matches("adr:")) {
+                    push(&a.file, &a.md, &mut items);
+                }
+            }
+            "term" => {
+                if let Some(t) = self.docs.term(key.trim_start_matches("term:")) {
+                    push("glossary.md", &t.md, &mut items);
+                }
+            }
+            "guide" => {}
+            _ => {
+                for (src, md) in self.docs.prose_of(key) {
+                    push(&src, &md, &mut items);
+                }
+            }
+        }
+        let mut adrs: Vec<String> = concept(key).map(|c| c.adrs.iter().map(|a| a.to_string()).collect()).unwrap_or_default();
+        for n in adr_mentions(&text) {
+            if !adrs.contains(&n) {
+                adrs.push(n);
+            }
+        }
+        for n in adrs {
+            if kind == "adr" && key == format!("adr:{n}") {
+                continue;
+            }
+            if let Some(a) = self.docs.adr(&n) {
+                items.push(slot(format!("adr:{n}"), format!("ADR {n} — {}", a.title), "⚖", Some("Entscheidung".into())));
+            }
+        }
+        items
+    }
+
+    /// Architektur (Tiefe only): the request path of this entry as a chain of slots.
+    fn architektur(&self, key: &str, kind: &str, rest: &str) -> Vec<Value> {
+        let step = |n: usize, at: &str, what: String| deep(line(format!("{n} · {at}"), Some(what)));
+        let mut v = vec![];
+        let reg = registry();
+        match kind {
+            "field" | "rel" => {
+                let Some((ek, fk)) = rest.split_once('.') else { return v };
+                let Some(f) = reg.get(ek).and_then(|e| e.field(fk)) else { return v };
+                if f.editable {
+                    v.push(step(1, "Oberfläche", format!("app.js saveField() → PATCH /api/rows/{ek}/<id> {{version, changes: {{{fk}: …}}}}")));
+                    v.push(step(2, "Route", "api.rs patch_row (Cookie + x-csrf)".into()));
+                    v.push(step(3, "Schreibtür", format!("zwerk_core::write::update → update_in normalisiert „{}“ und prüft version", kind_name(f.kind))));
+                    v.push(step(4, "Audit", format!("audit_log (entity {ek}, field {fk}, old/new, batch_id)")));
+                    v.push(step(5, "SSE", format!("emit → {{kind:\"rows\", entity:\"{ek}\", ids, actor, batch}}")));
+                    v.push(step(6, "Andere Tabs", "app.js sse() → load(true)".into()));
+                    v.push(deep(slot("platform:write-path", "Schreibweg", "✎", Some("ganze Kette".into()))));
+                } else {
+                    v.push(step(1, "Oberfläche", "app.js load() → POST /api/query".into()));
+                    v.push(step(2, "Abfrage", if f.computed { format!("query.rs Query::build: SELECT … ({}) AS {fk}", f.expr) } else { format!("query.rs Query::build liest {}", f.col.unwrap_or(fk)) }));
+                    v.push(step(3, "Schreiben", if f.computed { "nie — berechnet bei jedem Lesen".into() } else { "nur automatisch (zwerk_core::write)".into() }));
+                }
+            }
+            "entity" => {
+                let Some(e) = reg.get(rest) else { return v };
+                v.push(step(1, "Lesen", format!("app.js load() → POST /api/query {{entity:\"{}\", config}} → Query::build → SELECT … FROM {} t", e.key, e.table)));
+                v.push(step(2, "Anlegen", format!("POST /api/rows/{} → api.rs create_row → write::create", e.key)));
+                v.push(step(3, "Ändern", format!("PATCH /api/rows/{}/<id> → write::update", e.key)));
+                v.push(step(4, "Löschen", format!("POST /api/trash/{} → write::set_trashed (deleted_at)", e.key)));
+                v.push(step(5, "Live", "jede Änderung: audit_log + SSE rows".into()));
+                v.push(deep(slot("platform:write-path", "Schreibweg", "✎", None)));
+            }
+            "action" => {
+                let Some((mid, aid)) = rest.split_once('.') else { return v };
+                let Some(a) = self.module(mid).and_then(|m| m.actions.iter().find(|a| a.id == aid)) else { return v };
+                v.push(step(1, "Daten", format!("/api/meta liefert die RowAction {mid}.{aid} (Rust, Modul {mid})")));
+                v.push(step(2, "Knopf", format!("app.js actionButtons() → <button data-act=\"{mid}.{aid}\">")));
+                v.push(step(3, "Handler", format!("zw.modules['{mid}'].actions['{aid}'] im Modul-Skript (/modules.js)")));
+                v.push(step(4, "Ziel", match a.kind {
+                    ActionKind::Job => format!("Job {} des Moduls (Modul-Route unter /api/m/{mid}/…)", a.target),
+                    ActionKind::Route => format!("POST /api/m/{mid}/{}", a.target.trim_start_matches('/')),
+                    ActionKind::Ui => format!("nur Oberfläche ({})", a.target),
+                }));
+                v.push(deep(slot("platform:modules", "Module", "🧩", None)));
+            }
+            "job" => {
+                let Some((mid, jk)) = rest.split_once('.') else { return v };
+                v.push(step(1, "Start", format!("POST /api/m/{mid}/jobs {{kind:\"{jk}\", ids}} (Aktion oder MCP)")));
+                v.push(step(2, "Worker", "im Server-Prozess; schreibt über zwerk_core::write".into()));
+                v.push(deep(slot("platform:jobs", "Jobs", "⚙", None)));
+            }
+            "mcp" => {
+                let Some(t) = self.tool(rest) else { return v };
+                v.push(step(1, "Hermes", format!("mcp__zwerk__{} → zwerk-mcp (stdio JSON-RPC tools/call)", t.name)));
+                v.push(step(2, "Rolle", if t.writer { "Server::call: nur mit ZWERK_MCP_ROLE=writer".into() } else { "Server::call: reader genügt".into() }));
+                v.push(step(3, "Handler", if t.module == crate::CORE { format!("zwerk-mcp core_tools() → {}", t.name) } else { format!("Module::mcp_tools() von {}", t.module) }));
+                if t.writer {
+                    v.push(step(4, "Schreiben", "zwerk_core::write / sale → audit_log unter dem MCP-Actor".into()));
+                    v.push(step(5, "Kein SSE", "eigener Prozess ohne Broadcast: offene Tabs sehen es beim nächsten Laden".into()));
+                }
+                v.push(deep(slot("platform:mcp", "MCP-Server (zwerk-mcp)", "🔌", None)));
+            }
+            "module" => {
+                v.push(step(1, "Einschalten", "zwerk-server main.rs modules() (Cargo-Feature)".into()));
+                v.push(step(2, "Migrationen", format!("init_modules → _migrations(module = \"{rest}\")")));
+                v.push(step(3, "Routen", if rest == crate::CORE { "Kern-REST /api/…".into() } else { format!("/api/m/{rest}/… (gleiche Auth/CSRF)") }));
+                v.push(step(4, "Oberfläche", "/api/meta (Aktionen, Jobs) + /modules.js".into()));
+                v.push(deep(slot("platform:modules", "Module", "🧩", None)));
+            }
+            "ui" | "platform" => {
+                if let Some(c) = concept(key) {
+                    for (i, (at, what)) in c.chain.iter().enumerate() {
+                        v.push(step(i + 1, at, what.to_string()));
+                    }
+                }
+            }
+            _ => {}
+        }
+        v
+    }
+}
+
 /// The page key a UI element resolves to (one resolver for the click verb and, later, the pipette — ADR 0011).
 /// Mirrors `wikiKeyOf()` in `ui/wiki.js`; kept here so tests pin the grammar.
 pub fn key_for(entity: Option<&str>, field: Option<&str>, action: Option<(&str, &str)>) -> Option<String> {
@@ -925,6 +1464,85 @@ mod tests {
         assert!(w.page(None, "entity:nope", None).unwrap().is_none());
         assert!(w.page(None, "rel:products.name", None).unwrap().is_none());
         assert!(w.page(None, "garbage", None).unwrap().is_none());
+    }
+
+    fn docs_dir() -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("zwwiki-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for d in ["modules", "platform", "decisions/archive", "guides"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        std::fs::write(dir.join("modules/fake.md"), "# Module fake\n\nFake does things (ADR 0006).\n\n<!-- wiki:action:fake.go -->\n### Go\nStarts [[wiki:job:fake.go-job]].\n").unwrap();
+        std::fs::write(dir.join("platform/architecture.md"), "# A\n<!-- wiki:platform:sse -->\n## SSE\nRows <script>x</script>.\n").unwrap();
+        std::fs::write(dir.join("decisions/archive/0006-modules.md"), "# ADR 0006 — Modules\n\nStatus: accepted\n\nBricks.\n").unwrap();
+        std::fs::write(dir.join("decisions/0011-quickbar.md"), "# ADR 0011 — Quickbar\n\nStatus: proposed\n\nQ.\n").unwrap();
+        std::fs::write(dir.join("glossary.md"), "## Data\n\n| Term | Meaning |\n|---|---|\n| **entity** | One of the `products` tables. |\n").unwrap();
+        std::fs::write(dir.join("guides/01-start.md"), "---\ntitle: Start\nverified: 0.11.0\n---\n# Start\n\n## Erster Schritt\nÖffne [[wiki:entity:products]] und [[open:e=products]].\n\n> [!tip]\n> Alt tippen.\n").unwrap();
+        std::fs::write(dir.join("guides/02-mehr.md"), "# Mehr\n\n## Weiter\n[[wiki:platform:sse]]\n").unwrap();
+        dir
+    }
+
+    #[test]
+    fn prose_kinds_and_back_links() {
+        let dir = docs_dir();
+        let w = wiki().with_docs(Docs::load(&dir));
+        let c = db();
+        let keys = w.keys();
+        assert_eq!(&keys[..2], ["guide:start", "guide:mehr"], "guides lead, in order");
+        for k in ["adr:0006", "adr:0011", "term:entity", "ui:alt-view", "ui:pipette", "platform:write-path", "platform:sse"] {
+            assert!(keys.contains(&k.to_string()), "{k}");
+        }
+        // every key (incl. the new kinds) builds, no dead ref
+        for k in &keys {
+            let p = w.page(Some(&c), k, None).unwrap().unwrap_or_else(|| panic!("no page for {k}"));
+            for s in p["sections"].as_array().unwrap() {
+                for it in s["items"].as_array().unwrap() {
+                    if let Some(r) = it["ref"].as_str() {
+                        assert!(w.page(None, r, None).unwrap().is_some(), "dead ref {r} on {k}");
+                    }
+                }
+            }
+        }
+        let sec = |p: &Value, id: &str| p["sections"].as_array().unwrap().iter().find(|s| s["id"] == id).cloned();
+        // module lead → Hintergrund, its ADR mention → slot
+        let m = w.page(None, "module:fake", None).unwrap().unwrap();
+        let bg = sec(&m, "hintergrund").expect("hintergrund");
+        assert!(bg["items"][0]["html"].as_str().unwrap().contains("Fake does things"));
+        assert!(bg.to_string().contains("\"ref\":\"adr:0006\""));
+        // marker prose with a wiki link renders as a slot link; sanitised
+        let a = w.page(None, "action:fake.go", None).unwrap().unwrap();
+        assert!(sec(&a, "hintergrund").unwrap().to_string().contains("data-wiki=\\\"job:fake.go-job\\\""));
+        let sse = w.page(None, "platform:sse", None).unwrap().unwrap();
+        let h = sec(&sse, "hintergrund").unwrap()["items"][0]["html"].as_str().unwrap().to_string();
+        assert!(!h.contains("<script") && h.contains("&lt;script&gt;"), "{h}");
+        // Architektur = deep only, chain matches the concept table
+        let arch = sec(&sse, "architektur").unwrap();
+        assert!(arch["items"].as_array().unwrap().iter().all(|i| i["deep"] == true));
+        assert!(arch.to_string().contains("zwerk-mcp ist ein eigener Prozess ohne Broadcast"));
+        let f = w.page(None, "field:products.price", None).unwrap().unwrap();
+        assert!(sec(&f, "architektur").unwrap().to_string().contains("PATCH /api/rows/products/<id>"));
+        // Erwähnt in: back-links from guide steps
+        let e = w.page(None, "entity:products", None).unwrap().unwrap();
+        let ein = sec(&e, "erwaehnt_in").expect("erwaehnt_in");
+        assert_eq!(ein["items"][0]["ref"], "guide:start");
+        assert_eq!(ein["items"][0]["note"], "Erster Schritt");
+        // guide page: rendered body, verified, neighbours
+        let g = w.page(None, "guide:start", None).unwrap().unwrap();
+        assert!(g["stats"].to_string().contains("zwerk 0.11.0"));
+        let body = sec(&g, "anleitung").unwrap()["items"][0]["html"].as_str().unwrap().to_string();
+        assert!(body.contains("data-wiki=\"entity:products\"") && body.contains("data-open=\"#e=products\"") && body.contains("markdown-alert-tip"), "{body}");
+        assert_eq!(sec(&g, "andere_wege").unwrap()["items"][0]["ref"], "guide:mehr");
+        // adr + term pages carry their prose
+        assert!(sec(&w.page(None, "adr:0006", None).unwrap().unwrap(), "hintergrund").unwrap().to_string().contains("Bricks"));
+        let t = w.page(None, "term:entity", None).unwrap().unwrap();
+        assert!(sec(&t, "hintergrund").is_some() && sec(&t, "verwendet_in").unwrap().to_string().contains("entity:products"));
+        // addresses for [[open:]]
+        assert!(w.address_ok("e=products&v=3") && w.address_ok("#start") && w.address_ok("wiki=entity:products"));
+        assert!(!w.address_ok("e=nope") && !w.address_ok("foo=1") && !w.address_ok("wiki=entity:nope"));
+        // no docs = facts only, never an error
+        assert!(w.page(None, "adr:9999", None).unwrap().is_none());
+        assert!(wiki().page(None, "platform:sse", None).unwrap().unwrap()["sections"].to_string().find("hintergrund").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
