@@ -148,12 +148,21 @@ impl App {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout_s.min(60));
         let mut rx = self.0.changed.subscribe();
         loop {
-            rx.borrow_and_update();
             let (item, grant) = self.with(|s, now| s.take(id, now))?;
             if grant.is_some() || item.state.is_terminal() {
                 return Ok(WaitResp { item, grant });
             }
-            if tokio::time::timeout_at(deadline, rx.changed()).await.is_err() {
+            // `with()` bumps the watch version on every call, so mark our own bump
+            // as seen *after* the state read — otherwise `changed()` is always
+            // instantly ready and this loop spins past its deadline.
+            rx.borrow_and_update();
+            if tokio::time::Instant::now() >= deadline
+                || tokio::time::timeout_at(deadline, rx.changed()).await.is_err()
+            {
+                let (item, grant) = self.with(|s, now| s.take(id, now))?;
+                if grant.is_some() || item.state.is_terminal() {
+                    return Ok(WaitResp { item, grant });
+                }
                 return Ok(WaitResp { item, grant: None });
             }
         }
