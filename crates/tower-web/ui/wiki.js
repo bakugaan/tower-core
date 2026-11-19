@@ -1,4 +1,4 @@
-/* zwerk Wiki (ADR 0014, Parts 1–2) — an in-app encyclopedia modelled on Factorio's Factoriopedia.
+/* App Wiki (ADR 0014, Parts 1–2) — an in-app encyclopedia modelled on Factorio's Factoriopedia.
    Loaded after app.js / views.js and uses their globals (h, $, M, S, api, openIn, ENT, MOD, MAC, TAURI, addrOf,
    copyToClipboard, COPY_SVG, toast). No inline JS (CSP). Every fact comes from the server
    (GET /api/wiki/index, GET /api/wiki/{key}[?record=<id>]), which builds it from the registry + module walk.
@@ -57,7 +57,7 @@ async function wikiIndex() {
   if (!WK.idx) {
     const r = await api(`/api/wiki/index?lang=${WK.lang}`);
     WK.idx = r.entries; WK.cats = r.categories;
-    // first tab with entries leads (Anleitungen when zwerk-doc has guides, else Daten)
+    // first tab with entries leads (Anleitungen when the app docs have guides, else Daten)
     WK.cat ||= (WK.cats.find(c => WK.idx.some(e => e.category === c.id)) || { id: 'data' }).id;
   }
   return WK.idx;
@@ -180,7 +180,7 @@ function wikiStep(d) {
   const n = WK.at + d; if (n < 0 || n >= WK.hist.length) return;
   WK.at = n; const x = WK.hist[n]; wikiGo(x.key, x.rec, false);
 }
-/** Pinned: the panel follows the record opened in zwerk (a field page stays a field page of the new record). */
+/** Pinned: the panel follows the record opened in the app (a field page stays a field page of the new record). */
 function wikiFollow(ek, id) {
   if (!WK.open || !WK.pinned || !ENT(ek)) return;
   const cur = WK.page?.key || '';

@@ -4,7 +4,7 @@
 //!
 //! Address convention (where the prose of a key lives):
 //! - `module:<id>` → the lead of `modules/<id>.md` (text before its first `##`, else its first `##` section).
-//! - any key → a marker line `<!-- wiki:<key> -->` in any doc file (modules/, platform/, zwerk/, decisions/):
+//! - any key → a marker line `<!-- wiki:<key> -->` in any doc file (modules/, platform/, the app's own folder, decisions/):
 //!   the marker owns the heading right below it (its whole section, sub-headings included) — or, without a
 //!   heading, the text up to the next heading. Markers are invisible in Obsidian/GitHub; renaming a heading
 //!   cannot break them. Several markers may stand on consecutive lines.
@@ -13,7 +13,7 @@
 //! - `guide:<slug>` → `guides/<nn>-<slug>.md` (frontmatter `title:`, `verified:`), ordered by `<nn>`.
 //!
 //! Guide markup (rendered by [`render`]): `[[wiki:<key>]]` / `[[wiki:<key>|Text]]` = inline slot to a page,
-//! `[[open:<zwerk address>]]` = „Ausprobieren“ button (opened through `openIn()`), `> [!tip]` = tip box (GFM
+//! `[[open:<app address>]]` = „Ausprobieren“ button (opened through `openIn()`), `> [!tip]` = tip box (GFM
 //! alert). Raw HTML in a doc renders as text (CSP: no inline script, no injected markup); only `http(s):` /
 //! `mailto:` links survive, doc-relative links become plain text.
 
@@ -61,7 +61,7 @@ pub struct GuideLink {
     pub target: String,
 }
 
-/// Everything the wiki reads from zwerk-doc, loaded once per request (small: a few dozen files).
+/// Everything the wiki reads from the app's doc dir, loaded once per request (small: a few dozen files).
 #[derive(Clone, Debug, Default)]
 pub struct Docs {
     pub root: Option<PathBuf>,
@@ -72,7 +72,7 @@ pub struct Docs {
     pub prose: HashMap<String, Vec<(String, String)>>,
 }
 
-/// `<prefix>_DOC` (e.g. `ZWERK_DOC`), else `$HOME/<App::doc_home>` (see [`crate::app`]).
+/// `<prefix>_DOC` (e.g. `APP_DOC`), else `$HOME/<App::doc_home>` (see [`crate::app`]).
 pub fn default_root() -> PathBuf {
     if let Some(p) = crate::app::var_os("DOC") {
         return PathBuf::from(p);

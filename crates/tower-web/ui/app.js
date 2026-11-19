@@ -1,4 +1,4 @@
-/* tower-web UI frame (ADR 0016 shell split; was zwerk-server/ui) — no framework. Server does filter/sort/group/aggregate; this file renders,
+/* tower-web UI frame (ADR 0016 shell split; was the first app's server ui/) — no framework. Server does filter/sort/group/aggregate; this file renders,
    virtualises the table and edits. CSP: script-src 'self' (no inline handlers). */
 'use strict';
 const $ = (s, r = document) => r.querySelector(s);
@@ -208,9 +208,9 @@ async function api(path, opt = {}) {
   return j;
 }
 
-/** System notification for a long background job (Recherche, Image Lab) — only when zwerk is not the window
+/** System notification for a long background job (Recherche, Image Lab) — only when the app is not the window
  *  in front; otherwise the toast is enough. Desktop app: Tauri notification plugin. Browser: Web Notification
- *  (permission asked by notifyAsk() on the click that starts the job). Click (browser) → focus zwerk + onClick. */
+ *  (permission asked by notifyAsk() on the click that starts the job). Click (browser) → focus the app + onClick. */
 function notifyAsk() { if (!window.__TAURI__ && window.Notification && Notification.permission === 'default') Notification.requestPermission().catch(() => {}); }
 async function sysNotify(title, body, onClick) {
   try {
@@ -271,7 +271,7 @@ function chip(ek, fk, name) {
   if (f?.kind === 'status' || f?.options_from) return h('span', { class: `chip o-${o?.color || 'default'}` }, h('span', { class: `dot ${groupClass(o?.group)}` }), name);
   return h('span', { class: `chip o-${o?.color || 'default'}` }, name);
 }
-/** The Triebwerk loader (braille dot spinner, copied from hermes theme/loader.css): zwerk's one waiting indicator. */
+/** The hermes loader (braille dot spinner, copied from hermes theme/loader.css): the app's one waiting indicator. */
 function loader(size = '') { return h('span', { class: `ql-loader${size ? ' ql-loader--' + size : ''}`, role: 'status', 'aria-label': 'Lädt' }, ...Array.from({ length: 6 }, () => h('i'))); }
 const waitBox = () => h('div', { class: 'zw-wait' }, loader('lg'));
 function thumb(name, w = 160) { return name ? `/f/${name}?w=${w}&v=2` : null; }
@@ -321,7 +321,7 @@ const copyBtn = text => h('button', { class: 'pcopy', type: 'button', title: 'We
    openIn(href, target) is the ONE place that decides how "open elsewhere" happens; every element that can be
    opened carries its address in data-href (rows, cards, linked records, relation chips, search hits, documents).
    Ctrl-click or middle-click = new work tab (background), Cmd/⌘-click (metaKey) = new window (0.10.22). Desktop: a window is a
-   second zwerk window (zwerk-desktop on_new_window), a foreign URL goes to the system browser. Browser: window =
+   second app window (desktop app on_new_window), a foreign URL goes to the system browser. Browser: window =
    browser tab/window. A work tab = one address + title + scroll; switching navigates to the stored address.
    0.11.1 desktop rule: under TAURI a PLAIN record click also goes through openIn(...,'window') (openDetail guard) —
    every object-record click opens its own window; browser keeps the panel, Prüfliste/History keep panels (Start opens windows since 0.11.7). */
@@ -336,7 +336,7 @@ function pageHash(h) {
   if (!location.hash || location.hash === '#' || pageOf(location.hash) === h.slice(1)) history.replaceState(null, '', h);
   else history.pushState(null, '', h);
 }
-/* ADR 0013: a document (/d/<id>/<name>) has the zwerk address #doc=<id>&of=<entity>:<row> (the viewer, §4); `of`
+/* ADR 0013: a document (/d/<id>/<name>) has the app address #doc=<id>&of=<entity>:<row> (the viewer, §4); `of`
    names the record it hangs on, so the viewer reads the existing row data — no extra endpoint. DOCS is filled by
    docsSection(); a /d/ link without a known record still opens (the viewer then reads name/type from the file). */
 const DOCS = new Map();   // doc id (string) → { doc, ek, id }
@@ -496,7 +496,7 @@ document.addEventListener('auxclick', e => {
   openIn(el.dataset.href, 'tab', wtLabel(el));
 }, true);
 /* ── right-click menu (ADR 0013 §1/§2) ───────────────────────────────────
-   One capture-phase listener: on any element with data-href zwerk shows its own menu (popover machinery, same close
+   One capture-phase listener: on any element with data-href the app shows its own menu (popover machinery, same close
    rules and drag guard); everywhere else the native menu stays. Never taken: Shift+right-click, inputs/editors (same
    noOpenTarget rule as the modifier clicks), or a text selection inside the clicked element. The menu acts on the
    one element clicked, never on the row selection; every item is openIn() or a clipboard write. */
@@ -836,7 +836,7 @@ function moreTabsPop(anchor) {
   p.dataset.kind = 'more'; p._redraw = () => build(p);   // a reorder redraws the open list instead of closing it
 }
 let dragView = null;
-/* Drag guard (0.10.15), for EVERY drag in zwerk (tabs, view lists, columns, properties, images, Start cards) and the
+/* Drag guard (0.10.15), for EVERY drag in the app (tabs, view lists, columns, properties, images, Start cards) and the
    column resize: WebKitGTK delivers a click (and sometimes a mousedown) right after the drop / mouseup — it opened
    the dropped-on view and closed the dropdown. For 350 ms after any dragend / resize end those are swallowed. */
 let dragEndAt = 0;

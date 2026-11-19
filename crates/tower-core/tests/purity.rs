@@ -1,7 +1,10 @@
-//! Kernel purity (ADR 0016 §2): the kernel crates hold no business vocabulary. Every `src/**/*.rs`,
-//! `migrations/**/*.sql` and `ui/**/*.{js,html,css}` of the kernel crates is scanned; a non-comment line naming a
-//! Zeitwerk concept fails (also the app's name: the shell gets it from `AppSpec`, never as a literal).
-//! Business entities, the sale and the stock hook live in `crates/zwerk-domain`.
+//! Kernel purity (ADR 0016 §2): the kernel crates hold no business vocabulary and no app name.
+//! 1. Business words: every `src/**/*.rs`, `migrations/**/*.sql` and `ui/**/*.{js,html,css}` of the kernel crates
+//!    is scanned; a non-comment line naming a business concept fails. Business entities, the sale and the stock
+//!    hook live in the app's domain crate.
+//! 2. App names: EVERY file of the kernel crates (code, comments, doc comments, manifests, tests) — no name of an
+//!    app built on the kernel, case-insensitive, no allow-list. Apps hand their identity in through
+//!    `tower_core::app` / `AppSpec`.
 //!
 //! Skipped: whole-line `//` comments (incl. `///`, `//!`), whole-line `--` SQL comments, lines inside or opening a
 //! `/* … */` block comment (JS/CSS) and `#[cfg(test)]` items (test fixtures may name any entity). Paths are relative to this crate's parent dir, so the test
@@ -27,9 +30,6 @@ const ALLOW: &[(&str, &str, &str)] = &[
     ("write.rs", r#"json!({ "order": v })"#, "stored audit JSON key (image order)"),
     // View reorder is audited with action "order" (stored in `audit_log.action`, matched by undo).
     ("views.rs", r#""order""#, "stored audit action name (view reorder)"),
-    // Not hit today, listed so the rename stays deliberate: `Module::on_sale(…, product_ids)` is a Zeitwerk
-    // event in the kernel trait; generic event bus = ADR 0016 Phase 2.
-    ("module.rs", "fn on_sale(", "Module::on_sale — later generic-event rename (Phase 2)"),
     // The image-order request body `{op: "order", order: [ids]}` of `POST /api/images/{id}` (client + server).
     ("lib.rs", r#""order" => write::row_image_reorder"#, "image-order op name (API)"),
     ("lib.rs", "order: Vec<i64>,", "image-order request field (API)"),
@@ -43,11 +43,24 @@ const ALLOW: &[(&str, &str, &str)] = &[
     ("app.css", "order: ", "CSS order property"),
 ];
 
-/// The new shell crates (`-web`, `-mcp`) may not name the app either: brand, cookie, env prefix come from the
-/// app's `AppSpec` / `tower_core::app`. (`-core`'s wiki texts still name zwerk paths — see ADR 0016 Phase 3.)
-fn shell() -> Vec<String> {
-    let prefix = env!("CARGO_PKG_NAME").strip_suffix("-core").unwrap();
-    vec![format!("{prefix}-web"), format!("{prefix}-mcp")]
+/// Names of the apps built on the kernel (assembled from parts, so this file passes its own scan).
+fn app_names() -> Regex {
+    Regex::new(&format!("(?i)({})", ["z", "trieb", "zeit"].map(|p| format!("{p}werk")).join("|"))).unwrap()
+}
+
+/// Every file under `dir` (any extension), skipping build output.
+fn all_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            if p.file_name().is_some_and(|n| n != "target") {
+                all_files(&p, out);
+            }
+        } else {
+            out.push(p);
+        }
+    }
 }
 
 fn files(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) {
@@ -125,8 +138,7 @@ fn without_block_comments(src: &str) -> Vec<(usize, &str)> {
 
 #[test]
 fn kernel_crates_have_no_business_vocabulary() {
-    let re = Regex::new(r"\b(products?|clients?|orders?|order_items|partners?|parts|Auftrag|Bestand|Zeitwerk|AD-\d)\b").unwrap();
-    let app = Regex::new(r"(?i)\bzwerk").unwrap();
+    let re = Regex::new(r"\b(products?|clients?|orders?|order_items|partners?|parts|Auftrag|Bestand|AD-\d)\b").unwrap();
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let mut hits = Vec::new();
     let mut scanned = 0;
@@ -148,8 +160,7 @@ fn kernel_crates_have_no_business_vocabulary() {
             let lines = if rs { without_tests(&src) } else if sql { src.lines().enumerate().map(|(i, l)| (i + 1, l)).collect() } else { without_block_comments(&src) };
             for (n, l) in lines {
                 let t = l.trim_start();
-                let named = shell().contains(&k) && app.is_match(l);
-                if t.starts_with(if sql { "--" } else { "//" }) || !(re.is_match(l) || named) {
+                if t.starts_with(if sql { "--" } else { "//" }) || !re.is_match(l) {
                     continue;
                 }
                 if ALLOW.iter().any(|(file, sub, _)| *file == name && l.contains(sub)) {
@@ -160,7 +171,30 @@ fn kernel_crates_have_no_business_vocabulary() {
         }
     }
     assert!(scanned > 5, "scanned only {scanned} files — wrong paths?");
-    assert!(hits.is_empty(), "business vocabulary in kernel crates (move it to zwerk-domain or make it generic):\n{}", hits.join("\n"));
+    assert!(hits.is_empty(), "business vocabulary in kernel crates (move it to the app's domain crate or make it generic):\n{}", hits.join("\n"));
+}
+
+#[test]
+fn kernel_crates_name_no_app() {
+    let names = app_names();
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let mut hits = Vec::new();
+    let mut scanned = 0;
+    for k in kernel() {
+        let mut fs = Vec::new();
+        all_files(&crates.join(&k), &mut fs);
+        for f in fs {
+            scanned += 1;
+            let Ok(src) = std::fs::read_to_string(&f) else { continue };
+            for (n, l) in src.lines().enumerate() {
+                if names.is_match(l) {
+                    hits.push(format!("{}:{}: {}", f.strip_prefix(crates).unwrap().display(), n + 1, l.trim()));
+                }
+            }
+        }
+    }
+    assert!(scanned > 10, "scanned only {scanned} files — wrong paths?");
+    assert!(hits.is_empty(), "app name in kernel crates (take it from tower_core::app / AppSpec):\n{}", hits.join("\n"));
 }
 
 #[test]

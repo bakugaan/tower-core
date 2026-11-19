@@ -1,16 +1,16 @@
-//! The module contract (ADR 0006 "modules are compile-time bricks"): a zwerk module is a crate that
-//! implements [`Module`] and is switched into the one `zwerk` binary by a Cargo feature. Everything a
+//! The module contract (ADR 0006 "modules are compile-time bricks"): an app module is a crate that
+//! implements [`Module`] and is switched into the app's one server binary by a Cargo feature. Everything a
 //! module contributes is declared here as DATA (migrations, job kinds, row actions, MCP tools, its UI
-//! script) or as one narrow code hook (its axum routes under `/api/m/<id>/…`, the sale event).
+//! script) or as one narrow code hook (its axum routes under `/api/m/<id>/…`, the app's named events).
 //!
-//! Dependency rule: a module crate depends on `tower-core` + helper crates (`tower-files`, `zwerk-print`)
-//! only — never on another module crate and never on `zwerk-server`. Exception: the app's domain module
-//! (`zwerk-domain`: entities, sale, stock) may be a dependency of the feature modules that build on it.
+//! Dependency rule: a module crate depends on `tower-core` + helper crates (`tower-files`, the app's helpers)
+//! only — never on another module crate and never on the app's server crate. Exception: the app's domain
+//! module (its entities and domain rules) may be a dependency of the feature modules that build on it.
 //!
 //! The server keeps a `Vec<Arc<dyn Module>>` (assembled from Cargo features in its `main.rs`), runs each
 //! module's migrations at start, nests its routes under `/api/m/<id>`, serves its UI script in
-//! `/modules.js` and lists modules + row actions in `/api/meta`. `zwerk-mcp` collects [`McpTool`]s the
-//! same way without linking the server.
+//! `/modules.js` and lists modules + row actions in `/api/meta`. The app's MCP binary collects [`McpTool`]s
+//! the same way without linking the server.
 
 use crate::{Db, Entity, Migration};
 use rusqlite::{Connection, Transaction};
@@ -137,7 +137,7 @@ impl Mark {
     }
 }
 
-/// A zwerk module. Every method but `id`/`label` has an empty default, so a module declares only what it has.
+/// An app module. Every method but `id`/`label` has an empty default, so a module declares only what it has.
 /// The FIRST module of a binary is its domain module: the entities the core REST API serves.
 pub trait Module: Send + Sync {
     /// Stable id: URL segment (`/api/m/<id>`), `_migrations.module`, UI module id.
@@ -181,8 +181,15 @@ pub trait Module: Send + Sync {
     fn insights(&self, _c: &rusqlite::Connection, _entity: &str, _ids: &[i64]) -> anyhow::Result<Vec<Mark>> {
         Ok(vec![])
     }
-    /// Event: a sale committed for these products (after commit, detached from the request).
-    fn on_sale(&self, _host: &Arc<Host>, _product_ids: &[i64]) {}
+    /// A named app event after a committed write (detached from the request): the app's domain fires it
+    /// (e.g. `"sale"` with the sold rows' ids), every module sees it and ignores the names it does not know.
+    /// The kernel never fires one itself; the event names are the app's vocabulary.
+    fn on_event(&self, _host: &Arc<Host>, _event: &str, _ids: &[i64]) {}
+    /// The module's crate dir relative to the app workspace, shown in the wiki (None = convention
+    /// `crates/<App::bin>-<id>`; the domain module `crates/<id>-domain`).
+    fn crate_dir(&self) -> Option<&'static str> {
+        None
+    }
     /// Seed data, run by `Db::open` after every module's migrations (idempotent: check before inserting).
     fn seed(&self, _c: &Connection) -> anyhow::Result<()> {
         Ok(())

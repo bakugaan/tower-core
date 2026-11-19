@@ -1,4 +1,4 @@
-/* zwerk view settings — the ⚙ panel at the right end of #top (Notion's "Ansichtseinstellungen").
+/* View settings — the ⚙ panel at the right end of #top (Notion's "Ansichtseinstellungen").
    Loaded after app.js and uses its globals (h, S, M, api, pop, load, render, …). Every change edits
    S.cfg live and the view saves itself (debounced vsSave; app.js autoSave does the same for table edits). */
 'use strict';

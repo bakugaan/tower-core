@@ -1,6 +1,6 @@
-//! tower-web — the kernel's HTTP shell (ADR 0016, triebwerk-skeleton step A): auth (cookie session + CSRF
+//! tower-web — the kernel's HTTP shell (ADR 0016, second-app plan stage A): auth (cookie session + CSRF
 //! header), REST over the entity registry, views/prefs/undo/search/history, files + documents, SSE live refresh,
-//! the wiki, `/api/m/<id>` module nesting and the embedded UI frame (`ui/`). An app (zwerk, TriebWerk) gives
+//! the wiki, `/api/m/<id>` module nesting and the embedded UI frame (`ui/`). Each app on the kernel gives
 //! an [`AppSpec`] (name, brand, cookie, home entity, nav) and its [`AppHooks`] (domain extras) and merges its
 //! own routes into [`router`]. No business vocabulary here (`tower-core/tests/purity.rs`).
 
@@ -942,7 +942,7 @@ async fn events(State(st): S) -> Sse<impl Stream<Item = Result<Event, std::conve
 
 // ── router ──────────────────────────────────────────────────────────────────
 
-/// The whole app: the kernel routes + `app_routes` (the app's own, e.g. zwerk's sell / review), every module
+/// The whole app: the kernel routes + `app_routes` (the app's own, e.g. a domain action or review page), every module
 /// nested under `/api/m/<id>`, all behind one auth / CSRF / body-limit / compression / security-header stack.
 pub fn router(st: Arc<AppState>, app_routes: Router<Arc<AppState>>) -> Router {
     let t = texts(st.spec);

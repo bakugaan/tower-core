@@ -1,7 +1,7 @@
 -- Kernel baseline (ADR 0016 step 2): every table the kernel itself reads and writes, in its final shape.
--- Runs AFTER the modules' migrations: on a DB whose domain migrations already built these tables (zwerk's
--- historic 001–013) every statement is a no-op; on a fresh DB of an app without them it creates the kernel.
--- Column definitions match zwerk's tables exactly (`pragma table_info`), so both paths give the same schema.
+-- Runs AFTER the modules' migrations: on a DB whose domain migrations already built these tables (the first
+-- app's historic 001–013) every statement is a no-op; on a fresh DB of an app without them it creates the kernel.
+-- Column definitions match the first app's tables exactly (`pragma table_info`), so both paths give the same schema.
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 
 CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, pw_hash TEXT NOT NULL, created_at TEXT NOT NULL);

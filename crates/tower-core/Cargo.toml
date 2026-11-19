@@ -15,7 +15,7 @@ tokio.workspace = true
 
 [features]
 # axum types in the module contract (routes, ApiError, User) — the server and module crates turn it on;
-# zwerk-mcp does not, so it never links axum.
+# an app's MCP binary does not, so it never links axum.
 web = ["dep:axum"]
 i18n_scan = []
 

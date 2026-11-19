@@ -77,6 +77,8 @@ pub struct ModInfo {
     pub migrations: Vec<&'static str>,
     pub has_ui: bool,
     pub entities: Vec<&'static str>,
+    /// The module's own crate dir ([`Module::crate_dir`]); None = the workspace convention.
+    pub crate_dir: Option<&'static str>,
 }
 
 /// The category tabs with labels in `lang` (source = English).
@@ -90,7 +92,7 @@ pub struct Wiki {
     /// Id of the app's domain module (the first module passed to [`Wiki::new`]): owns the core REST API,
     /// the app's own MCP tools and every entity no other module declares.
     pub domain: &'static str,
-    /// The prose layer (zwerk-doc, read at runtime); [`Docs::empty`] = facts only.
+    /// The prose layer (the app's doc dir, read at runtime); [`Docs::empty`] = facts only.
     pub docs: Docs,
     /// Language of the generated text (personal pref `wiki_lang`; source text = English).
     pub lang: Lang,
@@ -158,9 +160,10 @@ fn action_name(a: &RowAction) -> String {
     a.label.replace("({n})", "").replace("{n}", "").replace("  ", " ").trim().trim_end_matches('…').trim().to_string()
 }
 
-/// Crate dir of a module (workspace convention `crates/zwerk-<id>`; the app's domain module = `crates/<id>-domain`).
+/// Default crate dir of a module when it does not name its own ([`Module::crate_dir`]): workspace convention
+/// `crates/<App::bin>-<id>`; the app's domain module = `crates/<id>-domain`.
 fn crate_of(module: &str, domain: &str) -> String {
-    if module == domain { format!("crates/{module}-domain") } else { format!("crates/zwerk-{module}") }
+    if module == domain { format!("crates/{module}-domain") } else { format!("crates/{}-{module}", crate::app::get().bin) }
 }
 
 /// Plain display text of a field value (what the UI shows, minus chips).
@@ -303,6 +306,7 @@ impl Wiki {
                 migrations: m.migrations().iter().map(|x| x.name).collect(),
                 has_ui: m.ui_js().is_some(),
                 entities: m.entities().iter().map(|e| e.key).collect(),
+                crate_dir: m.crate_dir(),
             });
         }
         Wiki { mods: out, domain, docs: Docs::empty(), lang: Lang::En }
@@ -334,7 +338,10 @@ impl Wiki {
         self.mods.iter().find(|m| m.entities.contains(&ek)).map(|m| m.id).unwrap_or(self.domain)
     }
     fn crate_of(&self, module: &str) -> String {
-        crate_of(module, self.domain)
+        match self.module(module).and_then(|m| m.crate_dir) {
+            Some(d) => d.to_string(),
+            None => crate_of(module, self.domain),
+        }
     }
     /// Display name of a module id (its label; the id when the viewer does not see the module).
     fn module_name<'a>(&'a self, id: &'a str) -> &'a str {
@@ -527,7 +534,7 @@ impl Wiki {
     }
 
     /// Staleness guard (ADR 0014 §3a): every `[[wiki:…]]` / `[[open:…]]` in guides and marker prose that does
-    /// not resolve, plus markers for unknown keys. The server's test runs it over the real zwerk-doc and FAILS.
+    /// not resolve, plus markers for unknown keys. The app's test runs it over its real docs and FAILS.
     pub fn dead_links(&self) -> Vec<String> {
         let mut dead = vec![];
         let ok = |kind: &str, t: &str| if kind == "wiki" { self.page(None, t, None).ok().flatten().is_some() } else { self.address_ok(t) };
@@ -570,7 +577,7 @@ impl Wiki {
         miss
     }
 
-    /// Is `addr` a zwerk address the UI can open (`[[open:…]]` targets)? Same grammar as app.js' hash router:
+    /// Is `addr` an app address the UI can open (`[[open:…]]` targets)? Same grammar as app.js' hash router:
     /// `start` · `history` · `review` · `e=<entity>[&v=<view id>][&row=<id>&re=<entity>]` · `wiki=<key>`.
     pub fn address_ok(&self, addr: &str) -> bool {
         let a = addr.trim_start_matches('#');
@@ -843,7 +850,7 @@ impl Wiki {
             s.add("bestandteile", deep(line(fill(tr(self.lang, "Migrations ({0})"), &[&m.migrations.len()]), Some(m.migrations.join(" · ")))));
         }
         s.add("gebaut_in", deep(line(format!("{}/", self.crate_of(m.id)), Some("impl Module (tower_core::module::Module)".to_string()))));
-        s.add("gebaut_in", deep(line("crates/zwerk-server/src/main.rs", Some(tr(self.lang, "modules(): a Cargo feature switches the module on").into()))));
+        s.add("gebaut_in", deep(line("crates/{APP_BIN}-server/src/main.rs", Some(tr(self.lang, "modules(): a Cargo feature switches the module on").into()))));
         if let Some(p) = m.permission {
             s.add("voraussetzungen", line(fill(tr(self.lang, "Permission {0}"), &[&p]), None));
         }
@@ -964,7 +971,7 @@ impl Wiki {
             s.add("ergebnis", line(d, None));
         }
         s.add("gebaut_in", slot(format!("module:{}", t.module), ml, "🧩", None));
-        s.add("gebaut_in", deep(line(if t.module == self.domain { "crates/zwerk-mcp/src/lib.rs".to_string() } else { format!("{}/src", self.crate_of(t.module)) }, Some(if t.module == self.domain { "core_tools()" } else { "Module::mcp_tools()" }.into()))));
+        s.add("gebaut_in", deep(line(if t.module == self.domain { "crates/{APP_BIN}-mcp/src/lib.rs".to_string() } else { format!("{}/src", self.crate_of(t.module)) }, Some(if t.module == self.domain { "core_tools()" } else { "Module::mcp_tools()" }.into()))));
         // which entities it touches (from the real `database` enum)
         if let Some(en) = schema["properties"]["database"]["enum"].as_array() {
             for ek in en.iter().filter_map(|x| x.as_str()) {
@@ -995,7 +1002,7 @@ impl Wiki {
             }
         }
         s.add("mcp", code(tr(self.lang, "Call"), call(t.name, Value::Object(args))));
-        s.add("mcp", line(tr(self.lang, "From Hermes"), Some(fill(tr(self.lang, "Tool mcp__zwerk__{0}"), &[&t.name]))));
+        s.add("mcp", line(tr(self.lang, "From Hermes"), Some(fill(tr(self.lang, "Tool mcp__{APP_NAME}__{0}"), &[&t.name]))));
         json!({"kind": "mcp", "kinds": ["MCP", tr(self.lang, if t.writer { "Writing" } else { "Reading" })], "name": t.name, "icon": if t.writer { "✎" } else { "🔌" }, "stats": stats, "sections": s.json()})
     }
 }
@@ -1004,14 +1011,14 @@ impl Wiki {
 
 /// One UI concept (`ui:`) or platform piece (`platform:`). These are not in the registry, so they are a small
 /// table here — every claim names the code that does it (file + function), and a test checks the refs.
-/// Prose comes from zwerk-doc markers `<!-- wiki:<key> -->` (see `wiki_docs`).
+/// Prose comes from the app docs' markers `<!-- wiki:<key> -->` (see `wiki_docs`).
 pub struct Concept {
     pub key: &'static str,
     pub name: &'static str,
     pub icon: &'static str,
     pub group: &'static str,
     pub kinds: &'static [&'static str],
-    /// Shaping decisions (`adr:<nnnn>` pages, shown when zwerk-doc is present).
+    /// Shaping decisions (`adr:<nnnn>` pages, shown when the app's docs are present).
     pub adrs: &'static [&'static str],
     pub stats: &'static [(&'static str, &'static str)],
     /// How to use it (Anleitung section): (what, how).
@@ -1069,7 +1076,7 @@ pub const CONCEPTS: &[Concept] = &[
         key: "ui:worktabs", name: "Work tabs & windows", icon: "🗂", group: "Navigate", kinds: &["UI"], adrs: &["0012"],
         stats: &[("New tab","Ctrl+click (Mac app ⌘+click) · middle click"), ("New window","⌘+click (Mac app ⌘⇧+click)")],
         how: &[("Open","Click anything that has an address (data-href) with a modifier"), ("Desktop keys","Ctrl/⌘+T new · +W close · +Tab next · +1…9 jump"), ("Remembered","a window's tabs survive a reload (sessionStorage, user_prefs worktabs)")],
-        chain: &[("app.js openIn(href, target)","one bottleneck: here · tab · window · system"), ("app.js wtAdd / wtActivate","Tab = one zwerk address (#e=…, #doc=…, #wiki=…)"), ("Desktop on_new_window","new window with &wt=new")],
+        chain: &[("app.js openIn(href, target)","one bottleneck: here · tab · window · system"), ("app.js wtAdd / wtActivate","Tab = one {APP_NAME} address (#e=…, #doc=…, #wiki=…)"), ("Desktop on_new_window","new window with &wt=new")],
         src: &[("crates/tower-web/ui/app.js","openIn · wtInit · wtAdd · wtRender")],
         refs: &["ui:context-menu", "ui:wiki"],
     },
@@ -1133,32 +1140,32 @@ pub const CONCEPTS: &[Concept] = &[
         key: "platform:sse", name: "Live update (SSE)", icon: "📡", group: "Data", kinds: &["Platform"], adrs: &[],
         stats: &[("Endpoint","GET /api/events"), ("Events","rows · views")],
         how: &[("Effect","a change in one tab shows in all other open tabs/windows")],
-        chain: &[("tower_core::module::emit","broadcast channel in the server process (AppState.events)"), ("api.rs events()","Server-sent events per connected tab"), ("app.js sse()","rows → reload the view (150 ms debounced), reload an open detail page of another author"), ("Limit","zwerk-mcp is a separate process without broadcast: MCP writes trigger NO SSE — open tabs show them only on the next load")],
+        chain: &[("tower_core::module::emit","broadcast channel in the server process (AppState.events)"), ("api.rs events()","Server-sent events per connected tab"), ("app.js sse()","rows → reload the view (150 ms debounced), reload an open detail page of another author"), ("Limit","{APP_BIN}-mcp is a separate process without broadcast: MCP writes trigger NO SSE — open tabs show them only on the next load")],
         src: &[("crates/tower-core/src/module.rs","emit"), ("crates/tower-web/src/lib.rs","events · related_emit")],
         refs: &["platform:write-path", "platform:mcp"],
     },
     Concept {
         key: "platform:database", name: "Database", icon: "🗄", group: "Data", kinds: &["Platform"], adrs: &["0001"],
-        stats: &[("Engine","SQLite, WAL"), ("File","data/zwerk.db"), ("Connections","1 writer (BEGIN IMMEDIATE, busy_timeout 5 s) + 4 readers")],
-        how: &[("Backup","never copy zwerk.db without -wal; use the backup API (operations)")],
-        chain: &[("tower_core::Db::write","Writer behind a mutex — the server and zwerk-mcp both write"), ("tower_core::Db::read","4 read connections in turn"), ("Migrations","embedded SQL, _migrations(module, name); modules bring their own")],
+        stats: &[("Engine","SQLite, WAL"), ("File","data/{APP_DB}"), ("Connections","1 writer (BEGIN IMMEDIATE, busy_timeout 5 s) + 4 readers")],
+        how: &[("Backup","never copy {APP_DB} without -wal; use the backup API (operations)")],
+        chain: &[("tower_core::Db::write","Writer behind a mutex — the server and {APP_BIN}-mcp both write"), ("tower_core::Db::read","4 read connections in turn"), ("Migrations","embedded SQL, _migrations(module, name); modules bring their own")],
         src: &[("crates/tower-core/src/lib.rs","Db · migrate · migrate_module")],
         refs: &["platform:write-path", "platform:deploy"],
     },
     Concept {
-        key: "platform:mcp", name: "MCP server (zwerk-mcp)", icon: "🔌", group: "Access", kinds: &["Platform", "MCP"], adrs: &["0006"],
+        key: "platform:mcp", name: "MCP server ({APP_BIN}-mcp)", icon: "🔌", group: "Access", kinds: &["Platform", "MCP"], adrs: &["0006"],
         stats: &[("Transport","stdio, JSON-RPC 2.0 (no network)"), ("Roles","reader (default) · writer"), ("Env","{ENV}_MCP_ROLE · {ENV}_MCP_ACTOR · {ENV}_DATA · {ENV}_DB")],
-        how: &[("From Hermes","tools are named mcp__zwerk__<name>"), ("Read first","list_databases shows fields and options")],
-        chain: &[("Hermes","starts zwerk-mcp as a child process"), ("tools/list","core_tools() + mcp_tools() of the linked modules; writer tools only with role writer"), ("tools/call → Server::call","check the role, run the tool"), ("tower_core::write","same version check, audit, batches as the UI"), ("no SSE","own process without broadcast — open tabs see MCP changes only after a reload")],
-        src: &[("crates/tower-mcp/src/lib.rs","core_tools · Server::handle · run"), ("crates/zwerk-mcp/src/lib.rs","all_tools · modules")],
+        how: &[("From Hermes","tools are named mcp__{APP_NAME}__<name>"), ("Read first","list_databases shows fields and options")],
+        chain: &[("Hermes","starts {APP_BIN}-mcp as a child process"), ("tools/list","core_tools() + mcp_tools() of the linked modules; writer tools only with role writer"), ("tools/call → Server::call","check the role, run the tool"), ("tower_core::write","same version check, audit, batches as the UI"), ("no SSE","own process without broadcast — open tabs see MCP changes only after a reload")],
+        src: &[("crates/tower-mcp/src/lib.rs","core_tools · Server::handle · run"), ("crates/{APP_BIN}-mcp/src/lib.rs","all_tools · modules")],
         refs: &["platform:write-path", "platform:sse"],
     },
     Concept {
         key: "platform:modules", name: "Modules", icon: "🧩", group: "Build", kinds: &["Platform", "Contract"], adrs: &["0006"],
-        stats: &[("Contract","tower_core::module::Module"), ("Switch on/off","Cargo feature in zwerk-server (+ zwerk-mcp for tools)")],
-        how: &[("New module","copy templates/module/; wire it in 3 places (Cargo.toml, zwerk-server/Cargo.toml, main.rs modules())")],
-        chain: &[("main.rs modules()","list from Cargo features"), ("init_modules","migrations per module (_migrations)"), ("Module::routes","nested under /api/m/<id>, same auth/CSRF"), ("/api/meta","row_actions + job_kinds as data to the UI"), ("/modules.js","ui_js() of all modules, joined"), ("zwerk-mcp all_tools()","mcp_tools() of the modules linked there")],
-        src: &[("crates/tower-core/src/module.rs","Module · RowAction · JobKind · McpTool"), ("crates/zwerk-server/src/main.rs","modules · init_modules")],
+        stats: &[("Contract","tower_core::module::Module"), ("Switch on/off","Cargo feature in {APP_BIN}-server (+ {APP_BIN}-mcp for tools)")],
+        how: &[("New module","copy templates/module/; wire it in 3 places (Cargo.toml, {APP_BIN}-server/Cargo.toml, main.rs modules())")],
+        chain: &[("main.rs modules()","list from Cargo features"), ("init_modules","migrations per module (_migrations)"), ("Module::routes","nested under /api/m/<id>, same auth/CSRF"), ("/api/meta","row_actions + job_kinds as data to the UI"), ("/modules.js","ui_js() of all modules, joined"), ("{APP_BIN}-mcp all_tools()","mcp_tools() of the modules linked there")],
+        src: &[("crates/tower-core/src/module.rs","Module · RowAction · JobKind · McpTool"), ("crates/{APP_BIN}-server/src/main.rs","modules · init_modules")],
         refs: &["platform:mcp", "platform:jobs"],
     },
     Concept {
@@ -1172,7 +1179,7 @@ pub const CONCEPTS: &[Concept] = &[
     Concept {
         key: "platform:auth", name: "Sign-in & security", icon: "🔐", group: "Access", kinds: &["Platform"], adrs: &["0004", "0003"],
         stats: &[("Password","argon2id"), ("Session","cookie zw (HttpOnly, SameSite=Lax), only SHA-256 stored"), ("CSRF","header x-csrf on every non-GET"), ("Network","127.0.0.1; from outside only via tailscale serve")],
-        how: &[("Create a user","zwerk-server user <name> --password …")],
+        how: &[("Create a user","{APP_BIN}-server user <name> --password …")],
         chain: &[("api.rs auth_mw","public paths (/health, /login, /app.js, /wiki.js …) open; otherwise cookie + CSRF"), ("security_headers","CSP script-src 'self' (no inline JS), nosniff, X-Frame-Options")],
         src: &[("crates/tower-web/src/lib.rs","auth_mw · security_headers · login")],
         refs: &["platform:deploy"],
@@ -1181,14 +1188,14 @@ pub const CONCEPTS: &[Concept] = &[
         key: "platform:docs", name: "Documentation ({ENV}_DOC)", icon: "📚", group: "Build", kinds: &["Platform", "Wiki"], adrs: &["0014"],
         stats: &[("Location","{ENV}_DOC, else ~/{DOC_HOME}"), ("Gelesen","at runtime, per request — no deploy")],
         how: &[("Attach prose to an entry","line <!-- wiki:<key> --> above a heading in a doc file"), ("Module","lead of modules/<id>.md"), ("Guide","guides/<nn>-<slug>.md mit verified: <Version>")],
-        chain: &[("Docs::load","liest modules/, platform/, zwerk/, decisions/, glossary.md, guides/"), ("wiki_docs::render","Markdown → sanitised HTML; [[wiki:…]] → slot, [[open:…]] → try-it button")],
+        chain: &[("Docs::load","liest modules/, platform/, {APP_NAME}/, decisions/, glossary.md, guides/"), ("wiki_docs::render","Markdown → sanitised HTML; [[wiki:…]] → slot, [[open:…]] → try-it button")],
         src: &[("crates/tower-core/src/wiki_docs.rs","Docs · render · plain")],
         refs: &["ui:wiki"],
     },
     Concept {
         key: "platform:deploy", name: "Deploy & operations", icon: "🚀", group: "Operations", kinds: &["Platform", "Operations"], adrs: &[],
-        stats: &[("Service","systemd --user zwerk.service, port 8797"), ("Binary","data/bin/zwerk-server (copy)"), ("Check","curl -s 127.0.0.1:8797/health")],
-        how: &[("Build","cargo build --release"), ("Swap","target/release/zwerk-server → data/bin/zwerk-server (cp + mv), zwerk-mcp likewise"), ("Restart","first check running jobs, then systemctl --user restart zwerk.service"), ("Test first","sandbox on :8899 with a DB copy")],
+        stats: &[("Service","systemd --user {APP_NAME}.service, port {APP_PORT}"), ("Binary","data/bin/{APP_BIN}-server (copy)"), ("Check","curl -s 127.0.0.1:{APP_PORT}/health")],
+        how: &[("Build","cargo build --release"), ("Swap","target/release/{APP_BIN}-server → data/bin/{APP_BIN}-server (cp + mv), {APP_BIN}-mcp likewise"), ("Restart","first check running jobs, then systemctl --user restart {APP_NAME}.service"), ("Test first","sandbox on :8899 with a DB copy")],
         chain: &[("cargo build --release","default-members: server crates, never the desktop app"), ("data/bin/","the running service uses a copy — building swaps nothing under it"), ("/health","{ok, app, version}")],
         src: &[],
         refs: &["platform:jobs", "platform:database"],
@@ -1275,7 +1282,7 @@ impl Wiki {
     fn guide_page(&self, g: &wiki_docs::Guide) -> Value {
         let mut stats = vec![stat(tr(self.lang, "Guide"), fill(tr(self.lang, "{0} of {1}"), &[&g.n, &self.docs.guides.len()]))];
         if !g.verified.is_empty() {
-            stats.push(stat(tr(self.lang, "Verified with"), format!("zwerk {}", g.verified)));
+            stats.push(stat(tr(self.lang, "Verified with"), format!("{{APP_NAME}} {}", g.verified)));
         }
         stats.push(deep_stat(tr(self.lang, "File"), g.file.as_str()));
         let mut s = Sections::new();
@@ -1393,17 +1400,17 @@ impl Wiki {
             }
             "mcp" => {
                 let Some(t) = self.tool(rest) else { return v };
-                v.push(step(1, tr(self.lang, "Hermes"), format!("mcp__zwerk__{} → zwerk-mcp (stdio JSON-RPC tools/call)", t.name)));
+                v.push(step(1, tr(self.lang, "Hermes"), format!("mcp__{{APP_NAME}}__{} → {{APP_BIN}}-mcp (stdio JSON-RPC tools/call)", t.name)));
                 v.push(step(2, tr(self.lang, "Role"), tr(self.lang, if t.writer { "Server::call: only with {ENV}_MCP_ROLE=writer" } else { "Server::call: reader is enough" }).into()));
-                v.push(step(3, tr(self.lang, "Handler"), if t.module == self.domain { format!("zwerk-mcp core_tools() → {}", t.name) } else { fill(tr(self.lang, "Module::mcp_tools() of {0}"), &[&t.module]) }));
+                v.push(step(3, tr(self.lang, "Handler"), if t.module == self.domain { format!("{{APP_BIN}}-mcp core_tools() → {}", t.name) } else { fill(tr(self.lang, "Module::mcp_tools() of {0}"), &[&t.module]) }));
                 if t.writer {
                     v.push(step(4, tr(self.lang, "Write"), tr(self.lang, "tower_core::write → audit_log under the MCP actor").into()));
                     v.push(step(5, tr(self.lang, "No SSE"), tr(self.lang, "own process without broadcast: open tabs see it on the next load").into()));
                 }
-                v.push(deep(slot("platform:mcp", tr(self.lang, "MCP server (zwerk-mcp)"), "🔌", None)));
+                v.push(deep(slot("platform:mcp", tr(self.lang, "MCP server ({APP_BIN}-mcp)"), "🔌", None)));
             }
             "module" => {
-                v.push(step(1, tr(self.lang, "Switch on"), tr(self.lang, "zwerk-server main.rs modules() (Cargo feature)").into()));
+                v.push(step(1, tr(self.lang, "Switch on"), tr(self.lang, "{APP_BIN}-server main.rs modules() (Cargo feature)").into()));
                 v.push(step(2, tr(self.lang, "Migrations"), format!("init_modules → _migrations(module = \"{rest}\")")));
                 v.push(step(3, tr(self.lang, "Routes"), if rest == self.domain { tr(self.lang, "Core REST /api/…").into() } else { fill(tr(self.lang, "/api/m/{0}/… (same auth/CSRF)"), &[&rest]) }));
                 v.push(step(4, tr(self.lang, "UI"), tr(self.lang, "/api/meta (actions, jobs) + /modules.js").into()));

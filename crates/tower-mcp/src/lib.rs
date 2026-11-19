@@ -1,8 +1,8 @@
-//! tower-mcp — the kernel's MCP server (ADR 0016, triebwerk-skeleton step 4): newline-delimited JSON-RPC 2.0 on
+//! tower-mcp — the kernel's MCP server (ADR 0016, second-app plan step 4): newline-delimited JSON-RPC 2.0 on
 //! stdin/stdout (MCP stdio transport), hand-rolled — `initialize`, `tools/list`, `tools/call`, `ping`. Nothing but
 //! JSON goes to stdout; diagnostics go to stderr. No network listener.
 //!
-//! Env (prefix = the app's, `tower_core::app`; zwerk = `ZWERK`):
+//! Env (prefix = the app's, `tower_core::app`, e.g. `APP`):
 //! - `<prefix>_MCP_ROLE`  = `reader` (default) | `writer` — writer adds the writing tools.
 //! - `<prefix>_MCP_ACTOR` = audit-log actor, e.g. `mcp:default` (default `mcp:<role>`).
 //! - `<prefix>_DATA`      = data dir (default: found next to the binary, like the server).
@@ -95,7 +95,7 @@ pub fn ordered(mut tools: Vec<McpTool>, names: &[&str]) -> Vec<McpTool> {
 }
 
 /// Local file paths (originals + 640 px thumbnails) of one row's images, in display order — for app tools
-/// (e.g. zwerk's `images`). `ekey` must own an image table.
+/// (e.g. an app's `images` tool). `ekey` must own an image table.
 pub fn row_images(x: &ToolCtx, ekey: &str, id: i64) -> Result<Value> {
     Core::of(x).images(ekey, id)
 }

@@ -1,4 +1,4 @@
-//! The app identity (ADR 0016, triebwerk-skeleton step 5): which app this process is — its name, version, env
+//! The app identity (ADR 0016, second-app plan step 5): which app this process is — its name, version, env
 //! prefix, database file and default doc dir. The kernel reads every env name through [`var_os`]
 //! (`<prefix>_DATA`, `<prefix>_DOC`, `<prefix>_MCP_ROLE`, …), so two apps share the kernel with their own
 //! variables. The binary sets it once, first thing in `main` ([`set`]); unset = a neutral fallback (tests).
@@ -14,15 +14,20 @@ pub struct App {
     pub name: &'static str,
     /// The app's version (its workspace version, `env!("CARGO_PKG_VERSION")` of the binary crate).
     pub version: &'static str,
-    /// Env prefix without the underscore, e.g. `ZWERK` → `ZWERK_DATA`, `ZWERK_DOC`, `ZWERK_MCP_ROLE`.
+    /// Env prefix without the underscore, e.g. `APP` → `APP_DATA`, `APP_DOC`, `APP_MCP_ROLE`.
     pub env_prefix: &'static str,
     /// Database file inside the data dir.
     pub db_file: &'static str,
     /// Default doc dir (the wiki's prose), relative to `$HOME`, when `<prefix>_DOC` is unset.
     pub doc_home: &'static str,
+    /// Prefix of the app's own crates and binaries: `crates/<bin>-server` → `<bin>-server`, `<bin>-mcp`, and the
+    /// default crate dir `crates/<bin>-<module id>` of a feature module (see `Module::crate_dir`).
+    pub bin: &'static str,
+    /// Default HTTP port of `<bin>-server serve`.
+    pub port: u16,
 }
 
-const FALLBACK: App = App { name: "app", version: "0.0.0", env_prefix: "APP", db_file: "app.db", doc_home: "docs" };
+const FALLBACK: App = App { name: "app", version: "0.0.0", env_prefix: "APP", db_file: "app.db", doc_home: "docs", bin: "app", port: 8080 };
 
 static APP: OnceLock<App> = OnceLock::new();
 
@@ -36,7 +41,7 @@ pub fn get() -> &'static App {
     APP.get().unwrap_or(&FALLBACK)
 }
 
-/// `<prefix>_<suffix>`, e.g. `env("DOC")` → `ZWERK_DOC`.
+/// `<prefix>_<suffix>`, e.g. `env("DOC")` → `APP_DOC`.
 pub fn env(suffix: &str) -> String {
     format!("{}_{suffix}", get().env_prefix)
 }
@@ -69,11 +74,17 @@ pub fn data_dir() -> PathBuf {
     })
 }
 
-/// Replace the app placeholders in a generated text: `{ENV}` → env prefix, `{DOC_HOME}` → default doc dir.
+/// Replace the app placeholders in a generated text: `{ENV}` → env prefix, `{DOC_HOME}` → default doc dir,
+/// `{APP_NAME}` → name, `{APP_BIN}` → crate/binary prefix, `{APP_DB}` → database file, `{APP_PORT}` → port.
 pub fn fill(s: &str) -> String {
     if !s.contains('{') {
         return s.to_string();
     }
     let a = get();
-    s.replace("{ENV}", a.env_prefix).replace("{DOC_HOME}", a.doc_home)
+    s.replace("{ENV}", a.env_prefix)
+        .replace("{DOC_HOME}", a.doc_home)
+        .replace("{APP_NAME}", a.name)
+        .replace("{APP_BIN}", a.bin)
+        .replace("{APP_DB}", a.db_file)
+        .replace("{APP_PORT}", &a.port.to_string())
 }

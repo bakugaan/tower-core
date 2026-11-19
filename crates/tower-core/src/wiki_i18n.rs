@@ -1,7 +1,7 @@
 //! Wiki language (personal pref `wiki_lang`, `?lang=de|en` on the wiki routes). The generated wiki text is ENGLISH
 //! in source ([`crate::wiki`]); this module holds the ONE German catalog: English text → German text. Format
 //! templates use positional `{0}`, `{1}` … (see [`fill`]) so a sentence is translated whole, not in pieces.
-//! Keys/addresses never change between languages. zwerk UI elements are quoted by their German label verbatim in
+//! Keys/addresses never change between languages. UI elements are quoted by their German label verbatim in
 //! both languages (the app UI itself stays German).
 
 use std::collections::HashMap;
@@ -238,7 +238,7 @@ const DE: &[(&str, &str)] = &[
     ("otherwise not listed and not callable", "sonst nicht gelistet und nicht aufrufbar"),
     ("Call", "Aufruf"),
     ("From Hermes", "Aus Hermes"),
-    ("Tool mcp__zwerk__{0}", "Werkzeug mcp__zwerk__{0}"),
+    ("Tool mcp__{APP_NAME}__{0}", "Werkzeug mcp__{APP_NAME}__{0}"),
     ("Writing", "Schreibend"),
     ("Reading", "Lesend"),
     // adr / term / guide pages
@@ -292,9 +292,9 @@ const DE: &[(&str, &str)] = &[
     ("tower_core::write → audit_log under the MCP actor", "tower_core::write → audit_log unter dem MCP-Actor"),
     ("No SSE", "Kein SSE"),
     ("own process without broadcast: open tabs see it on the next load", "eigener Prozess ohne Broadcast: offene Tabs sehen es beim nächsten Laden"),
-    ("MCP server (zwerk-mcp)", "MCP-Server (zwerk-mcp)"),
+    ("MCP server ({APP_BIN}-mcp)", "MCP-Server ({APP_BIN}-mcp)"),
     ("Switch on", "Einschalten"),
-    ("zwerk-server main.rs modules() (Cargo feature)", "zwerk-server main.rs modules() (Cargo-Feature)"),
+    ("{APP_BIN}-server main.rs modules() (Cargo feature)", "{APP_BIN}-server main.rs modules() (Cargo-Feature)"),
     ("/api/m/{0}/… (same auth/CSRF)", "/api/m/{0}/… (gleiche Auth/CSRF)"),
     ("/api/meta (actions, jobs) + /modules.js", "/api/meta (Aktionen, Jobs) + /modules.js"),
     // ── CONCEPTS ─────────────────────────────────────────────────────────
@@ -390,7 +390,7 @@ const DE: &[(&str, &str)] = &[
     ("Remembered", "Merken"),
     ("a window's tabs survive a reload (sessionStorage, user_prefs worktabs)", "die Tabs eines Fensters überleben das Neuladen (sessionStorage, user_prefs worktabs)"),
     ("one bottleneck: here · tab · window · system", "eine Engstelle: here · tab · window · system"),
-    ("Tab = one zwerk address (#e=…, #doc=…, #wiki=…)", "Tab = eine zwerk-Adresse (#e=…, #doc=…, #wiki=…)"),
+    ("Tab = one {APP_NAME} address (#e=…, #doc=…, #wiki=…)", "Tab = eine {APP_NAME}-Adresse (#e=…, #doc=…, #wiki=…)"),
     ("new window with &wt=new", "neues Fenster mit &wt=new"),
     // ui:breadcrumbs
     ("Breadcrumbs", "Brotkrumen"),
@@ -464,25 +464,25 @@ const DE: &[(&str, &str)] = &[
     ("Server-sent events per connected tab", "Server-Sent Events je verbundenem Tab"),
     ("rows → reload the view (150 ms debounced), reload an open detail page of another author", "rows → Ansicht neu laden (150 ms entprellt), offene Detailseite eines anderen Autors neu laden"),
     ("Limit", "Grenze"),
-    ("zwerk-mcp is a separate process without broadcast: MCP writes trigger NO SSE — open tabs show them only on the next load", "zwerk-mcp ist ein eigener Prozess ohne Broadcast: MCP-Schreibzugriffe lösen KEIN SSE aus — offene Tabs zeigen sie erst beim nächsten Laden"),
+    ("{APP_BIN}-mcp is a separate process without broadcast: MCP writes trigger NO SSE — open tabs show them only on the next load", "{APP_BIN}-mcp ist ein eigener Prozess ohne Broadcast: MCP-Schreibzugriffe lösen KEIN SSE aus — offene Tabs zeigen sie erst beim nächsten Laden"),
     // platform:database
     ("Database", "Datenbank"),
     ("Engine", "Engine"),
     ("Connections", "Verbindungen"),
     ("1 writer (BEGIN IMMEDIATE, busy_timeout 5 s) + 4 readers", "1 Schreiber (BEGIN IMMEDIATE, busy_timeout 5 s) + 4 Leser"),
     ("Backup", "Sicherung"),
-    ("never copy zwerk.db without -wal; use the backup API (operations)", "nie zwerk.db ohne -wal kopieren; Backup-API benutzen (Betrieb)"),
-    ("Writer behind a mutex — the server and zwerk-mcp both write", "Schreiber hinter einem Mutex — Server und zwerk-mcp schreiben beide"),
+    ("never copy {APP_DB} without -wal; use the backup API (operations)", "nie {APP_DB} ohne -wal kopieren; Backup-API benutzen (Betrieb)"),
+    ("Writer behind a mutex — the server and {APP_BIN}-mcp both write", "Schreiber hinter einem Mutex — Server und {APP_BIN}-mcp schreiben beide"),
     ("4 read connections in turn", "4 Lese-Verbindungen reihum"),
     ("embedded SQL, _migrations(module, name); modules bring their own", "eingebettetes SQL, _migrations(module, name); Module bringen eigene"),
     // platform:mcp
     ("stdio, JSON-RPC 2.0 (no network)", "stdio, JSON-RPC 2.0 (kein Netz)"),
     ("Roles", "Rollen"),
     ("reader (default) · writer", "reader (Standard) · writer"),
-    ("tools are named mcp__zwerk__<name>", "Werkzeuge heißen mcp__zwerk__<name>"),
+    ("tools are named mcp__{APP_NAME}__<name>", "Werkzeuge heißen mcp__{APP_NAME}__<name>"),
     ("Read first", "Erst lesen"),
     ("list_databases shows fields and options", "list_databases zeigt Felder und Optionen"),
-    ("starts zwerk-mcp as a child process", "startet zwerk-mcp als Kindprozess"),
+    ("starts {APP_BIN}-mcp as a child process", "startet {APP_BIN}-mcp als Kindprozess"),
     ("core_tools() + mcp_tools() of the linked modules; writer tools only with role writer", "core_tools() + mcp_tools() der verlinkten Module; writer-Werkzeuge nur mit Rolle writer"),
     ("check the role, run the tool", "Rolle prüfen, Werkzeug ausführen"),
     ("same version check, audit, batches as the UI", "gleiche Versionsprüfung, Audit, Batches wie die Oberfläche"),
@@ -490,9 +490,9 @@ const DE: &[(&str, &str)] = &[
     ("own process without broadcast — open tabs see MCP changes only after a reload", "eigener Prozess ohne Broadcast — offene Tabs sehen MCP-Änderungen erst beim Neuladen"),
     ("stdio loop", "stdio-Schleife"),
     // platform:modules
-    ("Cargo feature in zwerk-server (+ zwerk-mcp for tools)", "Cargo-Feature in zwerk-server (+ zwerk-mcp für Werkzeuge)"),
+    ("Cargo feature in {APP_BIN}-server (+ {APP_BIN}-mcp for tools)", "Cargo-Feature in {APP_BIN}-server (+ {APP_BIN}-mcp für Werkzeuge)"),
     ("New module", "Neues Modul"),
-    ("copy templates/module/; wire it in 3 places (Cargo.toml, zwerk-server/Cargo.toml, main.rs modules())", "templates/module/ kopieren; an 3 Stellen verdrahten (Cargo.toml, zwerk-server/Cargo.toml, main.rs modules())"),
+    ("copy templates/module/; wire it in 3 places (Cargo.toml, {APP_BIN}-server/Cargo.toml, main.rs modules())", "templates/module/ kopieren; an 3 Stellen verdrahten (Cargo.toml, {APP_BIN}-server/Cargo.toml, main.rs modules())"),
     ("list from Cargo features", "Liste aus Cargo-Features"),
     ("migrations per module (_migrations)", "Migrationen je Modul (_migrations)"),
     ("nested under /api/m/<id>, same auth/CSRF", "unter /api/m/<id> verschachtelt, gleiche Auth/CSRF"),
@@ -529,18 +529,18 @@ const DE: &[(&str, &str)] = &[
     ("line <!-- wiki:<key> --> above a heading in a doc file", "Zeile <!-- wiki:<key> --> über eine Überschrift in einer Doc-Datei"),
     ("lead of modules/<id>.md", "Einleitung von modules/<id>.md"),
     ("guides/<nn>-<slug>.md with verified: <version> (German: guides/de/, same file name)", "guides/<nn>-<slug>.md mit verified: <Version> (Deutsch: guides/de/, gleicher Dateiname)"),
-    ("reads modules/, platform/, zwerk/, decisions/, glossary.md, guides/ (lang de: guides/de/, fallback guides/)", "liest modules/, platform/, zwerk/, decisions/, glossary.md, guides/ (Sprache de: guides/de/, sonst guides/)"),
+    ("reads modules/, platform/, {APP_NAME}/, decisions/, glossary.md, guides/ (lang de: guides/de/, fallback guides/)", "liest modules/, platform/, {APP_NAME}/, decisions/, glossary.md, guides/ (Sprache de: guides/de/, sonst guides/)"),
     ("Markdown → sanitised HTML; [[wiki:…]] → slot, [[open:…]] → try-it button", "Markdown → bereinigtes HTML; [[wiki:…]] → Slot, [[open:…]] → Ausprobieren"),
     // platform:deploy
     ("Deploy & operations", "Deploy & Betrieb"),
     ("Service", "Dienst"),
-    ("systemd --user zwerk.service, port 8797", "systemd --user zwerk.service, Port 8797"),
+    ("systemd --user {APP_NAME}.service, port {APP_PORT}", "systemd --user {APP_NAME}.service, Port {APP_PORT}"),
     ("Binary", "Binärdatei"),
-    ("data/bin/zwerk-server (copy)", "data/bin/zwerk-server (Kopie)"),
+    ("data/bin/{APP_BIN}-server (copy)", "data/bin/{APP_BIN}-server (Kopie)"),
     ("Check", "Prüfen"),
     ("Swap", "Tauschen"),
-    ("target/release/zwerk-server → data/bin/zwerk-server (cp + mv), zwerk-mcp likewise", "target/release/zwerk-server → data/bin/zwerk-server (cp + mv), zwerk-mcp ebenso"),
-    ("first check running jobs, then systemctl --user restart zwerk.service", "erst laufende Jobs prüfen, dann systemctl --user restart zwerk.service"),
+    ("target/release/{APP_BIN}-server → data/bin/{APP_BIN}-server (cp + mv), {APP_BIN}-mcp likewise", "target/release/{APP_BIN}-server → data/bin/{APP_BIN}-server (cp + mv), {APP_BIN}-mcp ebenso"),
+    ("first check running jobs, then systemctl --user restart {APP_NAME}.service", "erst laufende Jobs prüfen, dann systemctl --user restart {APP_NAME}.service"),
     ("Test first", "Testen vorher"),
     ("sandbox on :8899 with a DB copy", "Sandbox auf :8899 mit einer DB-Kopie"),
     ("default-members: server crates, never the desktop app", "default-members: Server-Crates, nie die Desktop-App"),

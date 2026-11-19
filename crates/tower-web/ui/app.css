@@ -1,5 +1,5 @@
-/* zwerk theme. Every colour/size is a token: re-skin = change :root only.
-   Starting skin: Triebwerk "hermes-navy" (dark) + a light sibling. */
+/* App theme. Every colour/size is a token: re-skin = change :root only.
+   Starting skin: hermes "hermes-navy" (dark) + a light sibling. */
 :root, :root[data-theme="dark"] {
   color-scheme: dark;
   --bg: #000030; --surface: #0d0d3a; --raised: #1a1a45; --selected: #33335a; --well: #00001d;
@@ -449,7 +449,7 @@ body.has-wt #detail:not([data-mode="center"]) { top: var(--wt-h, 0px); }
 #selbar { display: none; gap: 6px; align-items: center; padding: 6px 12px; background: var(--accent-wash); border-bottom: 1px solid var(--accent); flex-wrap: wrap; }
 #selbar.on { display: flex; }
 .empty-state { padding: 40px; text-align: center; color: var(--muted); }
-/* loading: the Triebwerk loader (copy of hermes builds/hermes-web/static/theme/loader.css, braille spinner) */
+/* loading: the hermes loader (copy of hermes builds/hermes-web/static/theme/loader.css, braille spinner) */
 .ql-loader { --_u: calc(var(--ql-loader-size, 18px) / 18); --_d: calc(var(--_u) * 3.4); --_px: calc(var(--_u) * 7); --_py: calc(var(--_u) * 6.5); --_lap: var(--ql-loader-lap, .8s);
   display: inline-block; position: relative; flex: none; width: calc(var(--_d) + var(--_px)); height: calc(var(--_d) + var(--_py) * 2); vertical-align: middle; color: var(--accent-ink);
   animation: ql-loader-enter .38s cubic-bezier(.2,.7,.2,1) both; }
@@ -591,7 +591,7 @@ body.xray::after { content: "Alt-View"; position: fixed; right: 12px; bottom: 12
 .docv-skp img { max-width: min(640px, 100%); border-radius: var(--radius); background: #fff; }
 .docv-other .di { transform: scale(1.6); margin: 18px; }
 
-/* ── Wiki (ADR 0014): Factoriopedia layout in zwerk colours; modal by default, .pinned = right side panel ── */
+/* ── Wiki (ADR 0014): Factoriopedia layout in the app colours; modal by default, .pinned = right side panel ── */
 #wiki { position: fixed; inset: 0; z-index: 60; background: rgba(0,0,20,.6); display: none; align-items: center; justify-content: center; }
 #wiki.open { display: flex; }
 #wiki .wk { width: min(1180px, 96vw); height: min(820px, 92vh); background: var(--surface); border: 1px solid var(--line-strong); border-radius: 6px; box-shadow: 0 20px 60px rgba(0,0,0,.55); display: flex; flex-direction: column; overflow: hidden; outline: none; }

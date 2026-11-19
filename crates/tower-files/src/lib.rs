@@ -219,10 +219,10 @@ fn tiff_preview(b: &[u8]) -> Option<&[u8]> {
 }
 
 fn ffmpeg_bin() -> PathBuf {
-    if let Ok(p) = std::env::var("ZWERK_FFMPEG") {
+    if let Some(p) = tower_core::app::var_os("FFMPEG") {
         return p.into();
     }
-    // the Zwerk scheduled task may not inherit the interactive PATH
+    // a scheduled task may not inherit the interactive PATH
     if let Ok(la) = std::env::var("LOCALAPPDATA") {
         let pk = Path::new(&la).join("Microsoft").join("WinGet").join("Packages");
         if let Ok(rd) = std::fs::read_dir(&pk) {
@@ -242,14 +242,14 @@ fn ffmpeg_bin() -> PathBuf {
 }
 
 fn ffmpeg_to_jpeg(bytes: &[u8], ext: &str) -> Result<Vec<u8>> {
-    let tag = format!("zwerk-conv-{}-{}", std::process::id(), hex::encode(&Sha256::digest(bytes)[..6]));
+    let tag = format!("{}-conv-{}-{}", tower_core::app::get().name.to_lowercase(), std::process::id(), hex::encode(&Sha256::digest(bytes)[..6]));
     let src = std::env::temp_dir().join(format!("{tag}.{ext}"));
     let dst = std::env::temp_dir().join(format!("{tag}.jpg"));
     std::fs::write(&src, bytes)?;
     let out = std::process::Command::new(ffmpeg_bin())
         .args(["-v", "error", "-y", "-i"]).arg(&src).args(["-frames:v", "1", "-q:v", "2"]).arg(&dst)
         .output()
-        .context("ffmpeg not found (set ZWERK_FFMPEG)");
+        .with_context(|| format!("ffmpeg not found (set {})", tower_core::app::env("FFMPEG")));
     let _ = std::fs::remove_file(&src);
     let out = out?;
     let jpg = std::fs::read(&dst);

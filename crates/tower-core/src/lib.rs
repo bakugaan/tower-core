@@ -68,7 +68,7 @@ impl Db {
         }
         let mut w = Connection::open(path).with_context(|| format!("open {}", path.display()))?;
         tune(&w)?;
-        // Two processes write this file (zwerk serve + zwerk-mcp). A deferred transaction that reads
+        // Two processes write this file (the app's server + its MCP binary). A deferred transaction that reads
         // first and then writes cannot wait for the other writer (SQLITE_BUSY at once, busy_timeout
         // does not apply); BEGIN IMMEDIATE takes the write lock up front and waits up to 5 s.
         w.set_transaction_behavior(rusqlite::TransactionBehavior::Immediate);
@@ -315,7 +315,7 @@ mod migration_tests {
     }
 
     /// The kernel baseline alone (no module) creates every kernel table — `tests/kernel_schema.rs` in
-    /// zwerk-domain compares their `pragma table_info` with the domain-built tables.
+    /// the app's domain crate compares their `pragma table_info` with the domain-built tables.
     #[test]
     fn kernel_baseline_alone_and_twice() {
         let c = Connection::open_in_memory().unwrap();
