@@ -1,0 +1,21 @@
+[package]
+name = "tower-web"
+edition.workspace = true
+version.workspace = true
+description = "Kernel HTTP shell: auth, REST over the registry, views/undo/search/history, files, SSE, wiki, module nesting, embedded UI frame"
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+futures.workspace = true
+pulldown-cmark.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+tower-core = { workspace = true, features = ["web"] }
+tower-auth.workspace = true
+tower-files.workspace = true

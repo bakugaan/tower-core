@@ -1,0 +1,2718 @@
+/* tower-web UI frame (ADR 0016 shell split; was zwerk-server/ui) — no framework. Server does filter/sort/group/aggregate; this file renders,
+   virtualises the table and edits. CSP: script-src 'self' (no inline handlers). */
+'use strict';
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const nn = a => a.flat().filter(x => x != null && x !== false);
+const h = (tag, attrs = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') e.className = v;
+    else if (k === 'style') e.style.cssText = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k === 'html') e.innerHTML = v;
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const k of kids.flat()) if (k != null && k !== false) e.append(k.nodeType ? k : document.createTextNode(String(k)));
+  return e;
+};
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+/* ── theme ───────────────────────────────────────────────────────────── */
+const theme = localStorage.getItem('zw-theme') || 'dark';
+document.documentElement.dataset.theme = theme;
+/* Schriftgröße (per device, like the theme): 'l' = 14px base (the original), 'm' = 13px, 's' = 12px.
+   Only html[data-fs] changes; every font size is rem off --fs-base in app.css. */
+const FS = { l: 'Groß', m: 'Mittel', s: 'Klein' };
+function setFontSize(k) {
+  if (!FS[k]) k = 'l';
+  if (k === 'l') delete document.documentElement.dataset.fs; else document.documentElement.dataset.fs = k;
+  localStorage.setItem('zw-fs', k);
+  document.querySelectorAll('.fsz [data-fs]').forEach(b => b.classList.toggle('on', b.dataset.fs === k));
+}
+setFontSize(localStorage.getItem('zw-fs') || 'l');
+
+/* Page dispatch (login form vs. app boot) sits at the END of this file: boot()
+   touches `let M`/`const S`, and Firefox throws a TDZ ReferenceError if it runs
+   before those declarations are evaluated. */
+const PAGE = document.currentScript?.dataset.page;
+
+/* ── state ───────────────────────────────────────────────────────────── */
+let M = null;             // meta: entities, options, views, csrf
+const S = {
+  entity: null,              // home page: the app's home entity (/api/meta.app.home; a #e= hash overrides)
+  viewId: null, cfg: null, data: null, sel: new Set(), search: '', trash: false,
+  collapsed: new Set(), undo: [], detail: null, review: false,
+  hist: false,               // History page (Alt-View only, 0.10.41) — shown with review = true
+  start: false,              // Start page (ADR 0010) — shown with review = true too: "no data view is open"
+  doc: null,                 // document viewer #doc= (ADR 0013) — {id, of, name}; shown with review = true
+};
+const ENT = k => M.entities.find(e => e.key === k);
+
+/* ── modules (ADR 0006) ─────────────────────────────────────────────────
+   Each module crate ships ui/<id>.js, served in /modules.js after this file. It calls
+   zw.registerModule({id, actions: {<action id>: ctx => …}, render?: {<action id>: ctx => element}}).
+   The buttons are DATA: M.actions (row actions declared in Rust), rendered by actionButtons(). */
+const zw = {
+  modules: {},
+  registerModule(m) { this.modules[m.id] = m; },
+  /** Background work indicator (0.10.13): `busy(key, label, {since, open})` shows the crunching gears behind the
+   *  version number for as long as any key is busy; `open(anchor)` reopens the job's report from the gear list. */
+  busy(key, label, o = {}) { BUSY.set(key, { label, since: o.since ? Date.parse(o.since) || Date.now() : Date.now(), open: o.open }); paintBusy(); },
+  idle(key) { if (BUSY.delete(key)) paintBusy(); },
+  /** Mark cells/properties as freshly filled: `flash(ek, [[id, [fieldKeys…]], …])` → violet glow for ~3 s. */
+  flash(ek, list) { const until = Date.now() + 3000; for (const [id, fs] of list) for (const f of fs || []) FLASH.set(`${ek}:${id}:${f}`, until); flashNow(ek, list); },
+  /** Extra pages of the app (ADR 0016 shell split): `pages[id] = {title, icon, show}` → address '#<id>', like Start / History. */
+  pages: {},
+};
+/** App hooks of the module scripts (ADR 0016 shell split): a registered module may add `side()` (sidebar entries
+ *  before History), `foot()` (sidebar footer lines), `detailButtons(ek, d, id)` (record header buttons),
+ *  `detailTop(ek, d, id)` (boxes under the record title), `metaRefresh(meta)` (another user changed data).
+ *  Results in registration order (/modules.js: the app's domain module first); null entries are skipped. */
+const zwHook = (name, ...a) => Object.values(zw.modules).flatMap(m => typeof m[name] === 'function' ? [m[name](...a)].flat() : []).filter(x => x != null && x !== false);
+/** App data the domain module fills (its script runs before the first render): "+ Neu" labels per entity, the
+ *  linked lists of a record page, entities with a documents strip, the human user names (history tint). */
+const NEW_LABEL = {};
+const LINKED = {};
+const DOC_ENTITIES = [];
+const HUMANS = [];
+const BUSY = new Map(), FLASH = new Map();
+function flashed(ek, id, f) { const t = FLASH.get(`${ek}:${id}:${f}`); if (t == null) return false; if (t > Date.now()) return true; FLASH.delete(`${ek}:${id}:${f}`); return false; }
+function flashNow(ek, list) {
+  for (const [id, fs] of list) for (const f of fs || []) {
+    document.querySelectorAll(`#view .tbl .r[data-id="${id}"] .c[data-f="${f}"]`).forEach(c => { c.classList.remove('zw-flash'); void c.offsetWidth; c.classList.add('zw-flash'); });
+    if (S.detail?.entity === ek && S.detail.id === id) document.querySelectorAll(`#detail .pv[data-f="${f}"]`).forEach(c => { c.classList.remove('zw-flash'); void c.offsetWidth; c.classList.add('zw-flash'); });
+  }
+}
+function gearPath(n, ro, ri, hole) {
+  const p = [];
+  for (let i = 0; i < n; i++) { const a = i * 2 * Math.PI / n, s = Math.PI / n; [[a - s * .55, ri], [a - s * .32, ro], [a + s * .32, ro], [a + s * .55, ri]].forEach(([t, r]) => p.push(`${(r * Math.cos(t)).toFixed(2)},${(r * Math.sin(t)).toFixed(2)}`)); }
+  return `M${p.join('L')}Z M${hole},0 A${hole},${hole} 0 1 0 ${-hole},0 A${hole},${hole} 0 1 0 ${hole},0Z`;
+}
+const GEARS_SVG = `<svg viewBox="0 0 26 18" width="26" height="18" aria-hidden="true"><g transform="translate(8 10)"><path class="g1" fill-rule="evenodd" d="${gearPath(8, 7, 5.3, 2.1)}"/></g><g transform="translate(18.2 5.6)"><path class="g2" fill-rule="evenodd" d="${gearPath(6, 4.9, 3.5, 1.5)}"/></g></svg>`;
+function busyText() {
+  const ago = t => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'gerade gestartet' : `seit ${m} Min.`; };
+  return [...BUSY.values()].map(b => `${b.label} · ${ago(b.since)}`);
+}
+function paintBusy() {
+  const brand = $('#side .brand'); if (!brand) return;
+  brand.querySelector('.zw-gears')?.remove();
+  if (!BUSY.size) return;
+  const g = h('span', { class: 'zw-gears', html: GEARS_SVG, role: 'button', tabindex: '0', 'aria-label': 'Laufende Aufträge' });
+  g.addEventListener('mouseenter', () => { g.title = `Läuft im Hintergrund:\n${busyText().join('\n')}\n(Klicken für Details)`; });
+  g.addEventListener('click', e => {
+    e.stopPropagation();
+    pop(g, p => {
+      p.append(h('div', { class: 'h' }, '⚙ Läuft im Hintergrund'));
+      const txt = busyText();
+      [...BUSY.values()].forEach((b, i) => p.append(h('div', { class: `colrow ${b.open ? 'vlink' : ''}`, title: b.open ? 'Bericht öffnen' : '', onclick: () => { if (b.open) { closePop(); b.open(g); } } }, txt[i])));
+    });
+  });
+  brand.insertBefore(g, brand.querySelector('.pull'));   // gears stay next to the version, ⤓ keeps the right edge
+}
+/* ── sound + celebration (0.10.13): a job that filled fields ends with a crunch + chime and a short card ──
+   Sound is synthesized (WebAudio, no asset); `localStorage['zw-sound'] = 'off'` silences it. sndPrime() must run
+   inside a click (autoplay policy) — job starters call it, the finish sound reuses that context later. */
+const SND = { ctx: null };
+function sndPrime() { try { SND.ctx ||= new (window.AudioContext || window.webkitAudioContext)(); if (SND.ctx.state === 'suspended') SND.ctx.resume(); } catch { } }
+function sndCrunch() {
+  if (localStorage.getItem('zw-sound') === 'off') return;
+  sndPrime(); const c = SND.ctx; if (!c) return;
+  const t = c.currentTime + .02;
+  const noise = (at, dur, freq, q, gain) => {
+    const len = Math.ceil(c.sampleRate * dur), b = c.createBuffer(1, len, c.sampleRate), d = b.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3);
+    const s = c.createBufferSource(); s.buffer = b; const f = c.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = q;
+    const g = c.createGain(); g.gain.value = gain; s.connect(f).connect(g).connect(c.destination); s.start(at);
+  };
+  const tone = (at, fr, dur, gain) => {
+    const o = c.createOscillator(); o.type = 'triangle'; o.frequency.value = fr; const g = c.createGain();
+    g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(gain, at + .008); g.gain.exponentialRampToValueAtTime(.0001, at + dur);
+    o.connect(g).connect(c.destination); o.start(at); o.stop(at + dur + .05);
+  };
+  [0, .05, .1, .15, .2].forEach((d, i) => noise(t + d, .045, 1500 + i * 320, 1.4, .9));   // gear teeth: crunch-crunch-crunch
+  noise(t + .27, .14, 260, .7, 1.6);                                                         // the latch: thunk
+  tone(t + .36, 1046.5, .45, .14); tone(t + .46, 1568, .8, .12);                              // done: bright two-note chime
+}
+function celebrate(title, lines = []) {
+  sndCrunch();
+  document.querySelector('.zw-cele')?.remove();
+  const sparks = Array.from({ length: 22 }, (_, i) => { const a = i / 22 * Math.PI * 2 + Math.random() * .3, r = 60 + Math.random() * 70;
+    return h('i', { style: `--dx:${(Math.cos(a) * r).toFixed(0)}px;--dy:${(Math.sin(a) * r * .7).toFixed(0)}px;--d:${(Math.random() * .15).toFixed(2)}s` }); });
+  const card = h('div', { class: 'zw-cele', title: 'Klicken zum Schließen', onclick: () => card.remove() },
+    h('div', { class: 'zw-cele-sp' }, sparks), h('div', { class: 'zw-cele-h' }, title), ...lines.map(l => h('div', { class: 'zw-cele-l' }, l)));
+  document.body.append(card);
+  setTimeout(() => card.classList.add('out'), 4500); setTimeout(() => card.remove(), 5100);
+}
+/** Buttons for every registered row action of `scope` ('row' | 'selection') on entity `ek`.
+ *  ctx: {entity, ids (getter — read at click time), live, after}; the handler also gets anchor + action.
+ *  Actions flagged `group: true` collapse into one "Aktionen ▾" button whose pop lists them (saves header space). */
+function actionButtons(ek, scope, ctx) {
+  const acts = (M.actions || []).filter(a => !a.hidden && a.entity === ek && a.scope === scope && (a.visible_if !== 'live' || ctx.live));
+  const plain = [], grouped = [];
+  for (const a of acts) (a.group ? grouped : plain).push(a);
+  if (grouped.length > 1) {
+    plain.push(h('button', { class: scope === 'row' ? 'btn sm' : 'btn', title: grouped.map(a => a.label).join(' · '), onclick: ev => actionsPop(ev.currentTarget, ek, ctx, grouped) }, '⚡ Aktionen ▾'));
+  } else {
+    plain.push(...grouped);
+  }
+  const btn = a => {
+    const m = zw.modules[a.module];
+    if (m?.render?.[a.id]) { const w = m.render[a.id](ctx); if (w?.dataset) w.dataset.act = `${a.module}.${a.id}`; return w; }   // escape hatch: a bespoke widget
+    const fn = m?.actions?.[a.id];
+    if (!fn) return null;
+    const label = (a.icon ? `${a.icon} ` : '') + a.label.replace('{n}', ctx.n ?? '');
+    return h('button', { class: scope === 'row' ? 'btn sm' : 'btn', title: a.title, 'data-act': `${a.module}.${a.id}`, onclick: ev => fn({ entity: ek, ids: ctx.ids, after: ctx.after, anchor: ev.currentTarget, action: a }) }, label);
+  };
+  return plain.map(x => x.nodeType ? x : btn(x)).filter(Boolean);
+}
+/** The "Aktionen" dropdown: one row per grouped action. A `render` widget (Recherche, with its own
+ *  running state) is embedded directly as the row; a plain handler gets the dropdown item as anchor,
+ *  so its own pop (Shopify preview, Describe model picker, …) opens right under it. */
+function actionsPop(anchor, ek, ctx, grouped) {
+  if (openPop?.dataset.kind === 'actions') { closePop(); return; }
+  const p = pop(anchor, p => {
+    p.append(h('div', { class: 'h' }, 'Aktionen'));
+    for (const a of grouped) {
+      const m = zw.modules[a.module];
+      if (m?.render?.[a.id]) { const w = m.render[a.id](ctx); if (w?.dataset) w.dataset.act = `${a.module}.${a.id}`; p.append(w); continue; }
+      const fn = m?.actions?.[a.id];
+      if (!fn) continue;
+      const label = a.label.replace('{n}', ctx.n ?? '');   // icon is the leading column already — don't double it
+      const item = h('div', { class: 'colrow vlink', title: a.title, 'data-act': `${a.module}.${a.id}`, onclick: () => fn({ entity: ek, ids: ctx.ids, after: ctx.after, anchor: item, action: a }) },
+        h('span', { class: 'muted' }, a.icon || '·'), label);
+      p.append(item);
+    }
+  });
+  p.dataset.kind = 'actions';
+}
+/** Field label with its leading icon (schema `icon`, set on the handful of daily-use fields). */
+const FL = f => f.icon ? `${f.icon} ${f.label}` : f.label;
+const FLD = (ek, fk) => ENT(ek)?.fields.find(f => f.key === fk);
+const OPTS = (ek, fk) => { const f = FLD(ek, fk); const src = f?.options_from; return M.options[src ? src.join('.') : `${ek}.${fk}`] || []; };
+const NUMK = new Set(['number', 'money', 'auto_id']);
+const TEXTK = new Set(['title', 'text', 'email', 'phone', 'url']);
+
+async function api(path, opt = {}) {
+  const o = { method: opt.method || (opt.body !== undefined ? 'POST' : 'GET'), headers: {} };
+  if (opt.body !== undefined) {
+    if (opt.body instanceof FormData) o.body = opt.body;
+    else { o.body = JSON.stringify(opt.body); o.headers['content-type'] = 'application/json'; }
+  }
+  if (o.method !== 'GET') o.headers['x-csrf'] = M?.csrf || '';
+  const r = await fetch(path, o);
+  if (r.status === 401) { location.href = '/login'; throw new Error('login'); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error(j.error || r.statusText); e.status = r.status; throw e; }
+  return j;
+}
+
+/** System notification for a long background job (Recherche, Image Lab) — only when zwerk is not the window
+ *  in front; otherwise the toast is enough. Desktop app: Tauri notification plugin. Browser: Web Notification
+ *  (permission asked by notifyAsk() on the click that starts the job). Click (browser) → focus zwerk + onClick. */
+function notifyAsk() { if (!window.__TAURI__ && window.Notification && Notification.permission === 'default') Notification.requestPermission().catch(() => {}); }
+async function sysNotify(title, body, onClick) {
+  try {
+    if (window.__TAURI__) {
+      // desktop app: ask the native window — WebKitGTK's document.hasFocus() is not a reliable "in front" signal
+      const w = window.__TAURI__.window?.getCurrentWindow?.();
+      const front = w ? await w.isFocused().catch(() => false) : (!document.hidden && document.hasFocus());
+      if (!front) window.__TAURI__.notification?.sendNotification({ title, body });
+      return;
+    }
+    if (!document.hidden && document.hasFocus()) return;
+    if (!window.Notification || Notification.permission !== 'granted') return;
+    const n = new Notification(title, { body, tag: title + body });
+    n.onclick = () => { window.focus(); n.close(); onClick?.(); };
+  } catch (e) { /* notifications are best effort */ }
+}
+function toast(msg, kind = '', action) {
+  const t = h('div', { class: `t ${kind}`, title: 'Klicken zum Schließen', onclick: () => t.remove() }, msg);
+  if (action) t.append(h('button', { class: 'btn sm', onclick: e => { e.stopPropagation(); action[1](); t.remove(); } }, action[0]));
+  $('#toast').append(t);
+  setTimeout(() => t.remove(), action ? 7000 : 3500);
+}
+/** In-app confirm (Promise<boolean>). Replaces window.confirm(): once the user ticks the browser's
+ *  "don't show more dialogs" box, confirm() returns false forever and every guarded button silently
+ *  does nothing. Enter = OK, Escape / backdrop = cancel. Stacks above the Image Lab (z 1000) and toasts. */
+function ask(msg, ok = 'OK', danger = true) {
+  return new Promise(res => {
+    const prev = document.activeElement;
+    const done = v => { document.removeEventListener('keydown', k, true); bg.remove(); prev?.focus?.(); res(v); };
+    const okB = h('button', { class: `btn ${danger ? 'danger-fill' : 'primary'}`, onclick: () => done(true) }, ok);
+    const bg = h('div', { class: 'ask-bg', onclick: e => { if (e.target === bg) done(false); } },
+      h('div', { class: 'ask', role: 'alertdialog', 'aria-modal': 'true' },
+        h('div', { class: 'ask-msg' }, msg),
+        h('div', { class: 'ask-btns' }, h('button', { class: 'btn', onclick: () => done(false) }, 'Abbrechen'), okB)));
+    const k = e => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); done(false); }
+      else if (e.key === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); done(true); }
+    };
+    document.addEventListener('keydown', k, true);
+    document.body.append(bg); okB.focus();
+  });
+}
+const fail = e => toast(e.status === 409 ? `Konflikt: ${e.message}. Zeile wurde neu geladen.` : e.message, e.status === 409 ? 'warn' : 'err');
+
+/* ── formatting ──────────────────────────────────────────────────────── */
+const eur = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 2 });
+const nf = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 2 });
+function fmtDate(s) {
+  if (!s) return '';
+  const [d, t] = String(s).split('T');
+  const [y, m, dd] = d.split('-');
+  return `${dd}.${m}.${y}` + (t && !t.startsWith('00:00') && s.length > 10 ? ` ${t.slice(0, 5)}` : '');
+}
+function groupClass(g) { return g === 'Complete' ? 'g-done' : g === 'In progress' ? 'g-prog' : 'g-todo'; }
+function chip(ek, fk, name) {
+  const o = OPTS(ek, fk).find(o => o.name === name);
+  const f = FLD(ek, fk);
+  if (f?.kind === 'status' || f?.options_from) return h('span', { class: `chip o-${o?.color || 'default'}` }, h('span', { class: `dot ${groupClass(o?.group)}` }), name);
+  return h('span', { class: `chip o-${o?.color || 'default'}` }, name);
+}
+/** The Triebwerk loader (braille dot spinner, copied from hermes theme/loader.css): zwerk's one waiting indicator. */
+function loader(size = '') { return h('span', { class: `ql-loader${size ? ' ql-loader--' + size : ''}`, role: 'status', 'aria-label': 'Lädt' }, ...Array.from({ length: 6 }, () => h('i'))); }
+const waitBox = () => h('div', { class: 'zw-wait' }, loader('lg'));
+function thumb(name, w = 160) { return name ? `/f/${name}?w=${w}&v=2` : null; }
+
+/** Render a cell value into a node. */
+function renderVal(ek, f, v, compact = true) {
+  const k = f.kind;
+  if (v == null || v === '' || (Array.isArray(v) && !v.length)) return null;
+  switch (k) {
+    case 'money': return eur.format(v);
+    case 'number': return nf.format(v);
+    case 'auto_id': return h('span', { class: 'mono' }, `${f.prefix || ''}${v}`);
+    case 'checkbox': return h('input', { type: 'checkbox', class: 'check', checked: !!v, disabled: true });
+    case 'date': case 'created': case 'edited': return fmtDate(v);
+    case 'select': case 'status': return chip(ek, f.key, v);
+    case 'multi': return (Array.isArray(v) ? v : [v]).map(x => chip(ek, f.key, x));
+    case 'relation': return v.map(r => h('span', { class: 'chip rel', 'data-e': f.rel.target, 'data-id': r.id, 'data-href': addrOf(f.rel.target, r.id), 'data-title': r.t || '' }, r.t || '#' + r.id));
+    case 'url': return h('a', { href: v, onclick: ev => { ev.preventDefault(); ev.stopPropagation(); openIn(v, 'window'); } }, v);
+    case 'email': return h('a', { href: `mailto:${v}` }, v);
+    case 'phone': return h('a', { href: `tel:${v}` }, v);
+    case 'image': return h('img', { src: thumb(v), loading: 'lazy', alt: '' });
+    default: return compact ? String(v).split('\n')[0] : String(v);
+  }
+}
+/** Plain-text form of a detail value for the copy button (0.10.25): what the user reads, minus chips/links. Checkboxes and images copy nothing. */
+function copyText(f, v) {
+  switch (f.kind) {
+    case 'checkbox': case 'image': return '';
+    case 'relation': return v.map(r => r.t || '#' + r.id).join(', ');
+    case 'multi': return (Array.isArray(v) ? v : [v]).join(', ');
+    case 'auto_id': return `${f.prefix || ''}${v}`;
+    case 'money': return eur.format(v);
+    case 'number': return nf.format(v);
+    case 'date': case 'created': case 'edited': return fmtDate(v);
+    default: return String(v);
+  }
+}
+function copyToClipboard(text, label = 'Kopiert') {
+  const fallback = () => { const ta = h('textarea', { style: 'position:fixed;opacity:0' }); ta.value = text; document.body.append(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove(); ok ? toast(label) : prompt('Kopieren:', text); };
+  if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(() => toast(label), fallback); else fallback();
+}
+/* Side bar Start icon (0.10.49): line house, currentColor, same box as the emoji icons. */
+const HOME_SVG = '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 7.2 8 2l6 5.2"/><path d="M3.5 6v7.5h9V6"/><path d="M6.6 13.5V9.6h2.8v3.9"/></svg>';
+const COPY_SVG = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5v-.5a1.5 1.5 0 0 0-1.5-1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.5"/></svg>';
+const copyBtn = text => h('button', { class: 'pcopy', type: 'button', title: 'Wert kopieren', html: COPY_SVG, onclick: ev => { ev.stopPropagation(); copyToClipboard(text); } });
+/* ── windows + work tabs (0.10.19, ADR 0012) ─────────────────────────────
+   openIn(href, target) is the ONE place that decides how "open elsewhere" happens; every element that can be
+   opened carries its address in data-href (rows, cards, linked records, relation chips, search hits, documents).
+   Ctrl-click or middle-click = new work tab (background), Cmd/⌘-click (metaKey) = new window (0.10.22). Desktop: a window is a
+   second zwerk window (zwerk-desktop on_new_window), a foreign URL goes to the system browser. Browser: window =
+   browser tab/window. A work tab = one address + title + scroll; switching navigates to the stored address.
+   0.11.1 desktop rule: under TAURI a PLAIN record click also goes through openIn(...,'window') (openDetail guard) —
+   every object-record click opens its own window; browser keeps the panel, Prüfliste/History keep panels (Start opens windows since 0.11.7). */
+const addrOf = (ek, id) => `#e=${ek}&re=${ek}&row=${id}`;
+/* Page addresses (0.10.47): Start, Prüfliste, History are '#start' / '#review' / '#history'; a detail opened on one of
+   them carries the page in front ('#review&re=products&row=5'), so closing it / Back returns to that page, not Start. */
+const pageOf = hash => { const p = (/^#([a-z]+)(&|$)/.exec(hash || '') || [])[1]; return p && (p === 'start' || p === 'history' || zw.pages[p]) ? p : null; };
+const baseHash = () => S.start ? '#start' : S.hist ? '#history' : S.doc ? `#doc=${S.doc.id}${S.doc.of ? '&of=' + S.doc.of : ''}` : S.review ? `#${S.page}` : `#e=${S.entity}&v=${S.viewId ?? ''}`;
+/** A page shows itself: push a history entry (Back returns to the previous page); replace only a bare first address. */
+function pageHash(h) {
+  if (pageOf(location.hash) === h.slice(1) && !/[&]row=/.test(location.hash)) return;
+  if (!location.hash || location.hash === '#' || pageOf(location.hash) === h.slice(1)) history.replaceState(null, '', h);
+  else history.pushState(null, '', h);
+}
+/* ADR 0013: a document (/d/<id>/<name>) has the zwerk address #doc=<id>&of=<entity>:<row> (the viewer, §4); `of`
+   names the record it hangs on, so the viewer reads the existing row data — no extra endpoint. DOCS is filled by
+   docsSection(); a /d/ link without a known record still opens (the viewer then reads name/type from the file). */
+const DOCS = new Map();   // doc id (string) → { doc, ek, id }
+const docIdOf = href => /^\/d\/(\d+)\//.exec(href)?.[1] || null;
+function docAddr(id) { const k = DOCS.get(String(id)); return `#doc=${id}` + (k ? `&of=${k.ek}:${k.id}` : ''); }
+function openIn(href, target = 'here', title = '', opt = {}) {
+  const abs = new URL(href, location.href);
+  if (abs.origin !== location.origin) { window.open(abs.href, '_blank', TAURI ? '' : 'noopener'); return; }
+  const did = docIdOf(abs.pathname);
+  if (target === 'system') { if (did) openSystem(abs.pathname, did); return; }
+  if (did) href = docAddr(did);
+  if (S.recWin && (target === 'tab' || (target === 'here' && !/(^#|&)row=\d/.test(href)))) target = 'window';   // record window: no tabs, no page under it
+  const addr = href.startsWith('#');
+  if (addr && target === 'tab') { wtAdd(href, title, !!opt.activate); return; }
+  if (addr && target === 'here') { location.hash = href.slice(1); return; }
+  if (addr) { const u = new URL(location.href); u.hash = href.slice(1) + '&wt=new'; window.open(u.href, '_blank'); }
+  else window.open(abs.href, '_blank');
+}
+/** Target `system` (ADR 0013 §3). Desktop: the page fetches the bytes (it holds the cookie; the server may be remote)
+ *  and the app's `open_system` writes a temp copy under the real name and opens it with the system's program — a
+ *  one-way copy, never written back. Browser: a plain download. */
+async function openSystem(path, did) {
+  const name = DOCS.get(String(did))?.doc.name || decodeURIComponent(path.split('/').pop() || 'Dokument');
+  if (!TAURI) { const a = h('a', { href: path, download: name, hidden: true }); document.body.append(a); a.click(); a.remove(); return; }
+  // a desktop binary older than 0.10.48 has no open_system: keep the old behaviour (window → download)
+  if (!(await desktopHas('0.10.48'))) { toast('„Mit Programm öffnen“ braucht die neue Desktop-App', 'warn'); window.open(path, '_blank'); return; }
+  try {
+    const r = await fetch(path, { credentials: 'same-origin' }); if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const b = await r.arrayBuffer();
+    await TAURI.invoke('open_system', new Uint8Array(b), { headers: { 'x-zw-key': String(did), 'x-zw-name': encodeURIComponent(name) } });
+    if (!openSystem.told) { openSystem.told = true; toast('Kopie geöffnet — Änderungen bitte neu hochladen'); }
+  } catch (e) { fail(new Error('Öffnen fehlgeschlagen: ' + String(e?.message || e))); }
+}
+/** Desktop app version ≥ `min`? (Tauri `plugin:app|version`, allowed by core:default; = the workspace version.) */
+async function desktopHas(min) {
+  desktopHas.v ??= TAURI.invoke('plugin:app|version').catch(() => '0');
+  const num = v => String(v).split('.').map(n => +n || 0), a = num(await desktopHas.v), b = num(min);
+  for (let i = 0; i < 3; i++) if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0);
+  return true;
+}
+/** Plain click on a document tile: viewable types (`inline`, decided by the server: tower_files::shows_inline) open the viewer in a new (front) work tab, the rest go to the system. */
+function openDoc(doc, url) {
+  if (doc.inline || (doc.ext === 'skp' && doc.thumb)) openIn(url, 'tab', doc.name, { activate: true });
+  else openIn(url, 'system');
+}
+const wtLabel = el => (el.dataset.title || el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+const noOpenTarget = t => t.closest('input,textarea,select,[contenteditable="true"],.check,.ck,.dx');
+document.addEventListener('click', e => {
+  // ⌘-click = window everywhere (0.11.13; the Mac app had ⌘ = tab, ⌘⇧ = window since 0.10.27); Strg-click = tab (not in the Mac app: Ctrl-click is the context menu there)
+  const macApp = TAURI && MAC;
+  if (e.button !== 0 || !(macApp ? e.metaKey : (e.ctrlKey || e.metaKey)) || noOpenTarget(e.target)) return;
+  const el = e.target.closest('[data-href]'); if (!el) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  openIn(el.dataset.href, e.metaKey ? 'window' : 'tab', wtLabel(el));   // 0.11.13: ⌘-click = window in the Mac app too
+}, true);
+/* 0.11.13 record clicks: a plain click opens the record in THIS window (full page by default, openMode); a double
+   click opens it in a new window. The plain open waits DBL_MS (openDetail) so the second click of a double click
+   still lands on the row instead of on the page that already covers it; the second click (detail 2) cancels it. */
+const DBL_MS = 300;
+let clickOpenAt = 0, pendingOpen = null;
+const isRecHref = href => /(^#|&)row=\d/.test(href || '');
+document.addEventListener('click', e => {
+  if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || noOpenTarget(e.target)) return;
+  const el = e.target.closest('[data-href]'); if (!el || !isRecHref(el.dataset.href)) return;
+  if (e.detail < 2) { clickOpenAt = Date.now(); return; }
+  e.preventDefault(); e.stopImmediatePropagation();
+  clearTimeout(pendingOpen); pendingOpen = null;
+  if (e.detail === 2) openIn(el.dataset.href, 'window', wtLabel(el));
+}, true);
+document.addEventListener('mousedown', e => { if (e.button === 0 && e.detail > 1 && !noOpenTarget(e.target) && isRecHref(e.target.closest('[data-href]')?.dataset.href)) e.preventDefault(); }, true);   // no word selection on a record double click
+/* ── breadcrumbs (0.11.14, ADR 0015) ─────────────────────────────────────
+   Two trails, both AFTER the existing header text (never replacing it), never with a Start crumb:
+   - page crumbs in #top (#pcrumbs): a pure function of S (crumbsPage), re-rendered wherever #title is set;
+   - record crumbs in the detail head: the chain walked through relation chips / linked rows, kept in
+     history.state.trail (survives Back/Forward/reload; never in the URL). openDetailPanel decides the chain.
+   Every crumb is an element with data-href + data-title, so Ctrl/⌘/middle/right click come from the existing
+   global listeners; a plain click goes through openIn()/openDetail() — crumbs never write the hash themselves. */
+const CRUMB_MAX = 6;   // record chain: older records fold into „…“
+const sameRec = (ek, id) => x => x && x.ek === ek && x.id === id;
+/** items: [{t, href, go, cur, fold}] → <nav class="crumbs">; lead = a „›“ before the first item (after a header). */
+function crumbsEl(items, lead = false) {
+  if (!items.length) return null;
+  const n = items.length, nav = h('nav', { class: 'crumbs', 'aria-label': 'Pfad' });
+  const segs = items.map((it, i) => {
+    const el = it.cur || !it.href ? h('span', { class: 'cr cur', 'aria-current': 'page', title: it.t }, it.t)
+      : h('a', { class: 'cr', href: it.href, 'data-href': it.href, 'data-title': it.t, title: `Zurück zu ${it.t}`, onclick: ev => { ev.preventDefault(); it.go(); } }, it.t);
+    el._go = it.go;
+    return h('span', { class: `ci${it.fold ? ' fold' : ''}${i > 0 && i < n - 1 ? ' mid' : ''}` }, lead || i > 0 ? h('span', { class: 'sep', 'aria-hidden': 'true' }, '›') : null, el);
+  });
+  const folded = items.some(it => it.fold), firstShown = items.findIndex((it, i) => !it.fold && i > 0 && items[i - 1].fold);
+  const at = folded && firstShown > 0 ? firstShown : 1;   // „…“ stands where the hidden crumbs are
+  const more = h('span', { class: `ci cm${folded ? ' on' : ''}` }, lead || items.slice(0, at).some(it => !it.fold) ? h('span', { class: 'sep', 'aria-hidden': 'true' }, '›') : null,
+    h('button', { class: 'cmore', type: 'button', title: 'Weitere Stufen', 'aria-label': 'Weitere Stufen', onclick: ev => { ev.stopPropagation(); crumbsMore(ev.currentTarget, nav); } }, '…'));
+  if (at < n) segs.splice(at, 0, more);
+  nav.append(...segs);
+  return nav;
+}
+/** „…“: the crumbs that are hidden right now (folded, or the middle ones on a narrow screen) as a menu. */
+function crumbsMore(btn, nav) {
+  if (openPop?._anchor === btn) { closePop(); return; }
+  pop(btn, p => {
+    p.classList.add('ctx'); p.setAttribute('role', 'menu');
+    for (const a of $$('a.cr', nav)) if (!a.getClientRects().length)
+      p.append(h('button', { class: 'mi', type: 'button', role: 'menuitem', 'data-href': a.dataset.href, 'data-title': a.dataset.title, onclick: ev => { ev.stopPropagation(); closePop(); a._go(); } }, h('span', {}, a.dataset.title)));
+  });
+}
+/** Page crumbs = the levels above / the current view; empty on Start, Prüfliste, History and an entity's default view. */
+function crumbsPage() {
+  if (S.recWin || S.start || S.hist) return [];
+  const go = href => () => openIn(href, 'here');
+  if (S.doc) {   // 📄 rechnung.pdf › 📦 Produkte › AD-1234 Stuhl
+    const [ek, rid] = (S.doc.of || '').split(':'), E = ENT(ek);
+    if (!E || !+rid) return [];
+    const eh = `#e=${ek}`, rh = addrOf(ek, +rid);
+    return [{ t: `${E.icon} ${E.label}`, href: eh, go: go(eh) }, { t: S.doc.ofTitle || `${E.singular} #${rid}`, href: rh, go: go(rh) }];
+  }
+  if (S.review) return [];
+  const v = curView(), vs = viewsOf(S.entity), def = vs.find(x => !x.owner) || vs[0];
+  return v && v !== def ? [{ t: v.name, cur: true }] : [];
+}
+/** Called right after every `$('#title').textContent = …`: appends the page trail after the header text. */
+function renderCrumbs() {
+  $('#pcrumbs')?.remove();
+  const nav = crumbsEl(crumbsPage(), true);
+  if (nav) { nav.id = 'pcrumbs'; $('#title').after(nav); }
+}
+/** The record chain for an open of ek:id. opt.chain = opened from inside the detail (relation chip, linked row);
+ *  opt.crumb = index of the record crumb clicked. Back/Forward/reload/refresh (same address, state already ends with
+ *  this record) keep the stored chain. A record already in the chain truncates to its first occurrence. */
+function nextTrail(ek, id, opt = {}) {
+  const st = opt.trail || history.state?.trail, tr = Array.isArray(st) ? st : [], same = sameRec(ek, id), cur = { ek, id, t: opt.t || '' };
+  if (!opt.user) return same(tr.at(-1)) ? tr.map(x => ({ ...x })) : [cur];   // hash navigation, boot, reload, refresh: the stored chain
+  if (opt.crumb != null && same(tr[opt.crumb])) return tr.slice(0, opt.crumb + 1).map(x => ({ ...x }));
+  if (opt.chain && tr.length && S.detail && sameRec(S.detail.entity, S.detail.id)(tr.at(-1))) {   // must be called before S.detail changes
+    const i = tr.findIndex(same);
+    return (i >= 0 ? tr.slice(0, i + 1) : [...tr, cur].slice(-20)).map(x => ({ ...x }));
+  }
+  return [cur];
+}
+/** Record crumbs for the detail head (after the kind label). Record window: the page crumb comes first. */
+function crumbsRec(trail) {
+  const items = [];
+  if (S.recWin && ENT(S.entity)) { const E = ENT(S.entity), href = `#e=${S.entity}`; items.push({ t: `${E.icon} ${E.label}`, href, go: () => openIn(href, 'here') }); }
+  const fold = Math.max(0, trail.length - CRUMB_MAX);
+  trail.forEach((x, i) => {
+    const E = ENT(x.ek), t = x.t || `${E?.singular || x.ek} #${x.id}`;
+    items.push({ t, href: addrOf(x.ek, x.id), cur: i === trail.length - 1, fold: i < fold, go: () => openDetail(x.ek, x.id, false, t, { crumb: i, t }) });
+  });
+  return crumbsEl(items);
+}
+document.addEventListener('mousedown', e => { if (e.button === 1 && e.target.closest('[data-href],.wt')) e.preventDefault(); }, true);   // no autoscroll (MOD + middle click: wiki.js)
+document.addEventListener('auxclick', e => {
+  // MOD + middle click = the Wiki entry of the element (ADR 0014; handled in wiki.js) — not a tab
+  if (e.button !== 1 || (MAC ? e.metaKey : e.ctrlKey) || noOpenTarget(e.target)) return;
+  const el = e.target.closest('[data-href]'); if (!el) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  openIn(el.dataset.href, 'tab', wtLabel(el));
+}, true);
+/* ── right-click menu (ADR 0013 §1/§2) ───────────────────────────────────
+   One capture-phase listener: on any element with data-href zwerk shows its own menu (popover machinery, same close
+   rules and drag guard); everywhere else the native menu stays. Never taken: Shift+right-click, inputs/editors (same
+   noOpenTarget rule as the modifier clicks), or a text selection inside the clicked element. The menu acts on the
+   one element clicked, never on the row selection; every item is openIn() or a clipboard write. */
+const absLink = href => href.startsWith('/') ? location.origin + href : `${location.origin}/${href}`;
+function ctxHints() {
+  // Mac app: ⌘-click = tab, ⌘⇧-click = window (0.10.27). Mac browser: Ctrl-click is the context menu, so only the
+  // middle click opens a tab; ⌘-click = window as everywhere else.
+  if (TAURI && MAC) return { tab: 'Mittelklick', win: 'Doppelklick · ⌘+Klick' };
+  return { tab: MAC ? 'Mittelklick' : 'Strg+Klick · Mittelklick', win: 'Doppelklick · ⌘+Klick' };
+}
+function ctxMenu(el, x, y) {
+  const href = el.dataset.href, title = wtLabel(el), k = ctxHints();
+  const did = docIdOf(href), info = did && DOCS.get(did);
+  const items = [];
+  if (did) items.push(['Öffnen', '', () => info ? openDoc(info.doc, href) : openIn(href, 'tab', title, { activate: true })]);
+  items.push(['In neuem Tab öffnen', k.tab, () => openIn(href, 'tab', title)], ['In neuem Fenster öffnen', k.win, () => openIn(href, 'window', title)]);
+  if (did) items.push(null, [TAURI ? 'Mit Programm öffnen' : 'Herunterladen', '', () => openIn(href, 'system')]);
+  items.push(null, ['Link kopieren', '', () => copyToClipboard(absLink(href), 'Link kopiert')]);
+  const wr = zw.wiki?.ref(el);   // ADR 0014: the same resolver as MOD + middle click
+  if (wr) items.push(['Im Wiki erklären', `${MOD}+Mittelklick`, () => zw.wiki.open(wr.key, wr.rec)]);
+  const p = pop(el, p => {
+    p.classList.add('ctx'); p.dataset.kind = 'ctx'; p.setAttribute('role', 'menu');
+    for (const it of items) {
+      if (!it) { p.append(h('div', { class: 'sep' })); continue; }
+      const [label, hint, run] = it;
+      p.append(h('button', { class: 'mi', type: 'button', role: 'menuitem', onclick: ev => { ev.stopPropagation(); closePop(); run(); } },
+        h('span', {}, label), hint ? h('span', { class: 'kb' }, hint) : null));
+    }
+    p.addEventListener('keydown', ev => {
+      if (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp') return;
+      ev.preventDefault();
+      const bs = [...p.querySelectorAll('.mi')], i = bs.indexOf(document.activeElement);
+      bs[(i + (ev.key === 'ArrowDown' ? 1 : -1) + bs.length) % bs.length].focus();
+    });
+  }, false, { x, y });
+  p.querySelector('.mi')?.focus({ preventScroll: true });
+}
+document.addEventListener('contextmenu', e => {
+  if (e.shiftKey || justDragged() || noOpenTarget(e.target) || openEditor) return;
+  const el = e.target.closest('[data-href]'); if (!el || !el.dataset.href) return;
+  const s = getSelection();
+  if (s && !s.isCollapsed && s.toString().trim() && el.contains(s.anchorNode)) return;   // keep native "Copy"
+  e.preventDefault(); e.stopPropagation();
+  ctxMenu(el, e.clientX, e.clientY);
+}, true);
+
+const WT_MAX = 20;
+const WT = { tabs: [], active: null, seq: 0, insFrom: null, insAfter: null, timer: 0, sent: '' };
+let wtDrag = null, wtT = 0;
+function wtInit() {
+  const fresh = /&wt=new$/.test(location.hash);
+  if (fresh) history.replaceState(null, '', location.hash.replace(/&wt=new$/, ''));
+  let saved = null, fromPrefs = false;
+  if (!fresh) { try { saved = JSON.parse(sessionStorage.getItem('zw-worktabs') || 'null'); } catch { saved = null; } }
+  const bare = !location.hash || location.hash === '#' || location.hash === '#start';
+  if (!saved && !fresh && bare && M.me?.prefs?.worktabs?.tabs?.length > 1) { saved = M.me.prefs.worktabs; fromPrefs = true; }
+  if (saved?.tabs?.length) {
+    WT.tabs = saved.tabs.slice(0, WT_MAX).map(t => ({ href: t.href || '#start', title: t.title || '', icon: t.icon || '', top: t.top || 0, id: ++WT.seq }));
+    const a = WT.tabs[Math.min(saved.active || 0, WT.tabs.length - 1)]; WT.active = a.id;
+    if (fromPrefs) history.replaceState(null, '', a.href); else if (location.hash) a.href = location.hash;   // reload: the URL is the truth
+  } else { WT.tabs = [{ id: ++WT.seq, href: location.hash, title: '', icon: '', top: 0 }]; WT.active = WT.seq; }
+  for (const m of ['pushState', 'replaceState']) { const o = history[m].bind(history); history[m] = (...a) => { o(...a); wtSoon(); }; }
+  addEventListener('hashchange', wtSoon); addEventListener('popstate', wtSoon);
+  wtRender();
+}
+function wtSoon() { clearTimeout(wtT); wtT = setTimeout(wtSync, 30); }
+function wtDescribe() {
+  if (/(^#|&)wiki=/.test(location.hash) && typeof WK !== 'undefined' && WK.page) return { title: `Wiki · ${WK.page.name}`, icon: '📖' };
+  if (S.detail) { const e = ENT(S.detail.entity); return { title: S.detail.row?.title || `${e.singular} #${S.detail.id}`, icon: e.icon }; }
+  if (S.start) return { title: 'Start', icon: '⌂' };
+  if (S.hist) return { title: 'History', icon: '↺' };
+  if (S.doc) return { title: S.doc.name, icon: '📄' };
+  if (S.review) { const p = zw.pages[S.page]; return { title: p?.title || '', icon: p?.icon || '' }; }
+  const e = ENT(S.entity), v = curView();
+  return e ? { title: v ? `${e.label} · ${v.name}` : e.label, icon: e.icon } : { title: M?.app?.name || '', icon: '' };
+}
+function wtSync() {
+  const t = WT.tabs.find(x => x.id === WT.active); if (!t) return;
+  t.href = location.hash || `#e=${S.entity}`;
+  Object.assign(t, wtDescribe());
+  wtSave(); wtRender();
+}
+function wtSave() {
+  const data = { tabs: WT.tabs.map(({ href, title, icon, top }) => ({ href, title, icon, top })), active: Math.max(0, WT.tabs.findIndex(x => x.id === WT.active)) };
+  try { sessionStorage.setItem('zw-worktabs', JSON.stringify(data)); } catch { /* private mode */ }
+  // per user: only a real tab set (≥ 2) is remembered — a one-tab user keeps today's start behaviour
+  const pref = data.tabs.length > 1 ? data : null;
+  if (S.recWin) return;   // record window: one hidden tab — never overwrite the remembered tab set
+  clearTimeout(WT.timer);
+  WT.timer = setTimeout(() => {
+    const s = JSON.stringify(pref); if (s === WT.sent) return; WT.sent = s;
+    ((M.me ||= {}).prefs ||= {}).worktabs = pref || undefined;
+    api('/api/prefs/worktabs', { method: 'PUT', body: pref }).catch(() => {});
+  }, 1000);
+}
+function wtScrollEl() { return S.detail ? $('#detail .db') : $('#view .tbl, #view .scroll'); }
+function wtActivate(id) {
+  if (id === WT.active) return;
+  const cur = WT.tabs.find(x => x.id === WT.active), sc = wtScrollEl();
+  if (cur && sc) cur.top = sc.scrollTop;
+  const t = WT.tabs.find(x => x.id === id); if (!t) return;
+  WT.active = id; wtSave(); wtRender();
+  if (location.hash !== t.href) location.replace(t.href || '#start');
+  if (t.top) [250, 600, 1200].forEach(ms => setTimeout(() => { const el = WT.active === id && wtScrollEl(); if (el && el.scrollTop < t.top - 2) el.scrollTop = t.top; }, ms));
+}
+function wtAdd(href, title = '', activate = false) {
+  if (WT.tabs.length >= WT_MAX) { toast(`Höchstens ${WT_MAX} Tabs pro Fenster`, 'warn'); return; }
+  const q = new URLSearchParams(href.slice(1)), e = ENT(q.get('re') || q.get('e'));
+  const start = href === '#start', doc = q.has('doc'), wiki = q.has('wiki');
+  const t = { id: ++WT.seq, href, title: title || (start ? 'Start' : doc ? 'Dokument' : wiki ? 'Wiki' : e?.label || 'Tab'), icon: start ? '⌂' : doc ? '📄' : wiki ? '📖' : e?.icon || '', top: 0 };
+  let at = WT.tabs.findIndex(x => x.id === WT.active) + 1;   // after the opener; repeated opens keep their order
+  if (WT.insFrom === WT.active) { const j = WT.tabs.findIndex(x => x.id === WT.insAfter); if (j >= 0) at = j + 1; }
+  WT.tabs.splice(at, 0, t); WT.insFrom = WT.active; WT.insAfter = t.id;
+  if (activate) wtActivate(t.id); else { wtSave(); wtRender(); }
+}
+function wtNew() { wtAdd(startSlots().length ? '#start' : `#e=${S.entity}`, '', true); }
+function wtClose(id) {
+  if (WT.tabs.length < 2) return;
+  const i = WT.tabs.findIndex(x => x.id === id); if (i < 0) return;
+  WT.tabs.splice(i, 1);
+  if (id === WT.active) { const n = WT.tabs[Math.min(i, WT.tabs.length - 1)]; WT.active = null; wtActivate(n.id); }
+  else { wtSave(); wtRender(); }
+}
+function wtStep(d) { const i = WT.tabs.findIndex(x => x.id === WT.active), n = WT.tabs.length; wtActivate(WT.tabs[(i + d + n) % n].id); }
+function wtJump(k) { const t = k === 9 ? WT.tabs[WT.tabs.length - 1] : WT.tabs[k - 1]; if (t) wtActivate(t.id); }
+function wtMove(from, to) {
+  const i = WT.tabs.findIndex(x => x.id === from), j = WT.tabs.findIndex(x => x.id === to); if (i < 0 || j < 0 || i === j) return;
+  const [t] = WT.tabs.splice(i, 1); WT.tabs.splice(j, 0, t); wtSave(); wtRender();
+}
+function wtRender() {
+  const s = $('#wtabs'); if (!s) return;
+  s.hidden = WT.tabs.length < 2; s.innerHTML = '';
+  document.body.classList.toggle('has-wt', !s.hidden);
+  if (s.hidden) return;
+  requestAnimationFrame(() => document.body.style.setProperty('--wt-h', s.offsetHeight + 'px'));
+  for (const t of WT.tabs) {
+    const el = h('div', { class: `wt ${t.id === WT.active ? 'on' : ''}`, draggable: 'true', title: t.title,
+      onclick: ev => { if (!ev.target.closest('.x')) wtActivate(t.id); },
+      onauxclick: ev => { if (ev.button === 1) { ev.preventDefault(); wtClose(t.id); } } },
+      h('span', { class: 'ic' }, t.icon || ''), h('span', { class: 'nm' }, t.title || '…'),
+      h('button', { class: 'x', title: 'Tab schließen' + (TAURI ? ` (${MOD}+W)` : ''), onclick: ev => { ev.stopPropagation(); wtClose(t.id); } }, '✕'));
+    labelDrag(el, () => { wtDrag = t.id; });
+    el.addEventListener('dragend', () => { wtDrag = null; $$('#wtabs .dropat').forEach(x => x.classList.remove('dropat')); });
+    el.addEventListener('dragenter', e => { if (wtDrag != null) e.preventDefault(); });
+    el.addEventListener('dragover', e => { if (wtDrag != null && wtDrag !== t.id) { e.preventDefault(); el.classList.add('dropat'); } });
+    el.addEventListener('dragleave', () => el.classList.remove('dropat'));
+    el.addEventListener('drop', e => { e.preventDefault(); el.classList.remove('dropat'); const from = wtDrag; wtDrag = null; if (from != null) wtMove(from, t.id); });
+    s.append(el);
+  }
+  s.append(h('div', { class: 'wplus', title: 'Neuer Tab' + (TAURI ? ` (${MOD}+T)` : ''), onclick: wtNew }, '+'));
+}
+
+document.addEventListener('click', e => {
+  const c = e.target.closest('.chip.rel');
+  if (c) { e.stopPropagation(); openDetail(c.dataset.e, +c.dataset.id, false, wtLabel(c), { chain: !!c.closest('#detail') }); }   // a chip inside the detail extends the record chain (ADR 0015)
+}, true);
+
+/* ── boot ────────────────────────────────────────────────────────────── */
+async function boot() {
+  const bootHash = location.hash;   // the page dispatch below may rewrite it (#wiki= opens on top, ADR 0014)
+  const bootTrail = history.state?.trail;   // reload: the record chain (ADR 0015) — renderTabs may push a fresh entry before the detail opens
+  M = await api('/api/meta');
+  // module scripts (/modules.js) come after this file: wait until every script ran before the first render
+  if (document.readyState === 'loading') await new Promise(r => document.addEventListener('DOMContentLoaded', r, { once: true }));
+  if (!ENT(S.entity)) S.entity = ENT(M.app?.home) ? M.app.home : M.entities[0].key;
+  /* Record window (0.11.4): a fresh window opened FOR a record (`&wt=new` + row=, openIn 'window') shows only the
+     detail — body.record-window hides #app (sidebar, top bar, work tabs). Read from bootHash: wtInit strips the flag. */
+  if (/&wt=new$/.test(bootHash) && /(^#|&)row=\d+/.test(bootHash)) { S.recWin = { shown: false }; document.body.classList.add('record-window'); }
+  wtInit();
+  if (!S.recWin) renderSide();
+  const v = new URLSearchParams(location.hash.slice(1));
+  if (v.get('e') && ENT(v.get('e'))) S.entity = v.get('e');
+  const pg = pageOf(location.hash);
+  if (S.recWin) { /* no page under the record: no table load, no sidebar */ }
+  else if (pg === 'history') showHistory();
+  else if (zw.pages[pg]) zw.pages[pg].show();
+  else if (v.get('doc')) showDoc();
+  else if (pg === 'start' || (!v.get('e') && startSlots().length)) showStart();
+  else selectEntity(S.entity, v.get('v') ? +v.get('v') : null);
+  if (v.get('row')) openDetailPanel(v.get('re') || S.entity, +v.get('row'), false, { trail: bootTrail });   // boot (incl. a new window's own row) stays panel
+  if (v.get('wiki')) zw.wiki?.fromHash(bootHash);
+  sse();
+  keys(); xrayKeys();
+  $('#menu').addEventListener('click', () => $('#side').classList.toggle('open'));
+  $('#gear').addEventListener('click', e => viewSettings(e.currentTarget));
+  $('#wikib')?.addEventListener('click', () => zw.wiki?.open(null));
+  $('#peekbg').addEventListener('click', leaveDetail);
+  new ResizeObserver(() => requestAnimationFrame(fitTabs)).observe($('#top'));
+  addEventListener('hashchange', () => {
+    const q = new URLSearchParams(location.hash.slice(1));
+    if (q.get('wiki')) return;   // the Wiki overlay (wiki.js) — the page under it stays
+    if (q.get('doc')) { showDoc(); return; }
+    const pg = pageOf(location.hash);
+    if (pg) {
+      if (pg === 'start' && !S.start) showStart();
+      else if (pg === 'history' && !S.hist) showHistory();
+      else if (zw.pages[pg] && !(S.review && !S.start && !S.hist && !S.doc && S.page === pg)) zw.pages[pg].show();
+      const r = +q.get('row');
+      if (r && q.get('re') && (!S.detail || S.detail.id !== r)) openDetailPanel(q.get('re'), r);   // hash navigation renders in place
+      else if (!r && S.detail) closeDetail();
+      return;
+    }
+    const e = q.get('e'), vid = +q.get('v') || null;
+    if (!S.recWin && e && ENT(e) && (e !== S.entity || (vid && vid !== S.viewId) || S.review)) { S.review = false; dirty = false; selectEntity(e, vid); }
+    const row = +q.get('row');
+    if (row && (!S.detail || S.detail.id !== row)) openDetailPanel(q.get('re') || S.entity, row);   // hash navigation renders in place
+    else if (!row && S.detail) { if (S.recWin) closeRecWin(); else closeDetail(); }
+  });
+  $('#filepick').addEventListener('change', e => { if (S.detail) upload(S.detail.entity, S.detail.id, e.target.files); e.target.value = ''; });
+}
+
+function renderSide() {
+  const side = $('#side');
+  side.innerHTML = '';
+  side.append(h('div', { class: 'brand' }, `${M.app?.name || ''}`, h('span', { class: 'ver' }, `v${M.app_version || ''}`),
+    h('button', { class: 'btn sm pull', title: `Neu laden – neue Version holen (${MOD}+R)`, 'aria-label': 'Neu laden', onclick: () => location.reload() }, '⤓')));
+  paintBusy();
+  if (startSlots().length) side.append(h('div', { class: `nav home ${S.start ? 'on' : ''}`, 'data-href': '#start', 'data-title': 'Start', onclick: () => { showStart(); $('#side').classList.remove('open'); } }, h('span', { class: 'ico', html: HOME_SVG }), 'Start'));
+  const pins = sideSlots().map(sl => [sl, slotTarget(sl)]).filter(x => x[1]);
+  pins.forEach(([sl, t]) => side.append(h('div', { class: `nav pin ${S.start ? '' : sl.kind === 'view' && S.viewId === sl.id && !S.review ? 'on' : ''}`, 'data-href': t.href, 'data-title': t.title, title: t.sub, onclick: () => { S.start = false; t.go(); $('#side').classList.remove('open'); } }, h('span', {}, t.icon), h('span', { class: 'pnm' }, t.title))));
+  if (pins.length) side.append(h('div', { class: 'sep' }));
+  const main = (M.app?.nav || []).filter(k => ENT(k));
+  const rest = M.entities.map(e => e.key).filter(k => !main.includes(k));
+  const nav = k => { const e = ENT(k); return h('div', { class: `nav ${S.entity === k && !S.review ? 'on' : ''}`, 'data-href': `#e=${k}`, 'data-title': e.label, onclick: () => { S.review = false; selectEntity(k); $('#side').classList.remove('open'); } }, h('span', {}, e.icon), e.label); };
+  main.forEach(k => side.append(nav(k)));
+  side.append(h('div', { class: 'sep' }));
+  rest.forEach(k => side.append(nav(k)));
+  side.append(h('div', { class: 'sep' }));
+  zwHook('side').forEach(el => side.append(el));
+  side.append(h('div', { class: `nav xr-only ${S.hist ? 'on' : ''}`, 'data-href': '#history', 'data-title': 'History', onclick: () => { showHistory(); $('#side').classList.remove('open'); } }, '↺', 'History'));
+  side.append(h('div', { class: 'nav', onclick: () => openQS() }, '⌕', 'Suchen', h('span', { class: 'n' }, `${MOD} O`)));
+  side.append(h('div', { class: 'foot' },
+    h('div', {}, `Angemeldet: ${M.user}`),
+    ...zwHook('foot'),
+    h('div', { class: 'fsz', title: 'Schriftgröße' }, 'Schrift',
+      ...['s', 'm', 'l'].map(k => h('button', { class: `btn sm${(localStorage.getItem('zw-fs') || 'l') === k ? ' on' : ''}`, 'data-fs': k, title: FS[k], onclick: () => setFontSize(k) }, k.toUpperCase()))),
+    h('div', { style: 'display:flex;gap:6px' },
+      h('button', { class: 'btn sm', onclick: () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; localStorage.setItem('zw-theme', t); } }, 'Hell/Dunkel'),
+      h('button', { class: 'btn sm', onclick: async () => { await api('/api/logout', { body: {} }); location.href = '/login'; } }, 'Abmelden'))));
+}
+
+/* ── views ───────────────────────────────────────────────────────────── */
+/* An entity's views: the viewer's private ones first (owner set, "Nur für mich", ADR 0010, tinted background),
+   then the shared ones — positions are dense per scope, so the scopes never mix and a drag never crosses them.
+   The shared order is the same for every user. */
+const viewsOf = ek => M.views.filter(v => v.entity === ek).sort((a, b) => !!b.owner - !!a.owner || a.position - b.position || a.id - b.id);
+/** Alt-View marker of a view's scope (tabs, N weitere ▾, ⚙ → Alle Ansichten). */
+const scopeTag = v => h('span', { class: `xr-only xr-key xr-scope ${v.owner ? 'priv' : ''}` }, v.owner ? 'nur für mich' : 'geteilt');
+const sameScope = (a, b) => !!a?.owner === !!b?.owner;
+const sharedCount = ek => viewsOf(ek).filter(v => !v.owner).length;
+function selectEntity(ek, viewId) {
+  S.entity = ek; localStorage.setItem('zw-entity', ek); S.start = false; S.hist = false; S.doc = null;
+  S.sel.clear(); S.trash = false; S.search = '';
+  const vs = viewsOf(ek);
+  const remembered = +localStorage.getItem(`zw-view-${ek}`);
+  const v = vs.find(v => v.id === viewId) || vs.find(v => v.id === remembered) || vs.find(v => !v.owner) || vs[0];
+  S.viewId = v?.id ?? null;
+  S.cfg = structuredClone(v?.config || {});
+  S.vtype = v?.type || 'table';
+  dirty = false; S.collapsed.clear();
+  if (openPop) closePop();
+  if (S.detail || $('#detail').classList.contains('open')) closeDetail();
+  renderSide(); renderTabs(); renderBar(); load();
+}
+function curView() { return M.views.find(v => v.id === S.viewId); }
+const VICON = { table: '▦', gallery: '▣', board: '▥', list: '☰', chart: '▤' };
+function renderTabs() {
+  const e = ENT(S.entity);
+  $('#title').textContent = `${e.icon} ${e.label}`; renderCrumbs();
+  $('#gear').hidden = false;
+  const tabs = $('#tabs'); tabs.innerHTML = '';
+  for (const v of viewsOf(S.entity)) {
+    const t = h('div', { class: `tab ${v.id === S.viewId ? 'on' : ''} ${v.owner ? 'priv' : ''}`, 'data-id': v.id, 'data-href': `#e=${S.entity}&v=${v.id}`, 'data-title': `${ENT(S.entity).label} · ${v.name}`, draggable: 'true', title: (v.note || v.name) + (v.owner ? ' · Nur für mich' : ''), onclick: () => selectEntity(S.entity, v.id), ondblclick: () => editView(v), oncontextmenu: e => { e.preventDefault(); editView(v); } },
+      h('span', { class: 'ty' }, VICON[v.type] || '▦'), h('span', { class: 'nm' }, v.name), scopeTag(v));
+    // drag a tab onto another to move it there (index in a JS variable — WebKitGTK ignores custom dataTransfer types)
+    labelDrag(t, () => { dragView = v.id; });
+    t.addEventListener('dragend', () => { dragView = null; $$('#tabs .tab.dropat').forEach(x => x.classList.remove('dropat')); });
+    t.addEventListener('dragenter', e => { if (dragView != null) e.preventDefault(); });
+    t.addEventListener('dragover', e => { if (dragView != null && dragView !== v.id && sameScope(M.views.find(x => x.id === dragView), v)) { e.preventDefault(); t.classList.add('dropat'); } });
+    t.addEventListener('dragleave', () => t.classList.remove('dropat'));
+    t.addEventListener('drop', e => { e.preventDefault(); t.classList.remove('dropat'); const from = dragView; dragView = null; if (from != null) moveView(from, v.id); });
+    tabs.append(t);
+  }
+  tabs.append(h('div', { class: 'tab more', title: 'Weitere Ansichten', onclick: e => moreTabsPop(e.currentTarget) }));
+  tabs.append(h('div', { class: 'tab plus', title: 'Neue Ansicht', onclick: newView }, '+'));
+  fitTabs();
+  const want = `e=${S.entity}&v=${S.viewId ?? ''}`;
+  if (location.hash.slice(1) !== want) location.hash = want;
+}
+/** Show as many tabs as fit; the rest go behind "N weitere ▾". The active tab is always shown. */
+function fitTabs() {
+  const tabs = $('#tabs'); const more = $('.tab.more', tabs), plus = $('.tab.plus', tabs);
+  if (!more || S.review) return;
+  const all = $$('.tab[data-id]', tabs);
+  all.forEach(t => { t.hidden = false; t.style.maxWidth = ''; });
+  more.hidden = false; more.textContent = `${all.length} weitere ▾`;
+  const avail = tabs.clientWidth, GAP = 2;
+  const w = all.map(t => t.offsetWidth + GAP);
+  const on = all.findIndex(t => t.classList.contains('on'));
+  let shown = new Set(all.keys()); let compact = false;
+  if (w.reduce((a, b) => a + b, 0) + plus.offsetWidth > avail) {
+    let room = avail - plus.offsetWidth - more.offsetWidth - 2 * GAP;
+    // phone width: "N weitere ▾" leaves too little for the active tab → short label "+N ▾"
+    if (room < 120) { compact = true; more.textContent = `+${all.length} ▾`; room = avail - plus.offsetWidth - more.offsetWidth - 2 * GAP; }
+    shown = new Set(); let used = 0;
+    if (on >= 0) { shown.add(on); used += w[on]; if (w[on] > room) { all[on].style.maxWidth = Math.max(40, room - GAP) + 'px'; used = room; } }
+    for (let i = 0; i < all.length; i++) { if (i === on) continue; if (used + w[i] > room) break; shown.add(i); used += w[i]; }
+  }
+  all.forEach((t, i) => { t.hidden = !shown.has(i); });
+  const n = all.length - shown.size;
+  more.hidden = n === 0; more.textContent = compact ? `+${n} ▾` : `${n} weitere ▾`;
+  more.title = `${n} weitere Ansichten`;
+}
+/** The views behind "N weitere ▾": click opens; drag (⋮⋮) onto another row or onto a visible tab moves it
+ *  (same scope only); ✕ deletes (one undo step). */
+function moreTabsPop(anchor) {
+  if (openPop?.dataset.kind === 'more') { closePop(); return; }
+  const build = p => {
+    p.innerHTML = '';
+    const hiddenIds = new Set($$('#tabs .tab[data-id][hidden]').map(t => +t.dataset.id));
+    p.append(h('div', { class: 'h' }, 'Weitere Ansichten'));
+    for (const v of viewsOf(S.entity).filter(v => hiddenIds.has(v.id))) {
+      const row = h('div', { class: `colrow vrow ${v.owner ? 'priv' : ''}`, draggable: 'true', 'data-id': v.id, oncontextmenu: e => { e.preventDefault(); closePop(); editView(v); }, title: (v.note || v.name) + (v.owner ? ' · Nur für mich' : '') },
+        h('span', { class: 'grip muted' }, '⋮⋮'), h('span', { class: 'muted' }, VICON[v.type] || '▦'),
+        h('span', { class: 'grow vlink', onclick: () => { closePop(); selectEntity(S.entity, v.id); } }, v.name), scopeTag(v),
+        v.owner || sharedCount(S.entity) > 1 ? h('button', { class: 'btn sm danger', title: 'Ansicht löschen', onclick: ev => { ev.stopPropagation(); closePop(); deleteView(v); } }, '✕') : null);
+      labelDrag(row, () => { dragView = v.id; });
+      row.addEventListener('dragend', () => { dragView = null; $$('.dropat').forEach(x => x.classList.remove('dropat')); });
+      row.addEventListener('dragenter', e => { if (dragView != null) e.preventDefault(); });
+      row.addEventListener('dragover', e => { if (dragView != null && dragView !== v.id && sameScope(M.views.find(x => x.id === dragView), v)) { e.preventDefault(); row.classList.add('dropat'); } });
+      row.addEventListener('dragleave', () => row.classList.remove('dropat'));
+      row.addEventListener('drop', e => { e.preventDefault(); const from = dragView; dragView = null; if (from != null) moveView(from, v.id); });
+      p.append(row);
+    }
+  };
+  const p = pop(anchor, build);
+  p.dataset.kind = 'more'; p._redraw = () => build(p);   // a reorder redraws the open list instead of closing it
+}
+let dragView = null;
+/* Drag guard (0.10.15), for EVERY drag in zwerk (tabs, view lists, columns, properties, images, Start cards) and the
+   column resize: WebKitGTK delivers a click (and sometimes a mousedown) right after the drop / mouseup — it opened
+   the dropped-on view and closed the dropdown. For 350 ms after any dragend / resize end those are swallowed. */
+let dragEndAt = 0;
+const justDragged = () => Date.now() - dragEndAt < 350;
+document.addEventListener('dragend', () => { dragEndAt = Date.now(); }, true);
+document.addEventListener('drop', () => { dragEndAt = Date.now(); }, true);
+document.addEventListener('click', e => { if (justDragged()) { e.stopPropagation(); e.preventDefault(); } }, true);
+/* Text drags (view tabs, ⚙ view list) in WebKitGTK, same fixes as the product-image reorder (0.9.8/0.9.10):
+   a drag without dataTransfer data never delivers 'drop', and the default drag picture is oversized. So:
+   setData('text/plain', '') + effectAllowed 'move', and a small pill picture pre-rendered on hover
+   (dragstart cannot wait for an image to decode) passed to setDragImage. */
+function labelDragIcon(el) {
+  if (el._dragIcon) return;
+  const r = el.getBoundingClientRect(); if (!r.width) return;
+  const cs = getComputedStyle(el), root = getComputedStyle(document.documentElement);
+  const text = (el.querySelector('.vlink, .nm') || el).textContent.trim();
+  // canvas at CSS size, no devicePixelRatio scaling: WebKitGTK draws the drag picture at its intrinsic pixel size
+  // times the screen scale, so a dpr-sized canvas came out 2× (or more) too large on a scaled screen (0.10.6).
+  const w = Math.min(200, Math.ceil(r.width)), hgt = Math.ceil(Math.min(r.height, 28));
+  const c = document.createElement('canvas'); c.width = w; c.height = hgt;
+  const g = c.getContext('2d');
+  g.fillStyle = root.getPropertyValue('--raised').trim() || '#222'; g.fillRect(0, 0, w, hgt);
+  g.strokeStyle = root.getPropertyValue('--line-strong').trim() || '#888'; g.strokeRect(0.5, 0.5, w - 1, hgt - 1);
+  g.fillStyle = root.getPropertyValue('--ink').trim() || '#eee'; g.font = cs.font; g.textBaseline = 'middle';
+  g.fillText(text, 8, hgt / 2, w - 16);
+  const ic = new Image(); ic.width = w; ic.height = hgt; ic.src = c.toDataURL('image/png'); el._dragIcon = ic;
+}
+function labelDrag(el, onStart) {
+  el.addEventListener('mouseenter', () => labelDragIcon(el));
+  el.addEventListener('dragstart', e => {
+    if (e.target !== el) return;
+    e.dataTransfer.setData('text/plain', ''); e.dataTransfer.effectAllowed = 'move';
+    const ic = el._dragIcon, r = el.getBoundingClientRect();
+    if (ic?.complete && ic.naturalWidth) e.dataTransfer.setDragImage(ic, Math.min(e.clientX - r.left, ic.width - 4), Math.min(e.clientY - r.top, ic.height - 4));
+    onStart(e);
+  });
+}
+/** Send the entity's full view order (ids) in one call; the SSE 'views' event redraws every open tab. */
+async function orderViews(ids) {
+  const vs = viewsOf(S.entity);
+  ids.forEach((id, i) => { const v = vs.find(x => x.id === id); if (v) v.position = i; });   // optimistic
+  renderTabs(); if (openPop?.dataset.kind === 'vs' && vsPage === 'views') drawVS(openPop); openPop?._redraw?.();
+  const r = await api('/api/views/order', { method: 'PUT', body: { entity: S.entity, ids } }).catch(fail);
+  if (r?.batch) pushUndo(r.batch, 'Ansichten umsortiert');
+}
+/** Move view `from` to the place of view `to`. */
+function moveView(from, to) {
+  const vs = viewsOf(S.entity); if (!sameScope(vs.find(v => v.id === from), vs.find(v => v.id === to))) return;
+  const ids = vs.map(v => v.id);
+  const i = ids.indexOf(from), j = ids.indexOf(to); if (i < 0 || j < 0 || i === j) return;
+  ids.splice(j, 0, ...ids.splice(i, 1)); orderViews(ids);
+}
+function openMode() { const m = S.cfg?.open_in; return ['side', 'center', 'full'].includes(m) ? m : 'full'; }   // 0.11.13: default full page
+/** In-app text prompt (Promise<string|null>). Replaces window.prompt(): suppressed browser dialogs and the
+ *  desktop WebView return null at once, so "+ Neues Produkt" / "+ Neuer Kunde" silently did nothing (0.10.39). */
+function askText(title, value = '', ok = 'Anlegen') {
+  return new Promise(res => {
+    const prev = document.activeElement;
+    const inp = h('input', { class: 'inp', value, style: 'width:100%' });
+    const done = v => { document.removeEventListener('keydown', k, true); bg.remove(); prev?.focus?.(); res(v); };
+    const go = () => { const n = inp.value.trim(); if (n) done(n); };
+    const bg = h('div', { class: 'ask-bg', onclick: e => { if (e.target === bg) done(null); } },
+      h('div', { class: 'ask', role: 'dialog', 'aria-modal': 'true' },
+        h('div', { class: 'ask-msg' }, title), inp,
+        h('div', { class: 'ask-btns' }, h('button', { class: 'btn', onclick: () => done(null) }, 'Abbrechen'), h('button', { class: 'btn primary', onclick: go }, ok))));
+    const k = e => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); done(null); }
+      else if (e.key === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); go(); }
+    };
+    document.addEventListener('keydown', k, true);
+    document.body.append(bg); inp.focus(); inp.select();
+  });
+}
+/** Name + "Nur für mich" dialog for a new view → {name, private} or null. Shared stays the default. */
+function askView(title, name, priv = false) {
+  return new Promise(res => {
+    const prev = document.activeElement;
+    const inp = h('input', { class: 'inp', value: name, style: 'width:100%' });
+    const ck = h('input', { type: 'checkbox', class: 'check', checked: priv });
+    const done = v => { document.removeEventListener('keydown', k, true); bg.remove(); prev?.focus?.(); res(v); };
+    const ok = () => { const n = inp.value.trim(); if (n) done({ name: n, private: ck.checked }); };
+    const bg = h('div', { class: 'ask-bg', onclick: e => { if (e.target === bg) done(null); } },
+      h('div', { class: 'ask', role: 'dialog', 'aria-modal': 'true' },
+        h('div', { class: 'ask-msg' }, title), inp,
+        h('label', { class: 'ask-ck', title: 'Nur du siehst diese Ansicht als Tab; ohne Haken sehen sie alle.' }, ck, 'Nur für mich'),
+        h('div', { class: 'ask-btns' }, h('button', { class: 'btn', onclick: () => done(null) }, 'Abbrechen'), h('button', { class: 'btn primary', onclick: ok }, 'Anlegen'))));
+    const k = e => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); done(null); }
+      else if (e.key === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); ok(); }
+    };
+    document.addEventListener('keydown', k, true);
+    document.body.append(bg); inp.focus(); inp.select();
+  });
+}
+async function newView() {
+  const a = await askView('Neue Ansicht', 'Neue Ansicht'); if (!a) return;
+  const r = await api('/api/views', { body: { entity: S.entity, name: a.name, private: a.private, type: S.vtype, config: S.cfg } }).catch(fail);
+  if (!r) return;
+  M = await api('/api/meta'); selectEntity(S.entity, r.id);
+}
+/** Double-click or right-click on a view tab (or a row of the „weitere“ list): rename, or delete (0.10.45).
+ *  „Löschen“ only when deletable (own private view, or not the last shared one) — deleteView confirms + undo. */
+function editView(v) {
+  const prev = document.activeElement;
+  const inp = h('input', { class: 'inp', value: v.name, style: 'width:100%' });
+  const done = () => { document.removeEventListener('keydown', k, true); bg.remove(); prev?.focus?.(); };
+  const save = async () => {
+    const name = inp.value.trim(); if (!name) return;
+    done(); if (name === v.name) return;
+    const r = await api(`/api/views/${v.id}`, { method: 'PUT', body: { name } }).catch(fail); if (!r) return;
+    v.name = name; renderTabs();
+  };
+  const canDel = v.owner || sharedCount(S.entity) > 1;
+  const bg = h('div', { class: 'ask-bg', onclick: e => { if (e.target === bg) done(); } },
+    h('div', { class: 'ask', role: 'dialog', 'aria-modal': 'true' },
+      h('div', { class: 'ask-msg' }, 'Ansicht bearbeiten'), inp,
+      h('div', { class: 'ask-btns', style: 'margin-top:14px' },
+        canDel ? h('button', { class: 'btn danger', style: 'margin-right:auto', title: 'Ansicht löschen', onclick: () => { done(); deleteView(v); } }, 'Löschen') : null,
+        h('button', { class: 'btn', onclick: done }, 'Abbrechen'),
+        h('button', { class: 'btn primary', onclick: save }, 'Speichern'))));
+  const k = e => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); done(); }
+    else if (e.key === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); save(); }
+  };
+  document.addEventListener('keydown', k, true);
+  document.body.append(bg); inp.focus(); inp.select();
+}
+let dirty = false;
+/** Every view change saves itself (debounced, `vsSave` in views.js) — header sort, toolbar filter/sort, column
+ *  drag/resize, footer aggregates and the ⚙ panel alike (0.10.11). „Ansicht speichern“ only shows while a save
+ *  is pending or failed. `msg` = optional toast once saved (direct table edits, so the save is visible). */
+function autoSave(msg) {
+  dirty = true; if (msg) autoSave.msg = msg;
+  clearTimeout(vsApply.t); vsApply.t = setTimeout(vsSave, 400);
+}
+function changed() { renderBar(); load(); autoSave(); }
+async function saveView() {
+  const v = curView(); if (!v) return;
+  await api(`/api/views/${v.id}`, { method: 'PUT', body: { config: S.cfg, type: S.vtype } }).then(() => { v.config = structuredClone(S.cfg); v.type = S.vtype; dirty = false; renderBar(); renderTabs(); toast('Ansicht gespeichert'); }).catch(fail);
+}
+
+function renderBar() {
+  const bar = $('#bar'); bar.innerHTML = '';
+  const cfg = S.cfg;
+  const nF = countFilters(cfg.filter);
+  const si = h('input', { class: 'inp', placeholder: 'Suche', value: S.search, style: 'width:170px', oninput: e => { S.search = e.target.value; clearTimeout(si.t); si.t = setTimeout(load, 120); } });
+  bar.append(...nn([
+    si,
+    h('button', { class: `btn ${nF ? 'on' : ''}`, onclick: e => filterPop(e.currentTarget) }, `Filter${nF ? ' · ' + nF : ''}`),
+    h('button', { class: `btn ${cfg.sorts?.length ? 'on' : ''}`, onclick: e => sortPop(e.currentTarget) }, `Sortierung${cfg.sorts?.length ? ' · ' + cfg.sorts.length : ''}`),
+    dirty ? h('button', { class: 'btn primary', onclick: saveView }, 'Ansicht speichern') : null,
+    dirty ? h('button', { class: 'btn', onclick: () => { dirty = false; selectEntity(S.entity, S.viewId); } }, 'Verwerfen') : null,
+    h('div', { class: 'grow' }),
+    h('span', { class: 'info', id: 'info' }),
+    h('button', { class: `btn ${S.trash ? 'on' : ''}`, title: 'Papierkorb', onclick: () => { S.trash = !S.trash; S.sel.clear(); load(); renderBar(); } }, '🗑'),
+    h('button', { class: 'btn primary', onclick: newRow }, `+ ${NEW_LABEL[S.entity] || 'Neu'}`),
+  ]));
+  if (curView()?.note) bar.append(h('span', { class: 'info', title: curView().note }, 'ⓘ Import'));
+}
+function countFilters(f) { if (!f) return 0; if (f.items) return f.items.reduce((a, x) => a + countFilters(x), 0); return 1; }
+/** Can a row with option `name` in `field` pass the view filter? Only AND-linked is / is-not conditions on that
+ *  field rule an option out, so empty columns / groups the filter itself excludes stay hidden. */
+function filterAllows(f, field, name) {
+  if (!f) return true;
+  if (f.items) return f.op === 'or' && f.items.length > 1 ? true : f.items.every(x => filterAllows(x, field, name));
+  if (f.field !== field || !Array.isArray(f.value)) return true;
+  if (f.cmp === 'is_any') return !f.value.length || f.value.includes(name);
+  if (f.cmp === 'is_none') return !f.value.includes(name);
+  return true;
+}
+
+/* ── loading ─────────────────────────────────────────────────────────── */
+let loadSeq = 0;
+async function load(keepScroll = false) {
+  if (S.review || S.recWin) return;   // record window: no table under the detail
+  const seq = ++loadSeq;
+  const extra = S.search.trim() ? { field: '_search', cmp: '', value: S.search.trim() } : null;
+  const t0 = performance.now();
+  const veilT = setTimeout(() => { if (seq === loadSeq && !$('#view > .zw-veil')) $('#view').append(h('div', { class: 'zw-veil' }, loader('lg'))); }, keepScroll ? 400 : 120);
+  let d;
+  try { d = await api('/api/query', { body: { entity: S.entity, config: { ...S.cfg }, extra, trash: S.trash } }); }
+  catch (e) { clearTimeout(veilT); if (seq === loadSeq) $('#view > .zw-veil')?.remove(); fail(e); return; }
+  clearTimeout(veilT);
+  if (seq !== loadSeq) return;
+  S.data = d; XR.cache.clear();
+  const scroller = $('#view .tbl, #view .scroll');
+  const st = keepScroll && scroller ? [scroller.scrollTop, scroller.scrollLeft] : null;
+  render();
+  if (st) { const s2 = $('#view .tbl, #view .scroll'); if (s2) { s2.scrollTop = st[0]; s2.scrollLeft = st[1]; s2.dispatchEvent(new Event('scroll')); } }
+  const ms = performance.now() - t0;
+  $('#info') && ($('#info').textContent = `${d.rows.length} Zeilen · ${d.ms.toFixed(1)} ms Server · ${ms.toFixed(0)} ms gesamt${S.trash ? ' · Papierkorb' : ''}`);
+  renderSel();
+}
+function render() {
+  const v = $('#view'); v.innerHTML = '';
+  if (!S.data.rows.length) { v.append(h('div', { class: 'empty-state' }, S.trash ? 'Papierkorb ist leer.' : 'Keine Einträge.')); return; }
+  renderLayout(v, S);
+}
+/** Draw view context V ({entity, cfg, vtype, data, sel, collapsed, search, trash, ro?}) into host in its own layout.
+ *  The open view passes S; a Start inline widget passes its own read-only context (`ro`: no edits, sorting,
+ *  resizing, column/card drags or selection — those write the open view). */
+function renderLayout(host, V) {
+  ({ table: renderTable, gallery: renderGallery, list: renderList, board: renderBoard, chart: renderTable }[V.vtype] || renderTable)(host, V);
+}
+const colIdx = (k, V = S) => V.data.fields.indexOf(k);
+const valOf = (row, k, V = S) => row.c[colIdx(k, V)];
+function visibleCols(V = S) {
+  const e = ENT(V.entity);
+  const keys = V.cfg.columns?.length ? V.cfg.columns.map(c => c.field) : V.data.fields.filter(k => FLD(V.entity, k)?.kind !== 'image');
+  return keys.map(k => e.fields.find(f => f.key === k)).filter(f => f && f.kind !== 'image');
+}
+function width(f, V = S) { const c = V.cfg.columns?.find(c => c.field === f.key); return c?.width || ({ title: 280, text: 200, money: 135, number: 90, auto_id: 90, checkbox: 70, date: 110, created: 120, edited: 120, multi: 190, relation: 200, select: 140, status: 150 }[f.kind] || 160); }
+function aggLabel(f, val, V = S) {
+  const a = V.cfg.aggs?.[f.key]; if (val == null || !a) return '';
+  const n = { sum: 'Summe', count: 'Anzahl', avg: 'Ø', min: 'Min', max: 'Max', count_empty: 'Leer', count_not_empty: 'Gefüllt', percent_empty: '% leer', percent_not_empty: '% gefüllt', checked: 'Angehakt', percent_checked: '% angehakt', date_range: 'Zeitraum' }[a] || a;
+  let v = val;
+  if (a === 'date_range') v = `${fmtDate(val[0])} – ${fmtDate(val[1])}`;
+  else if (a.startsWith('percent')) v = nf.format(val) + ' %';
+  else if (['sum', 'avg', 'min', 'max'].includes(a) && f.kind === 'money') v = eur.format(val);
+  else v = nf.format(val);
+  return `${n} ${v}`;
+}
+function groupLabel(key, sub = false, V = S) {
+  const g = sub ? V.cfg.sub_group : V.cfg.group; const f = FLD(V.entity, g.field);
+  if (key == null || key === '') return h('span', { class: 'muted' }, `Ohne ${f.label}`);
+  if (['date', 'created', 'edited'].includes(f.kind)) {
+    const [y, m] = String(key).split('-');
+    if (g.by === 'year') return y;
+    if (!m) return key;
+    return new Date(+y, +m - 1, 1).toLocaleDateString('de-DE', { month: 'long', year: 'numeric' }) + (String(key).length > 7 ? ' ' + fmtDate(key) : '');
+  }
+  if (f.kind === 'relation') { const row = V.data.rows.find(r => (sub ? r.s : r.g) === key); const rv = row && valOf(row, f.key, V); return rv?.[0]?.t || '#' + key; }
+  if (f.kind === 'checkbox') return key ? '✓ ' + f.label : '✗ ' + f.label;
+  if (['select', 'status'].includes(f.kind)) return chip(V.entity, f.key, key);
+  return String(key);
+}
+
+/* ── table (virtualised) ─────────────────────────────────────────────── */
+const TH_W = 64;   // thumbnail column width (table view)
+// mark the row whose page is open (side/center peek leaves the table visible)
+function markActive() { document.querySelectorAll('.tbl .r.act').forEach(x => x.classList.remove('act')); if (S.detail && S.detail.entity === S.entity) document.querySelectorAll(`.tbl .r[data-id="${S.detail.id}"]`).forEach(x => x.classList.add('act')); }
+function renderTable(host, V = S) {
+  const cols = visibleCols(V);
+  const ek = V.entity; const e = ENT(ek);
+  const hasThumb = colIdx('cover', V) >= 0;
+  const frozenN = Math.max(0, V.cfg.frozen ?? 1);
+  const wrapCol = f => !!V.cfg.wrap || (V.cfg.wrap_cols || []).includes(f.key);
+  const wrap = cols.some(wrapCol);  // any wrapped column → variable row height, no virtualisation
+  const tbl = h('div', { class: `tbl ${wrap ? 'wrap' : ''}`, 'data-ent': ek });
+  const grid = h('div', { class: 'grid' });
+  const totalW = 34 + (hasThumb ? TH_W : 0) + cols.reduce((a, f) => a + width(f, V), 0);
+  grid.style.width = totalW + 'px';
+  // frozen offsets
+  const lefts = []; let x = 34 + (hasThumb ? TH_W : 0);
+  cols.forEach((f, i) => { lefts[i] = x; x += width(f, V); });
+  const fz = (i) => i < frozenN ? ` frozen" style="left:${lefts[i]}px;width:${width(cols[i], V)}px` : `" style="width:${width(cols[i], V)}px`;
+  // header
+  const hd = h('div', { class: 'hd', style: `width:${totalW}px` });
+  hd.append(V.ro ? h('div', { class: 'c ck frozen', style: 'left:0' }) : h('div', { class: 'c ck frozen', style: 'left:0', onclick: ev => { if (ev.target === ev.currentTarget) ev.currentTarget.querySelector('input')?.click(); } }, h('input', { type: 'checkbox', class: 'check', onchange: ev => { if (ev.target.checked) V.data.rows.forEach(r => V.sel.add(r.id)); else V.sel.clear(); renderRows(true); renderSel(); } })));
+  if (hasThumb) hd.append(h('div', { class: 'c th frozen', style: `left:34px;width:${TH_W}px` }));
+  cols.forEach((f, i) => {
+    const s = V.cfg.sorts?.find(s => s.field === f.key);
+    const c = h('div', { class: `c ${NUMK.has(f.kind) ? 'num' : ''} ${i < frozenN ? 'frozen' : ''}`, draggable: V.ro ? null : 'true', 'data-f': f.key, style: `width:${width(f, V)}px;${i < frozenN ? `left:${lefts[i]}px` : ''}`, title: V.ro ? null : 'Klick: sortieren · Ziehen: Spalte verschieben', onclick: ev => { if (V.ro || ev.target.classList.contains('rs')) return; headerSort(f.key); } },
+      h('span', { class: 'nm' }, FL(f)), s ? (s.dir === 'desc' ? ' ↓' : ' ↑') : '', h('span', { class: 'xr-only xr-key' }, f.key), V.ro ? null : h('div', { class: 'rs', onmousedown: ev => resizeCol(ev, f) }));
+    if (V.ro) { hd.append(c); return; }
+    // drag a header onto another column to move it there (saved automatically, like a resize)
+    labelDrag(c, ev => { if (colResizing) { ev.preventDefault(); return; } dragCol = f.key; });
+    c.addEventListener('dragend', () => { dragCol = null; $$('.tbl .hd .c.dropat').forEach(x => x.classList.remove('dropat')); });
+    c.addEventListener('dragenter', ev => { if (dragCol) ev.preventDefault(); });
+    c.addEventListener('dragover', ev => { if (dragCol && dragCol !== f.key) { ev.preventDefault(); c.classList.add('dropat'); } });
+    c.addEventListener('dragleave', () => c.classList.remove('dropat'));
+    c.addEventListener('drop', ev => { ev.preventDefault(); c.classList.remove('dropat'); const from = dragCol; dragCol = null; if (from) moveCol(from, f.key); });
+    hd.append(c);
+  });
+  // footer aggs
+  const ft = h('div', { class: 'ft', style: `width:${totalW}px` });
+  ft.append(h('div', { class: 'c ck frozen', style: 'left:0' }));
+  if (hasThumb) ft.append(h('div', { class: 'c th frozen', style: `left:34px;width:${TH_W}px` }));
+  cols.forEach((f, i) => ft.append(h('div', { class: `c ${NUMK.has(f.kind) ? 'num' : ''} ${i < frozenN ? 'frozen' : ''}`, style: `width:${width(f, V)}px;cursor:pointer;${i < frozenN ? `left:${lefts[i]}px` : ''}`, title: V.ro ? null : 'Summe/Anzahl wählen', onclick: ev => { if (!V.ro) aggPop(ev.currentTarget, f); } }, aggLabel(f, V.data.aggs[f.key], V) || h('span', { style: 'opacity:.35' }, 'Σ'))));
+  // flatten rows + group headers
+  const items = [];
+  if (V.cfg.group) {
+    for (const t of groupTree(V)) {
+      items.push({ g: t.g, gk: t.gk, lvl: 0 });
+      if (V.collapsed.has(t.gk)) continue;
+      if (t.subs) for (const s of t.subs) {
+        items.push({ g: s.g, gk: s.gk, lvl: 1 });
+        if (!V.collapsed.has(s.gk)) s.rows.forEach(r => items.push({ r }));
+      } else t.rows.forEach(r => items.push({ r }));
+    }
+  } else V.data.rows.forEach(r => items.push({ r }));
+  const RH = parseInt(getComputedStyle(document.documentElement).getPropertyValue('--row-h')) || 44;   // keep in sync with app.css --row-h (shrinks at Schriftgröße M/S)
+  const body = h('div', { style: `position:relative;height:${wrap ? 'auto' : items.length * RH + 'px'}` });
+  grid.append(hd, body, ft); tbl.append(grid); host.append(tbl);
+
+  function rowEl(it, idx) {
+    if (it.g) {
+      const g = it.g;
+      const aggs = cols.map(f => aggLabel(f, g.aggs?.[f.key], V)).filter(Boolean).join(' · ');
+      return h('div', { class: `gh ${it.lvl ? 'sub' : ''}`, style: `${wrap ? '' : `top:${idx * RH}px;`}width:${totalW}px`, onclick: () => { V.collapsed.has(it.gk) ? V.collapsed.delete(it.gk) : V.collapsed.add(it.gk); host.innerHTML = ''; renderTable(host, V); } },
+        V.collapsed.has(it.gk) ? '▸' : '▾', groupLabel(g.key, it.lvl === 1, V), h('span', { class: 'ga' }, aggs || `${g.count}`));
+    }
+    const r = it.r;
+    const el = h('div', { class: `r ${V.sel.has(r.id) ? 'sel' : ''} ${S.detail?.entity === ek && S.detail?.id === r.id ? 'act' : ''} ${r.col ? 'o-' + r.col + ' tint' : ''}`, style: `${wrap ? '' : `top:${idx * RH}px;`}width:${totalW}px`, 'data-id': r.id });
+    el.append(V.ro ? h('div', { class: 'c ck frozen', style: 'left:0' }) : h('div', { class: 'c ck frozen', style: 'left:0', onclick: ev => { if (ev.target === ev.currentTarget) toggleSel(r.id, ev.shiftKey); } }, h('input', { type: 'checkbox', class: 'check', checked: V.sel.has(r.id), onclick: ev => { ev.stopPropagation(); toggleSel(r.id, ev.shiftKey); } })));
+    if (hasThumb) { const tv = valOf(r, 'cover', V); el.append(h('div', { class: 'c th frozen', 'data-f': 'cover', style: `left:34px;width:${TH_W}px` }, tv ? h('img', { src: thumb(tv), loading: 'lazy', alt: '', title: 'Bild ansehen', onclick: ev => { ev.stopPropagation(); thumbLightbox(ek, r.id, tv); } }) : null)); }
+    cols.forEach((f, i) => {
+      const v = valOf(r, f.key, V);
+      const isTitle = f.key === e.title_field;
+      const opens = isTitle || f.kind === 'auto_id';   // AD-/OR- number opens the page too
+      const cls = `c ${NUMK.has(f.kind) ? 'num' : ''} ${i < frozenN ? 'frozen' : ''} ${isTitle ? 'title' : ''} ${opens && !isTitle ? 'open' : ''} ${f.editable && !isTitle ? 'ed' : ''} ${wrapCol(f) ? 'w' : ''}`;
+      const c = h('div', { class: cls, 'data-f': f.key, 'data-href': opens ? addrOf(ek, r.id) : null, style: `width:${width(f, V)}px;${i < frozenN ? `left:${lefts[i]}px` : ''}` });
+      if (FLASH.size && flashed(ek, r.id, f.key)) c.classList.add('zw-flash');
+      const node = isTitle ? (v || r.t || h('span', { class: 'muted' }, 'Ohne Titel')) : renderVal(ek, f, v);
+      if (node != null) c.append(...[node].flat());
+      if (opens) c.addEventListener('click', ev => { if (ev.target.closest('.chip.rel')) return; openDetail(ek, r.id); });
+      else if (f.editable && !V.trash && !V.ro) c.addEventListener('click', ev => { if (ev.target.closest('.chip.rel,a')) return; editCell(c, ek, r, f); });
+      el.append(c);
+    });
+    return el;
+  }
+  let drawn = [-1, -1];
+  function renderRows(force) {
+    if (wrap) { if (force || drawn[0] === -1) { body.innerHTML = ''; items.forEach((it, i) => body.append(rowEl(it, i))); drawn = [0, items.length]; if (XR.on && !V.ro) xrayPaint(); } return; }
+    const top = Math.max(0, tbl.scrollTop - 32); const vh = tbl.clientHeight || 800;
+    const a = Math.max(0, Math.floor(top / RH) - 15), b = Math.min(items.length, Math.ceil((top + vh) / RH) + 15);
+    if (!force && a === drawn[0] && b === drawn[1]) return;
+    drawn = [a, b];
+    const frag = document.createDocumentFragment();
+    for (let i = a; i < b; i++) frag.append(rowEl(items[i], i));
+    body.replaceChildren(frag);
+    if (XR.on && !V.ro) xrayPaint();
+  }
+  tbl.addEventListener('scroll', () => requestAnimationFrame(() => renderRows(false)), { passive: true });
+  host._rerender = () => renderRows(true);
+  renderRows(true);
+}
+function headerSort(k) {
+  const s = S.cfg.sorts || (S.cfg.sorts = []);
+  const cur = s.find(x => x.field === k);
+  if (!cur) S.cfg.sorts = [{ field: k, dir: 'asc' }];
+  else if (cur.dir === 'asc') cur.dir = 'desc';
+  else S.cfg.sorts = s.filter(x => x !== cur);
+  changed();
+}
+let dragCol = null, colResizing = false;
+/** Move column `from` to the place of column `to` in the view config; saved automatically. */
+function moveCol(from, to) {
+  if (!S.cfg.columns?.length) S.cfg.columns = visibleCols(V).map(c => ({ field: c.key }));
+  const cs = S.cfg.columns; const i = cs.findIndex(c => c.field === from), j = cs.findIndex(c => c.field === to);
+  if (i < 0 || j < 0 || i === j) return;
+  cs.splice(j, 0, ...cs.splice(i, 1));
+  render(); autoSave('Spaltenreihenfolge gespeichert'); renderBar();
+}
+function resizeCol(ev, f) {
+  ev.preventDefault(); ev.stopPropagation(); colResizing = true;
+  const x0 = ev.clientX, w0 = width(f, V);
+  const move = e => { setW(f, Math.max(50, w0 + e.clientX - x0)); };
+  const up = () => { colResizing = false; dragEndAt = Date.now(); document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up); render(); autoSave('Spaltenbreite gespeichert'); renderBar(); };
+  document.addEventListener('mousemove', move); document.addEventListener('mouseup', up);
+}
+function setW(f, w) {
+  if (!S.cfg.columns?.length) S.cfg.columns = visibleCols(V).map(c => ({ field: c.key }));
+  const c = S.cfg.columns.find(c => c.field === f.key); if (c) c.width = Math.round(w);
+  $$(`.tbl .c`).forEach(() => {}); // live resize is cheap enough via full render on mouseup
+}
+
+/* ── gallery / list / board ──────────────────────────────────────────── */
+/** Card preview: legacy views (no `preview` key) show the cover when the entity has one. */
+function previewMode(ek, V = S) { const p = V.cfg.preview; return ['none', 'cover', 'content'].includes(p) ? p : (V.cfg.cover || FLD(ek, 'cover')) ? 'cover' : 'none'; }
+function cardEl(ek, r, cols, opts = {}, V = S) {
+  const c = h('div', { class: `card ${V.sel.has(r.id) ? 'sel' : ''} ${r.col ? 'o-' + r.col + ' tint' : ''}`, 'data-id': r.id, 'data-href': addrOf(ek, r.id), 'data-title': r.t || '', draggable: opts.drag ? 'true' : null, onclick: ev => { if (ev.target.closest('.ck,.chip.rel')) return; openDetail(ek, r.id); } });
+  if (!V.ro) c.append(h('input', { type: 'checkbox', class: 'check ck', checked: V.sel.has(r.id), onclick: ev => { ev.stopPropagation(); toggleSel(r.id, ev.shiftKey); } }));
+  const pm = previewMode(ek, V); const w = V.cfg.card_size === 'large' ? 640 : 160 * 2;
+  if (pm === 'cover') { const cov = valOf(r, V.cfg.cover || 'cover', V); c.append(h('div', { class: `cov ${V.cfg.fit_image !== false ? 'fit' : ''}` }, cov ? h('img', { src: thumb(cov, w), loading: 'lazy', alt: '' }) : ENT(ek).icon)); }
+  else if (pm === 'content') {
+    const img = /!\[[^\]]*\]\(\/f\/([^)\s?]+)/.exec(r.x || '')?.[1];
+    const txt = (r.x || '').replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/[#>*_`]/g, '').trim();
+    c.append(h('div', { class: `cov ${V.cfg.fit_image !== false ? 'fit' : ''} ${img ? '' : 'txt'}` }, img ? h('img', { src: thumb(img, w), loading: 'lazy', alt: '' }) : txt ? h('div', { class: 'ctext' }, txt.slice(0, 300)) : ''));
+  }
+  const bd = h('div', { class: 'bd' }, h('div', { class: 'tt' }, r.t || 'Ohne Titel'));
+  for (const f of cols) {
+    if (f.key === ENT(ek).title_field) continue;
+    const node = renderVal(ek, f, valOf(r, f.key, V)); if (node == null) continue;
+    bd.append(h('div', { class: 'pv' }, ...[node].flat()));
+  }
+  c.append(bd);
+  return c;
+}
+const gkey = k => JSON.stringify(k ?? null);
+/** Group options for select/status/checkbox fields (for "show empty groups" and the hide list). */
+function groupOptionKeys(g, V = S) {
+  const f = g && FLD(V.entity, g.field); if (!f) return [];
+  if (['select', 'status'].includes(f.kind)) { const o = OPTS(V.entity, f.key).map(o => o.name); return g.dir === 'desc' ? o.reverse() : o; }
+  if (f.kind === 'checkbox') return g.dir === 'desc' ? [1, 0] : [0, 1];
+  return [];
+}
+/** Groups (and sub-groups) of the loaded rows, with hidden groups removed and, when
+ *  `show_empty_groups` is set, empty option groups added. Sub-groups exist only with `sub_group`. */
+function groupTree(V = S) {
+  const hid = new Set((V.cfg.hidden_groups || []).map(gkey)), hidS = new Set((V.cfg.hidden_sub_groups || []).map(gkey));
+  let i = 0; let out = V.data.groups.map(g => {
+    const rows = V.data.rows.slice(i, i + g.count); const base = i; i += g.count;
+    const gk = gkey(g.key); const t = { g, gk, rows };
+    if (V.cfg.sub_group) {
+      let j = base; t.subs = (g.subs || []).map(s => { const rs = V.data.rows.slice(j, j + s.count); j += s.count; return { g: s, gk: gk + '/' + gkey(s.key), rows: rs, k: gkey(s.key) }; }).filter(s => !hidS.has(s.k));
+    }
+    return t;
+  });
+  if (V.cfg.show_empty_groups && !V.search.trim()) {
+    const have = new Set(out.map(t => t.gk));
+    const opts = groupOptionKeys(V.cfg.group, V).filter(k => !have.has(gkey(k)) && !hid.has(gkey(k)) && (typeof k !== 'string' || filterAllows(V.cfg.filter, V.cfg.group.field, k)));
+    if (opts.length) {
+      const all = groupOptionKeys(V.cfg.group, V); const pos = k => { const p = all.findIndex(x => gkey(x) === k); return p < 0 ? 1e9 : p; };
+      out = [...out, ...opts.map(k => ({ g: { key: k, count: 0, aggs: {} }, gk: gkey(k), rows: [], subs: V.cfg.sub_group ? [] : undefined }))].sort((a, b) => pos(a.gk) - pos(b.gk));
+    }
+  }
+  return out.filter(t => !hid.has(t.gk));
+}
+function groupsOf(V = S) {
+  if (!V.cfg.group) return [{ g: null, rows: V.data.rows }];
+  return groupTree(V);
+}
+/** Collapsible group header for gallery/list (level 0 = group, 1 = sub-group). */
+function gheadEl(t, lvl, rerender, V = S) {
+  const shut = V.collapsed.has(t.gk);
+  return h('div', { class: `ghead ${lvl ? 'sub' : ''}`, onclick: () => { shut ? V.collapsed.delete(t.gk) : V.collapsed.add(t.gk); rerender(); } }, h('span', { class: 'tw' }, shut ? '▸' : '▾'), groupLabel(t.g.key, lvl === 1, V), h('span', { class: 'ga' }, t.g.count));
+}
+/** Walk groups → sub-groups → row blocks, calling block(rows) for every visible leaf. */
+function eachBlock(sc, block, rerender, V = S) {
+  if (!V.cfg.group) { block(V.data.rows); return; }
+  for (const t of groupTree(V)) {
+    sc.append(gheadEl(t, 0, rerender, V)); if (V.collapsed.has(t.gk)) continue;
+    if (t.subs) for (const s of t.subs) { sc.append(gheadEl(s, 1, rerender, V)); if (!V.collapsed.has(s.gk)) block(s.rows); }
+    else block(t.rows);
+  }
+}
+function renderGallery(host, V = S) {
+  const sc = h('div', { class: 'scroll' }); const cols = visibleCols(V);
+  const rerender = () => { const top = sc.scrollTop; host.innerHTML = ''; renderGallery(host, V); $('.scroll', host).scrollTop = top; };
+  eachBlock(sc, rows => {
+    const gal = h('div', { class: `gal ${V.cfg.card_size || 'medium'}` });
+    let n = 0; const LIMIT = 300;
+    const more = () => { const frag = document.createDocumentFragment(); rows.slice(n, n + LIMIT).forEach(r => frag.append(cardEl(V.entity, r, cols, {}, V))); gal.append(frag); n += LIMIT; if (n < rows.length) gal.append(h('button', { class: 'btn', onclick: e => { e.target.remove(); more(); } }, `Weitere ${rows.length - n} laden`)); };
+    more(); sc.append(gal);
+  }, rerender, V);
+  host.append(sc);
+}
+function renderList(host, V = S) {
+  const sc = h('div', { class: 'scroll list' }); const cols = visibleCols(V).slice(0, 6);
+  const rerender = () => { const top = sc.scrollTop; host.innerHTML = ''; renderList(host, V); $('.scroll', host).scrollTop = top; };
+  eachBlock(sc, rows => {
+    for (const r of rows) {
+      const cov = valOf(r, 'cover', V);
+      const pv = h('div', { class: 'pv' }); cols.forEach(f => { if (f.key === ENT(V.entity).title_field) return; const n = renderVal(V.entity, f, valOf(r, f.key, V)); if (n != null) pv.append(...[n].flat()); });
+      sc.append(h('div', { class: `li ${r.col ? 'o-' + r.col + ' tint' : ''}`, 'data-id': r.id, 'data-href': addrOf(V.entity, r.id), 'data-title': r.t || '', onclick: () => openDetail(V.entity, r.id) }, colIdx('cover', V) >= 0 ? (cov ? h('img', { src: thumb(cov), loading: 'lazy', alt: '' }) : h('div', { class: 'ph' })) : null, h('div', { class: 'tt' }, r.t || 'Ohne Titel'), pv));
+    }
+  }, rerender, V);
+  host.append(sc);
+}
+let dragBoardCol = null;   // gkey of the board column being dragged
+/** Move board column `from` to the place of column `to` (both gkeys); the full order goes to the view's board_order. */
+function moveBoardCol(names, from, to) {
+  const all = [...names];
+  for (const n of [null, ...OPTS(S.entity, S.cfg.board_by).map(o => o.name)]) if (!all.some(x => gkey(x) === gkey(n))) all.push(n);
+  const i = all.findIndex(n => gkey(n) === from), j = all.findIndex(n => gkey(n) === to);
+  if (i < 0 || j < 0 || i === j) return;
+  all.splice(j, 0, ...all.splice(i, 1));
+  S.cfg.board_order = all;
+  render(); autoSave('Spaltenreihenfolge gespeichert'); renderBar();
+}
+function renderBoard(host, V = S) {
+  const ek = V.entity; const by = V.cfg.board_by; const f = FLD(ek, by);
+  if (!f) { host.append(h('div', { class: 'empty-state' }, 'Board braucht ein Auswahl- oder Status-Feld.')); return; }
+  const sc = h('div', { class: 'scroll' }); const cols = visibleCols(V);
+  const opts = OPTS(ek, by).map(o => o.name);
+  const hid = new Set((V.cfg.hidden_groups || []).map(gkey));
+  // empty columns show by default (Notion-like); ones the view filter rules out on this field stay hidden
+  const hideEmpty = V.cfg.board_hide_empty ?? false;
+  const colorOf = name => OPTS(ek, by).find(o => o.name === name)?.color || 'default';
+  const bucket = rows => { const b = new Map([[null, []], ...opts.map(o => [o, []])]); for (const r of rows) { const v = valOf(r, by, V) ?? null; (b.get(v) || b.set(v, []).get(v)).push(r); } return b; };
+  const names = [...bucket(V.data.rows)].filter(([name, rows]) => !(name === null && !rows.length) && !(!rows.length && (hideEmpty || V.search.trim() || !filterAllows(V.cfg.filter, by, name))) && !hid.has(gkey(name))).map(([n]) => n);
+  // the view's own column order (dragged headers, saved in board_order); unlisted values keep the option order after it
+  const ord = (V.cfg.board_order || []).map(gkey);
+  if (ord.length) { const at = n => { const i = ord.indexOf(gkey(n)); return i < 0 ? ord.length : i; }; names.sort((a, b) => at(a) - at(b)); }
+  // swimlanes = sub-group (rows arrive ordered by the sub-group key)
+  const lanes = [];
+  if (V.cfg.sub_group && FLD(ek, V.cfg.sub_group.field)) {
+    const hidS = new Set((V.cfg.hidden_sub_groups || []).map(gkey));
+    for (const r of V.data.rows) { const k = gkey(r.s); let l = lanes[lanes.length - 1]; if (!l || l.k !== k) lanes.push(l = { k, key: r.s ?? null, rows: [] }); l.rows.push(r); }
+    for (let i = lanes.length - 1; i >= 0; i--) if (hidS.has(lanes[i].k)) lanes.splice(i, 1);
+  } else lanes.push({ k: null, rows: V.data.rows });
+  const rerender = () => { const top = sc.scrollTop; host.innerHTML = ''; renderBoard(host, V); $('.scroll', host).scrollTop = top; };
+  for (const lane of lanes) {
+    const lk = 'lane/' + lane.k;
+    if (lane.k !== null) { const shut = V.collapsed.has(lk); sc.append(h('div', { class: 'ghead lane', onclick: () => { shut ? V.collapsed.delete(lk) : V.collapsed.add(lk); rerender(); } }, h('span', { class: 'tw' }, shut ? '▸' : '▾'), groupLabel(lane.key, true, V), h('span', { class: 'ga' }, lane.rows.length))); if (shut) continue; }
+    const board = h('div', { class: `board ${V.cfg.card_size || 'medium'} ${lane.k !== null ? 'laned' : ''}` });
+    const b = bucket(lane.rows);
+    for (const name of names) {
+      const rows = b.get(name) || [];
+      const list = h('div', { class: 'cards' });
+      rows.slice(0, 200).forEach(r => list.append(cardEl(ek, r, cols, { drag: f.editable && !V.ro }, V)));
+      if (rows.length > 200) list.append(h('div', { class: 'muted' }, `+ ${rows.length - 200} weitere`));
+      const ch = h('div', { class: 'ch', draggable: V.ro ? null : 'true', title: V.ro ? null : 'Ziehen: Spalte verschieben' }, h('span', { class: 'nm' }, name ? chip(ek, by, name) : h('span', { class: 'muted' }, `Ohne ${f.label}`)), h('span', { class: 'n' }, rows.length));
+      const col = h('div', { class: `col ${V.cfg.color_groups && name ? 'o-' + colorOf(name) + ' tint' : ''}`, 'data-v': name ?? '' }, ch, list);
+      // drag a column header onto another column to move it there (saved in the view, like the table's column drag)
+      const me = gkey(name);
+      if (V.ro) { board.append(col); continue; }
+      labelDrag(ch, () => { dragBoardCol = me; });
+      ch.addEventListener('dragend', () => { dragBoardCol = null; $$('.board .col.dropat').forEach(x => x.classList.remove('dropat')); });
+      col.addEventListener('dragover', e => {
+        e.preventDefault();
+        if (dragBoardCol) { if (dragBoardCol !== me) col.classList.add('dropat'); } else col.classList.add('drop');
+      });
+      col.addEventListener('dragleave', e => { if (!col.contains(e.relatedTarget)) col.classList.remove('drop', 'dropat'); });
+      col.addEventListener('drop', async e => {
+        e.preventDefault(); col.classList.remove('drop', 'dropat');
+        if (dragBoardCol) { const from = dragBoardCol; dragBoardCol = null; moveBoardCol(names, from, me); return; }
+        const id = +e.dataTransfer.getData('text/zw-id'); const r = V.data.rows.find(r => r.id === id); if (!r) return;
+        await saveField(ek, r, by, name || null);
+      });
+      board.append(col);
+    }
+    if (V.ro) { sc.append(board); continue; }
+    board.addEventListener('dragstart', e => { const c = e.target.closest('.card'); if (c) e.dataTransfer.setData('text/zw-id', c.dataset.id); });
+    sc.append(board);
+  }
+  host.append(sc);
+}
+
+/* ── selection + bulk ────────────────────────────────────────────────── */
+let lastSel = null;
+function toggleSel(id, shift) {
+  if (shift && lastSel != null) {
+    const ids = S.data.rows.map(r => r.id); const a = ids.indexOf(lastSel), b = ids.indexOf(id);
+    ids.slice(Math.min(a, b), Math.max(a, b) + 1).forEach(i => S.sel.add(i));
+  } else S.sel.has(id) ? S.sel.delete(id) : S.sel.add(id);
+  lastSel = id;
+  $$('#view [data-id]').forEach(el => { const on = S.sel.has(+el.dataset.id); el.classList.toggle('sel', on); const cb = $('input.check', el); if (cb) cb.checked = on; });
+  renderSel();
+}
+function renderSel() {
+  const bar = $('#selbar'); const n = S.sel.size; bar.classList.toggle('on', n > 0); bar.innerHTML = ''; if (!n) return;
+  const ek = S.entity; const editable = ENT(ek).fields.filter(f => f.editable);
+  const fs = h('select', { class: 'inp' }, h('option', { value: '' }, 'Eigenschaft setzen…'), editable.map(f => h('option', { value: f.key }, FL(f))));
+  fs.addEventListener('change', () => { const f = FLD(ek, fs.value); if (f) bulkEdit(fs, f); fs.value = ''; });
+  bar.append(h('b', {}, `${n} ausgewählt`), fs,
+    ...actionButtons(ek, 'selection', { get ids() { return [...S.sel]; }, n, live: !S.trash, after: () => load(true) }),
+    S.trash ? h('button', { class: 'btn', onclick: () => trash(true) }, 'Wiederherstellen') : h('button', { class: 'btn danger', onclick: () => trash(false) }, 'In den Papierkorb'),
+    h('button', { class: 'btn', onclick: () => { S.sel.clear(); render(); renderSel(); } }, 'Auswahl aufheben'));
+}
+function bulkEdit(anchor, f) {
+  const fake = { id: 0, v: null, c: [] };
+  editor(anchor, S.entity, f, undefined, async val => {
+    const r = await api(`/api/bulk/${S.entity}`, { body: { ids: [...S.sel], changes: { [f.key]: val } } }).catch(fail);
+    if (r) { syncNewOptions(S.entity, f.key, val); pushUndo(r.batch, `${S.sel.size} × ${f.label} gesetzt`); load(true); }
+  }, fake);
+}
+async function trash(restore) {
+  const ids = [...S.sel];
+  if (!restore && !await ask(`${ids.length} Einträge in den Papierkorb?`, 'In den Papierkorb')) return;
+  const r = await api(`/api/trash/${S.entity}`, { body: { ids, restore } }).catch(fail);
+  if (r) { S.sel.clear(); pushUndo(r.batch, restore ? `${ids.length} wiederhergestellt` : `${ids.length} gelöscht`); load(true); }
+}
+
+/* ── editing ─────────────────────────────────────────────────────────── */
+function pushUndo(batch, label) {
+  if (!batch) return;
+  S.undo.push(batch); if (S.undo.length > 50) S.undo.shift();
+  toast(label, '', ['Rückgängig', () => doUndo(batch)]);
+}
+// An undo entry is a server batch id (core undo) or an async function (module-own undo, e.g. a Lab run delete).
+// After every undo 'zw:undone' fires, so open overlays (Image Lab) can repaint.
+async function doUndo(batch) {
+  batch = batch ?? S.undo.pop(); if (!batch) { toast('Nichts rückgängig zu machen'); return; }
+  S.undo = S.undo.filter(b => b !== batch);
+  if (typeof batch === 'function') {
+    try { await batch(); } catch (e) { fail(e); return; }
+    toast('Rückgängig gemacht');
+  } else {
+    const r = await api('/api/undo', { body: { batch } }).catch(fail);
+    if (!r) return;
+    toast(`Rückgängig gemacht (${r.undone})`); api('/api/meta').then(m2 => { M.options = m2.options; });
+  }
+  load(true); if (S.detail) openDetail(S.detail.entity, S.detail.id, true);
+  document.dispatchEvent(new CustomEvent('zw:undone'));
+}
+/** A save that typed a new select/multi value created that option on the server: refresh this tab's option
+ *  list so the new tag shows in every dropdown (other tabs get it via SSE). */
+function syncNewOptions(ek, key, val) {
+  const f = FLD(ek, key); if (!f || !['select', 'multi'].includes(f.kind) || val == null) return;
+  const have = new Set(OPTS(ek, key).map(o => o.name));
+  if ((Array.isArray(val) ? val : [val]).some(v => typeof v === 'string' && v.trim() && !have.has(v.trim())))
+    api('/api/meta').then(m2 => { M.options = m2.options; });
+}
+async function saveField(ek, row, key, val) {
+  try {
+    const r = await api(`/api/rows/${ek}/${row.id}`, { method: 'PATCH', body: { version: row.v, changes: { [key]: val } } });
+    row.v = r.version; syncNewOptions(ek, key, val); pushUndo(r.batch, `${FLD(ek, key)?.label || 'Notiz'} gespeichert`);
+    if (ek === S.entity) load(true);
+    if (S.detail && S.detail.entity === ek && S.detail.id === row.id) openDetail(ek, row.id, true);
+    return true;
+  } catch (e) { fail(e); if (e.status === 409) { load(true); if (S.detail) openDetail(S.detail.entity, S.detail.id, true); } return false; }
+}
+function editCell(cell, ek, row, f) {
+  const cur = valOf(row, f.key);
+  editor(cell, ek, f, cur, v => saveField(ek, row, f.key, v), row);
+}
+let openEditor = null;
+// A multi-select editor sets openEditor._commit: closing it any way but „Leeren“ saves the picked set (0.10.41).
+function closeEditor() { const c = openEditor?._commit; openEditor?.remove(); openEditor = null; c?.(); }
+document.addEventListener('mousedown', e => { if (justDragged()) return; if (openEditor && !openEditor.contains(e.target)) closeEditor(); popToggle = null; if (openPop && !openPop.dataset.sticky && !openPop.contains(e.target) && !e.target.closest('.pop,.cell-editor')) { if (openPop._anchor?.contains(e.target)) popToggle = openPop._anchor; closePop(); } });
+// A press on the button that opened the open popover closes it; swallow the click that follows so the button doesn't reopen it.
+let popToggle = null;
+document.addEventListener('click', e => { if (popToggle?.contains(e.target)) { e.stopPropagation(); e.preventDefault(); } popToggle = null; }, true);
+
+/** Generic value editor anchored at an element. commit(value) is called with the new value. */
+function editor(anchor, ek, f, cur, commit, row) {
+  closeEditor();
+  const box = h('div', { class: 'cell-editor' });
+  const rect = anchor.getBoundingClientRect();
+  box.style.left = Math.min(rect.left, innerWidth - 400) + 'px';
+  box.style.top = Math.min(rect.top, innerHeight - 340) + 'px';
+  box.style.minWidth = Math.max(240, rect.width) + 'px';
+  const done = v => { box._commit = null; closeEditor(); commit(v); };
+  const k = f.kind;
+  if (k === 'checkbox') { closeEditor(); commit(!cur); return; }
+  if (TEXTK.has(k) || NUMK.has(k) || k === 'date') {
+    const multiline = k === 'text';
+    const inp = multiline ? h('textarea', { class: 'inp' }) : h('input', { class: 'inp', type: k === 'date' ? 'date' : 'text', inputmode: NUMK.has(k) ? 'decimal' : null });
+    inp.value = cur == null ? '' : (k === 'date' ? String(cur).slice(0, 10) : NUMK.has(k) ? String(cur).replace('.', ',') : cur);
+    inp.addEventListener('keydown', e => {
+      if (e.key === 'Escape') closeEditor();
+      if (e.key === 'Enter' && (!multiline || e.ctrlKey || e.metaKey)) { e.preventDefault(); done(inp.value); }
+    });
+    box.append(inp, h('div', { class: 'row' }, h('button', { class: 'btn sm primary', onclick: () => done(inp.value) }, 'Speichern'), h('button', { class: 'btn sm', onclick: () => done(k === 'title' ? '' : null) }, 'Leeren'), multiline ? h('span', { class: 'muted', style: 'font-size:var(--fs-xs)' }, `${MOD}+Enter`) : null));
+    document.body.append(box); openEditor = box; inp.focus(); inp.select?.();
+    return;
+  }
+  if (['select', 'status', 'multi'].includes(k)) {
+    const multi = k === 'multi';
+    let sel = new Set(multi ? (cur || []) : (cur ? [cur] : []));
+    const inp = h('input', { class: 'inp', placeholder: k === 'status' ? 'Suchen…' : 'Suchen oder neu…' });
+    const list = h('div', { class: 'opts' });
+    let hl = 0;
+    // Multi: the current values as chips with ✕, so one can be removed without hunting for it in the list.
+    const chosen = multi ? h('div', { class: 'ms-chosen' }) : null;
+    const draw = () => {
+      if (chosen) {
+        chosen.innerHTML = '';
+        if (!sel.size) chosen.append(h('span', { class: 'muted', style: 'font-size:var(--fs-sm)' }, 'Nichts ausgewählt'));
+        [...sel].forEach(name => {
+          const c = chip(ek, f.key, name);
+          c.classList.add('ms-chip');
+          c.append(h('button', { class: 'ms-x', type: 'button', title: 'Entfernen', 'aria-label': `${name} entfernen`, onmousedown: e => e.preventDefault(), onclick: e => { e.stopPropagation(); sel.delete(name); draw(); inp.focus(); } }, '✕'));
+          chosen.append(c);
+        });
+      }
+      const q = inp.value.trim().toLowerCase();
+      const opts = OPTS(ek, f.key).filter(o => !q || o.name.toLowerCase().includes(q));
+      list.innerHTML = '';
+      if (q && k !== 'status' && !OPTS(ek, f.key).some(o => o.name.toLowerCase() === q)) opts.push({ name: inp.value.trim(), color: 'default', isNew: true });
+      opts.forEach((o, i) => list.append(h('div', { class: `opt ${i === hl ? 'hl' : ''}`, onclick: () => pick(o.name) }, multi ? h('input', { type: 'checkbox', class: 'check', checked: sel.has(o.name) }) : null, o.isNew ? `+ „${o.name}“ anlegen` : chip(ek, f.key, o.name),
+        // ✕ on every option = retire it (delete from the option list, strip it from all rows). Status options are
+        // workflow states, so they get none. Removing a value from this field only: the chips above / click the row.
+        // ⋯ = Notion's option menu: rename + colour (status: colour only).
+        !o.isNew ? h('button', { class: 'ms-x opt-x opt-edit', type: 'button', title: 'Option bearbeiten', 'aria-label': `Option ${o.name} bearbeiten`, onmousedown: e => e.preventDefault(), onclick: e => { e.stopPropagation(); editOpt(o, e.currentTarget); } }, '⋯') : null,
+        !o.isNew && k !== 'status' ? h('button', { class: 'ms-x opt-x', type: 'button', title: 'Option löschen', 'aria-label': `Option ${o.name} löschen`, onmousedown: e => e.preventDefault(), onclick: e => { e.stopPropagation(); retire(o.name); } }, '✕') : null)));
+      list._opts = opts;
+    };
+    const retire = async name => {
+      const url = `/api/options/${ek}/${f.key}/delete`;
+      const d = await api(url, { body: { name, dry: true } }).catch(fail); if (!d) return;
+      const where = d.rows ? `Sie wird aus ${d.rows} ${d.rows === 1 ? ENT(ek).singular : ENT(ek).label} entfernt.` : 'Sie wird nirgends verwendet.';
+      if (!await ask(`Option „${name}“ aus „${f.label}“ löschen?\n${where}`, 'Löschen')) { inp.focus(); return; }
+      const r = await api(url, { body: { name } }).catch(fail); if (!r) return;
+      const key = `${ek}.${f.key}`; M.options[key] = (M.options[key] || []).filter(o => o.name !== name);
+      // The open row carried it -> the server already stripped it and bumped the row version: close (saving now
+      // would conflict) and reload the detail. Otherwise keep editing.
+      if (sel.has(name)) { box._commit = null; closeEditor(); if (S.detail) openDetail(S.detail.entity, S.detail.id, true); } else { draw(); inp.focus(); }
+      if (r.batch) pushUndo(r.batch, `Option „${name}“ gelöscht (${r.rows})`); else toast(`Option „${name}“ gelöscht`);
+      if (ek === S.entity) load(true);
+    };
+    // Option menu (like Notion): name field + colour list. Rename rewrites every row carrying it and the saved
+    // views (server, one undo step); colour applies at once. The menu replaces the option list until closed.
+    const editOpt = (o, anchor) => {
+      const src = f.options_from ? f.options_from : [ek, f.key];
+      const url = `/api/options/${src[0]}/${src[1]}/edit`;
+      const name = h('input', { class: 'inp', value: o.name, disabled: k === 'status' || !!f.options_from });
+      let color = o.color || 'default';
+      const save = async (body, close) => {
+        const r = await api(url, { body: { name: o.name, ...body } }).catch(fail); if (!r) return false;
+        const m2 = await api('/api/meta').catch(() => null); if (m2) M.options = m2.options;
+        if (body.new_name) {
+          const nn = body.new_name;
+          if (sel.has(o.name)) { sel.delete(o.name); sel.add(nn); }
+          if (r.batch) pushUndo(r.batch, `Option „${o.name}“ → „${nn}“ (${r.rows})`); else toast(`Option umbenannt: „${nn}“`);
+          o = { ...o, name: nn };
+          // the open row carried it -> its version moved on the server: close and reload instead of saving stale
+          if (r.rows && S.detail) { box._commit = null; closeEditor(); openDetail(S.detail.entity, S.detail.id, true); if ((src[0]) === S.entity) load(true); return true; }
+          if (src[0] === S.entity) load(true);
+        } else if (src[0] === S.entity) load(true);
+        if (close) back();
+        return true;
+      };
+      const rename = () => { const nn = name.value.trim(); if (!nn || nn === o.name) return back(); save({ new_name: nn }, true); };
+      name.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); rename(); } if (e.key === 'Escape') { e.stopPropagation(); back(); } });
+      const colors = h('div', { class: 'opt-colors' });
+      const drawColors = () => { colors.innerHTML = ''; NCOLORS.forEach(([c, l]) => colors.append(h('div', { class: `opt ${c === color ? 'hl' : ''}`, onclick: async () => { if (await save({ color: c })) { color = c; drawColors(); } } }, h('span', { class: `chip o-${c}`, style: 'width:14px;height:14px;padding:0' }), l, c === color ? h('span', { style: 'margin-left:auto' }, '✓') : null))); };
+      drawColors();
+      const menu = h('div', { class: 'opt-menu' },
+        h('div', { class: 'rowf' }, h('button', { class: 'btn sm', onclick: () => back() }, '←'), h('b', {}, 'Option bearbeiten')),
+        name, k === 'status' ? h('div', { class: 'muted small' }, 'Status-Optionen: nur Farbe') : null,
+        h('div', { class: 'muted small', style: 'margin-top:6px' }, 'Farbe'), colors,
+        h('div', { class: 'row' }, k !== 'status' && !f.options_from ? h('button', { class: 'btn sm primary', onclick: rename }, 'Umbenennen') : null,
+          k !== 'status' ? h('button', { class: 'btn sm', onclick: () => { back(); retire(o.name); } }, 'Löschen') : null));
+      const back = () => { menu.remove(); [...box.children].forEach(c => c.style.display = ''); draw(); inp.focus(); };
+      [...box.children].forEach(c => c.style.display = 'none');
+      box.append(menu); name.focus(); name.select();
+    };
+    const pick = name => { if (!multi) return done(sel.has(name) ? null : name); sel.has(name) ? sel.delete(name) : sel.add(name); inp.value = ''; draw(); };
+    inp.addEventListener('input', () => { hl = 0; draw(); });
+    inp.addEventListener('keydown', e => {
+      if (e.key === 'Escape') { if (multi) done([...sel]); else closeEditor(); }
+      if (e.key === 'ArrowDown') { hl = Math.min(hl + 1, list._opts.length - 1); draw(); e.preventDefault(); }
+      if (e.key === 'ArrowUp') { hl = Math.max(hl - 1, 0); draw(); e.preventDefault(); }
+      if (e.key === 'Enter') { const o = list._opts[hl]; if (o) pick(o.name); else if (multi) done([...sel]); e.preventDefault(); }
+    });
+    if (chosen) box.append(chosen);
+    box.append(inp, list, h('div', { class: 'row' }, h('button', { class: 'btn sm', onclick: () => done(multi ? [] : null) }, 'Leeren')));
+    // Multi: no „Übernehmen“ button — clicking outside (or Esc/Enter) saves; unchanged picks save nothing.
+    const orig = JSON.stringify([...sel].sort());
+    if (multi) box._commit = () => { if (JSON.stringify([...sel].sort()) !== orig) commit([...sel]); };
+    document.body.append(box); openEditor = box; draw(); inp.focus();
+    return;
+  }
+  if (k === 'relation') {
+    const many = f.rel.many;
+    let cur2 = (cur || []).map(r => ({ id: r.id, t: r.t }));
+    const chosen = h('div', {});
+    const inp = h('input', { class: 'inp', placeholder: `${ENT(f.rel.target).singular} suchen…` });
+    const list = h('div', { class: 'opts' });
+    const drawChosen = () => { chosen.innerHTML = ''; cur2.forEach(r => chosen.append(h('span', { class: 'chip', style: 'cursor:pointer', title: 'Entfernen', onclick: () => { if (!many) return done(null); cur2 = cur2.filter(x => x.id !== r.id); drawChosen(); } }, r.t || '#' + r.id, ' ✕'))); };   // single: ✕ = remove + save (no Übernehmen there)
+    let tmr;
+    const search = async () => {
+      const res = await api(`/api/candidates/${f.rel.target}?q=${encodeURIComponent(inp.value)}`);
+      list.innerHTML = '';
+      const take = r => { if (many) { if (!cur2.some(x => x.id === r.id)) cur2.push(r); drawChosen(); } else done(r.id); };
+      res.forEach(r => list.append(h('div', { class: 'opt', onclick: () => take(r) }, r.cover ? h('img', { src: thumb(r.cover), alt: '' }) : null, r.t || '#' + r.id)));
+      // "+ Neuer Kunde „…"": create the target row on the fly (title = the typed text) and link it
+      const te = ENT(f.rel.target), name = inp.value.trim();
+      if (FLD(f.rel.target, te.title_field)?.editable) list.append(h('div', { class: 'opt opt-new', onclick: async () => {
+        const nm = name || await askText(`${te.singular} – Name`); if (!nm) return;
+        const c = await api(`/api/rows/${f.rel.target}`, { body: { values: { [te.title_field]: nm } } }).catch(fail); if (!c) return;
+        pushUndo(c.batch, `${te.singular} angelegt`); take({ id: c.id, t: nm });
+      } }, `+ ${NEW_LABEL[f.rel.target] || 'Neu'}${name ? ` „${name}“` : ''}`));
+    };
+    inp.addEventListener('input', () => { clearTimeout(tmr); tmr = setTimeout(search, 150); });
+    inp.addEventListener('keydown', e => { if (e.key === 'Escape') closeEditor(); });
+    box.append(chosen, inp, list, h('div', { class: 'row' }, many ? h('button', { class: 'btn sm primary', onclick: () => done(cur2.map(r => r.id)) }, 'Übernehmen') : null, h('button', { class: 'btn sm', onclick: () => done(many ? [] : null) }, 'Leeren')));
+    document.body.append(box); openEditor = box; drawChosen(); search(); inp.focus();
+  }
+}
+
+async function newRow() {
+  const e = ENT(S.entity);
+  const values = {};
+  if (e.title_field && FLD(S.entity, e.title_field)?.editable) {
+    const name = await askText(`${e.singular} – Name`); if (name == null) return; values[e.title_field] = name;
+  }
+  const r = await api(`/api/rows/${S.entity}`, { body: { values } }).catch(fail);
+  if (r) { pushUndo(r.batch, `${e.singular} angelegt`); await load(true); openDetail(S.entity, r.id, false, ''); }   // plain click-open → desktop window; '' title = fresh row, no label yet
+}
+
+/* ── popovers: filter / sort / group / columns / aggs ────────────────── */
+let openPop = null;
+function closePop() { openPop?.remove(); openPop = null; }
+/** `sticky`: an outside click does NOT close it (running jobs, forms with typed input) — only its own
+ *  Close/Abbrechen button, Esc, or opening another popover. */
+function pop(anchor, build, sticky = false, at = null) {
+  closePop();
+  const p = h('div', { class: 'pop' }); if (sticky) p.dataset.sticky = '1'; build(p);
+  if (at) {   // at the pointer (context menu, ADR 0013): kept inside the viewport once its size is known
+    p.style.left = at.x + 'px'; p.style.top = at.y + 'px';
+    document.body.append(p);
+    p.style.left = Math.max(4, Math.min(at.x, innerWidth - p.offsetWidth - 4)) + 'px';
+    p.style.top = Math.max(4, Math.min(at.y, innerHeight - p.offsetHeight - 4)) + 'px';
+  } else {
+    const r = anchor.getBoundingClientRect();
+    p.style.left = Math.max(4, Math.min(r.left, innerWidth - 420)) + 'px';
+    p.style.top = (r.bottom + 4) + 'px';
+    document.body.append(p);
+  }
+  openPop = p; p._anchor = anchor; // a click on its own button toggles via the button, not this outside-click
+  return p;
+}
+const CMPS = {
+  text: [['contains', 'enthält'], ['not_contains', 'enthält nicht'], ['eq', 'ist'], ['starts', 'beginnt mit'], ['empty', 'ist leer'], ['not_empty', 'ist nicht leer']],
+  num: [['eq', '='], ['neq', '≠'], ['gt', '>'], ['gte', '≥'], ['lt', '<'], ['lte', '≤'], ['empty', 'ist leer'], ['not_empty', 'ist nicht leer']],
+  sel: [['is_any', 'ist'], ['is_none', 'ist nicht'], ['group_is', 'Gruppe ist'], ['empty', 'ist leer'], ['not_empty', 'ist nicht leer']],
+  multi: [['has_any', 'enthält'], ['has_none', 'enthält nicht'], ['has_all', 'enthält alle'], ['empty', 'ist leer'], ['not_empty', 'ist nicht leer']],
+  date: [['relative', 'Zeitraum'], ['on', 'am'], ['before', 'vor'], ['after', 'nach'], ['on_or_after', 'ab'], ['on_or_before', 'bis'], ['empty', 'ist leer'], ['not_empty', 'ist nicht leer']],
+  check: [['eq', 'ist']],
+  rel: [['contains', 'enthält Text'], ['rel_has', 'ist verknüpft mit'], ['empty', 'ist leer'], ['not_empty', 'ist nicht leer']],
+};
+const REL_DATES = [['today', 'heute'], ['yesterday', 'gestern'], ['this_week', 'diese Woche'], ['last_week', 'letzte Woche'], ['this_month', 'dieser Monat'], ['last_month', 'letzter Monat'], ['this_year', 'dieses Jahr'], ['last_year', 'letztes Jahr'], ['past_7_days', 'letzte 7 Tage'], ['past_30_days', 'letzte 30 Tage'], ['past_year', 'letzte 365 Tage'], ['next_7_days', 'nächste 7 Tage'], ['next_30_days', 'nächste 30 Tage']];
+function cmpsFor(f) {
+  const k = f?.kind;
+  if (TEXTK.has(k)) return CMPS.text; if (NUMK.has(k)) return CMPS.num;
+  if (k === 'select' || k === 'status') return k === 'status' ? CMPS.sel : CMPS.sel.filter(c => c[0] !== 'group_is');
+  if (k === 'multi') return CMPS.multi; if (['date', 'created', 'edited'].includes(k)) return CMPS.date;
+  if (k === 'checkbox') return CMPS.check; if (k === 'relation') return CMPS.rel; return CMPS.text;
+}
+/** Filter tree editor (shared by the Filter popover, the settings panel and colour rules).
+ *  Groups nest up to 3 levels below the root, like Notion. */
+function filterEditor(root, apply) {
+  const ek = S.entity;
+  const fields = ENT(ek).fields.filter(f => f.kind !== 'image');
+  const cond0 = () => { const f0 = fields[0]; return { field: f0.key, cmp: cmpsFor(f0)[0][0], value: null }; };
+  const drawGroup = (g, depth) => {
+    const wrap = h('div', { class: depth ? 'fgroup' : '' });
+    g.items.forEach((it, i) => {
+      const conj = i === 0 ? h('span', { class: 'muted', style: 'width:42px' }, 'Wo') : i === 1 ? h('select', { class: 'inp', style: 'width:60px', onchange: e => { g.op = e.target.value; apply(); } }, h('option', { value: 'and', selected: g.op !== 'or' }, 'und'), h('option', { value: 'or', selected: g.op === 'or' }, 'oder')) : h('span', { class: 'muted', style: 'width:42px' }, g.op === 'or' ? 'oder' : 'und');
+      if (it.items) { wrap.append(h('div', { class: 'rowf' }, conj, h('span', { class: 'muted' }, `Gruppe (${depth + 1}. Ebene)`), h('button', { class: 'btn sm', title: 'Gruppe entfernen', onclick: () => { g.items.splice(i, 1); apply(); } }, '✕')), drawGroup(it, depth + 1)); return; }
+      const f = FLD(ek, it.field);
+      const fs = h('select', { class: 'inp', onchange: e => { it.field = e.target.value; it.cmp = cmpsFor(FLD(ek, it.field))[0][0]; it.value = null; apply(); } }, fields.map(x => h('option', { value: x.key, selected: x.key === it.field }, x.label)));
+      const cs = h('select', { class: 'inp', onchange: e => { it.cmp = e.target.value; it.value = null; apply(); } }, cmpsFor(f).map(([c, l]) => h('option', { value: c, selected: c === it.cmp }, l)));
+      const row = h('div', { class: 'rowf' }, conj, fs, cs);
+      if (!['empty', 'not_empty'].includes(it.cmp)) row.append(valueInput(ek, f, it));
+      row.append(h('button', { class: 'btn sm', title: 'Bedingung entfernen', onclick: () => { g.items.splice(i, 1); apply(); } }, '✕'));
+      wrap.append(row);
+    });
+    wrap.append(h('div', { class: 'rowf' },
+      h('button', { class: 'btn sm', onclick: () => { g.items.push(cond0()); apply(); } }, '+ Bedingung'),
+      depth < 3 ? h('button', { class: 'btn sm', onclick: () => { g.items.push({ op: 'or', items: [cond0()] }); apply(); } }, '+ Gruppe') : null));
+    return wrap;
+  };
+  return drawGroup(root, 0);
+}
+function ensureFilterRoot() {
+  if (!S.cfg.filter) S.cfg.filter = { op: 'and', items: [] };
+  if (!S.cfg.filter.items) S.cfg.filter = { op: 'and', items: [S.cfg.filter] };
+  return S.cfg.filter;
+}
+/** Filter tree editor (shared by the Filter popover, the settings panel and colour rules).
+ *  Groups nest up to 3 levels below the root, like Notion. */
+function filterEditor(root, apply) {
+  const ek = S.entity;
+  const fields = ENT(ek).fields.filter(f => f.kind !== 'image');
+  const cond0 = () => { const f0 = fields[0]; return { field: f0.key, cmp: cmpsFor(f0)[0][0], value: null }; };
+  const drawGroup = (g, depth) => {
+    const wrap = h('div', { class: depth ? 'fgroup' : '' });
+    g.items.forEach((it, i) => {
+      const conj = i === 0 ? h('span', { class: 'muted', style: 'width:42px' }, 'Wo') : i === 1 ? h('select', { class: 'inp', style: 'width:60px', onchange: e => { g.op = e.target.value; apply(); } }, h('option', { value: 'and', selected: g.op !== 'or' }, 'und'), h('option', { value: 'or', selected: g.op === 'or' }, 'oder')) : h('span', { class: 'muted', style: 'width:42px' }, g.op === 'or' ? 'oder' : 'und');
+      if (it.items) { wrap.append(h('div', { class: 'rowf' }, conj, h('span', { class: 'muted' }, `Gruppe (${depth + 1}. Ebene)`), h('button', { class: 'btn sm', title: 'Gruppe entfernen', onclick: () => { g.items.splice(i, 1); apply(); } }, '✕')), drawGroup(it, depth + 1)); return; }
+      const f = FLD(ek, it.field);
+      const fs = h('select', { class: 'inp', onchange: e => { it.field = e.target.value; it.cmp = cmpsFor(FLD(ek, it.field))[0][0]; it.value = null; apply(); } }, fields.map(x => h('option', { value: x.key, selected: x.key === it.field }, x.label)));
+      const cs = h('select', { class: 'inp', onchange: e => { it.cmp = e.target.value; it.value = null; apply(); } }, cmpsFor(f).map(([c, l]) => h('option', { value: c, selected: c === it.cmp }, l)));
+      const row = h('div', { class: 'rowf' }, conj, fs, cs);
+      if (!['empty', 'not_empty'].includes(it.cmp)) row.append(valueInput(ek, f, it));
+      row.append(h('button', { class: 'btn sm', title: 'Bedingung entfernen', onclick: () => { g.items.splice(i, 1); apply(); } }, '✕'));
+      wrap.append(row);
+    });
+    wrap.append(h('div', { class: 'rowf' },
+      h('button', { class: 'btn sm', onclick: () => { g.items.push(cond0()); apply(); } }, '+ Bedingung'),
+      depth < 3 ? h('button', { class: 'btn sm', onclick: () => { g.items.push({ op: 'or', items: [cond0()] }); apply(); } }, '+ Gruppe') : null));
+    return wrap;
+  };
+  return drawGroup(root, 0);
+}
+function ensureFilterRoot() {
+  if (!S.cfg.filter) S.cfg.filter = { op: 'and', items: [] };
+  if (!S.cfg.filter.items) S.cfg.filter = { op: 'and', items: [S.cfg.filter] };
+  return S.cfg.filter;
+}
+function filterPop(anchor) {
+  ensureFilterRoot();
+  const build = p => { p.innerHTML = ''; p.append(h('div', { class: 'h' }, 'Filter'), filterEditor(S.cfg.filter, apply)); };
+  const apply = () => { build(openPop); load(); autoSave(); renderBarKeepPop(); };
+  pop(anchor, build);
+}
+function valueInput(ek, f, it) {
+  const k = f?.kind;
+  const set = v => { it.value = v; clearTimeout(set.t); set.t = setTimeout(() => { load(); autoSave(); renderBarKeepPop(); }, 250); };
+  if (k === 'checkbox') return h('select', { class: 'inp', onchange: e => set(e.target.value === 'true') }, h('option', { value: 'true', selected: it.value !== false }, 'angehakt'), h('option', { value: 'false', selected: it.value === false }, 'nicht angehakt'));
+  if (['select', 'status', 'multi'].includes(k) || (k === 'select')) {
+    const opts = it.cmp === 'group_is' ? [...new Set(OPTS(ek, f.key).map(o => o.group).filter(Boolean))].map(g => ({ name: g })) : OPTS(ek, f.key);
+    const cur = new Set(Array.isArray(it.value) ? it.value : it.value ? [it.value] : []);
+    // one option per line; drag the ⋮⋮ grip or use ↑/↓ to change the option order (saved for the field everywhere)
+    const box = h('div', { class: 'fvals' });
+    const src = f.options_from || [ek, f.key];
+    const canMove = it.cmp !== 'group_is';
+    const move = (from, to) => {
+      const a = [...OPTS(ek, f.key)]; if (to < 0 || to >= a.length || from === to) return;
+      const [x] = a.splice(from, 1); a.splice(to, 0, x);
+      M.options[src.join('.')] = a; draw();
+      // redraw the view behind the popover: board columns + grouped tables follow the option order
+      api(`/api/options/${src[0]}/${src[1]}/order`, { body: { names: a.map(o => o.name) } }).then(() => load(true)).catch(fail);
+    };
+    let dragI = null;
+    const draw = () => {
+      box.innerHTML = '';
+      const list = it.cmp === 'group_is' ? opts : OPTS(ek, f.key);
+      list.forEach((o, i) => {
+        const row = h('div', { class: 'colrow fval' },
+          canMove ? h('span', { class: 'grip muted', title: 'Ziehen zum Sortieren' }, '⋮⋮') : null,
+          h('label', { class: 'grow fval-l' }, h('input', { type: 'checkbox', class: 'check', checked: cur.has(o.name), onchange: e => { e.target.checked ? cur.add(o.name) : cur.delete(o.name); set([...cur]); } }), it.cmp === 'group_is' ? o.name : chip(ek, f.key, o.name)),
+          canMove ? h('button', { class: 'btn sm', title: 'nach oben', disabled: i === 0, onclick: () => move(i, i - 1) }, '↑') : null,
+          canMove ? h('button', { class: 'btn sm', title: 'nach unten', disabled: i === list.length - 1, onclick: () => move(i, i + 1) }, '↓') : null);
+        if (canMove) {
+          row.draggable = true;
+          row.addEventListener('dragstart', e => { dragI = i; e.dataTransfer.effectAllowed = 'move'; e.stopPropagation(); });
+          row.addEventListener('dragover', e => { e.preventDefault(); row.classList.add('drop'); });
+          row.addEventListener('dragleave', () => row.classList.remove('drop'));
+          row.addEventListener('drop', e => { e.preventDefault(); e.stopPropagation(); row.classList.remove('drop'); if (dragI != null) move(dragI, i); dragI = null; });
+        }
+        box.append(row);
+      });
+    };
+    draw();
+    return box;
+  }
+  if (['date', 'created', 'edited'].includes(k)) {
+    if (it.cmp === 'relative') { if (!it.value) it.value = 'this_month'; return h('select', { class: 'inp', onchange: e => set(e.target.value) }, REL_DATES.map(([v, l]) => h('option', { value: v, selected: it.value === v }, l))); }
+    return h('input', { class: 'inp', type: 'date', value: it.value || '', onchange: e => set(e.target.value) });
+  }
+  if (k === 'relation' && it.cmp === 'rel_has') {
+    const lab = h('button', { class: 'btn sm' }, it.value?.length ? `${it.value.length} gewählt` : 'wählen…');
+    lab.addEventListener('click', () => editor(lab, ek, { ...f, rel: { ...f.rel, many: true } }, (it.value || []).map(id => ({ id, t: '#' + id })), v => { set(v); lab.textContent = `${v.length} gewählt`; }));
+    return lab;
+  }
+  return h('input', { class: 'inp', value: it.value ?? '', style: 'width:140px', inputmode: NUMK.has(k) ? 'decimal' : null, oninput: e => set(NUMK.has(k) ? (e.target.value === '' ? null : +e.target.value.replace(',', '.')) : e.target.value) });
+}
+function renderBarKeepPop() { const p = openPop; openPop = null; renderBar(); openPop = p; }
+function sortEditor(apply) {
+  const ek = S.entity; const fields = ENT(ek).fields.filter(f => f.kind !== 'image');
+  const box = h('div', {});
+  (S.cfg.sorts || []).forEach((s, i) => box.append(h('div', { class: 'rowf' },
+    h('select', { class: 'inp', onchange: e => { s.field = e.target.value; apply(); } }, fields.map(f => h('option', { value: f.key, selected: f.key === s.field }, FL(f)))),
+    h('select', { class: 'inp', onchange: e => { s.dir = e.target.value; apply(); } }, h('option', { value: 'asc', selected: s.dir !== 'desc' }, 'aufsteigend'), h('option', { value: 'desc', selected: s.dir === 'desc' }, 'absteigend')),
+    i > 0 ? h('button', { class: 'btn sm', title: 'nach oben', onclick: () => { const a = S.cfg.sorts; [a[i - 1], a[i]] = [a[i], a[i - 1]]; apply(); } }, '↑') : null,
+    h('button', { class: 'btn sm', onclick: () => { S.cfg.sorts.splice(i, 1); apply(); } }, '✕'))));
+  box.append(h('button', { class: 'btn sm', onclick: () => { (S.cfg.sorts ||= []).push({ field: fields[0].key, dir: 'asc' }); apply(); } }, '+ Sortierung'));
+  return box;
+}
+function sortEditor(apply) {
+  const ek = S.entity; const fields = ENT(ek).fields.filter(f => f.kind !== 'image');
+  const box = h('div', {});
+  (S.cfg.sorts || []).forEach((s, i) => box.append(h('div', { class: 'rowf' },
+    h('select', { class: 'inp', onchange: e => { s.field = e.target.value; apply(); } }, fields.map(f => h('option', { value: f.key, selected: f.key === s.field }, FL(f)))),
+    h('select', { class: 'inp', onchange: e => { s.dir = e.target.value; apply(); } }, h('option', { value: 'asc', selected: s.dir !== 'desc' }, 'aufsteigend'), h('option', { value: 'desc', selected: s.dir === 'desc' }, 'absteigend')),
+    i > 0 ? h('button', { class: 'btn sm', title: 'nach oben', onclick: () => { const a = S.cfg.sorts; [a[i - 1], a[i]] = [a[i], a[i - 1]]; apply(); } }, '↑') : null,
+    h('button', { class: 'btn sm', onclick: () => { S.cfg.sorts.splice(i, 1); apply(); } }, '✕'))));
+  box.append(h('button', { class: 'btn sm', onclick: () => { (S.cfg.sorts ||= []).push({ field: fields[0].key, dir: 'asc' }); apply(); } }, '+ Sortierung'));
+  return box;
+}
+function sortPop(anchor) {
+  const build = p => { p.innerHTML = ''; p.append(h('div', { class: 'h' }, 'Sortierung'), sortEditor(apply)); };
+  const apply = () => { build(openPop); load(); autoSave(); renderBarKeepPop(); };
+  pop(anchor, build);
+}
+/** Visible properties + order (drag, or ↑ on touch screens). Shared by the settings panel. */
+function colEditor(apply) {
+  const ek = S.entity; const all = ENT(ek).fields.filter(f => f.kind !== 'image');
+  if (!S.cfg.columns?.length) S.cfg.columns = visibleCols().map(f => ({ field: f.key }));
+  const box = h('div', {});
+  const on = S.cfg.columns.map(c => c.field);
+  const ordered = [...on.map(k => all.find(f => f.key === k)).filter(Boolean), ...all.filter(f => !on.includes(f.key))];
+  let dragK = null;
+  ordered.forEach(f => {
+    const isOn = on.includes(f.key); const pos = on.indexOf(f.key);
+    const ck = h('input', { type: 'checkbox', class: 'check', checked: isOn, onchange: e => { if (e.target.checked) S.cfg.columns.push({ field: f.key }); else S.cfg.columns = S.cfg.columns.filter(c => c.field !== f.key); apply(); } });
+    // whole row toggles visibility (not only the box); the ↑ button keeps its own action
+    const row = h('div', { class: 'colrow', draggable: 'true', 'data-k': f.key, onclick: e => { if (!e.target.closest('input,button')) ck.click(); } }, h('span', { class: 'grip muted' }, '⋮⋮'), ck, h('span', { class: 'grow nm' }, FL(f)), f.computed ? h('span', { class: 'muted', style: 'font-size:var(--fs-xs)' }, 'berechnet') : null,
+      isOn && pos > 0 ? h('button', { class: 'btn sm', title: 'nach oben', onclick: () => { const a = S.cfg.columns; [a[pos - 1], a[pos]] = [a[pos], a[pos - 1]]; apply(); } }, '↑') : null);
+    // labelDrag: WebKitGTK fires `drop` only with setData('text/plain') and draws a huge picture without a small drag icon
+    labelDrag(row, () => { dragK = f.key; });
+    row.addEventListener('dragover', e => { if (dragK == null) return; e.preventDefault(); row.classList.add('dropat'); });
+    row.addEventListener('dragleave', () => row.classList.remove('dropat'));
+    row.addEventListener('dragend', () => { dragK = null; box.querySelectorAll('.dropat').forEach(x => x.classList.remove('dropat')); });
+    row.addEventListener('drop', e => {
+      e.preventDefault(); row.classList.remove('dropat');
+      const a = S.cfg.columns; const i = a.findIndex(c => c.field === dragK), j = a.findIndex(c => c.field === f.key); dragK = null;
+      if (i < 0 || i === j) return;
+      const [x] = a.splice(i, 1); a.splice(j < 0 ? a.length : j, 0, x); apply();   // onto a hidden property = to the end
+    });
+    box.append(row);
+  });
+  return box;
+}
+function aggPop(anchor, f) {
+  const opts = [['', 'Keine'], ['count', 'Anzahl'], ['count_empty', 'Leere'], ['count_not_empty', 'Gefüllte'], ['percent_empty', '% leer'], ['percent_not_empty', '% gefüllt']];
+  if (NUMK.has(f.kind)) opts.push(['sum', 'Summe'], ['avg', 'Durchschnitt'], ['min', 'Minimum'], ['max', 'Maximum']);
+  if (f.kind === 'checkbox') opts.push(['checked', 'Angehakt'], ['percent_checked', '% angehakt']);
+  if (['date', 'created', 'edited'].includes(f.kind)) opts.push(['date_range', 'Zeitraum']);
+  pop(anchor, p => { p.append(h('div', { class: 'h' }, `Fußzeile · ${f.label}`)); opts.forEach(([v, l]) => p.append(h('div', { class: 'colrow', onclick: () => { S.cfg.aggs ||= {}; if (v) S.cfg.aggs[f.key] = v; else delete S.cfg.aggs[f.key]; closePop(); changed(); } }, (S.cfg.aggs?.[f.key] || '') === v ? '● ' : '○ ', l))); });
+  const p = openPop; const r = anchor.getBoundingClientRect(); p.style.top = Math.max(4, r.top - p.offsetHeight - 4) + 'px';
+}
+
+/** "+ Neu" button label per database (German article gender). */
+/* ── detail page ─────────────────────────────────────────────────────── */
+let detailSeq = 0;
+/* 0.11.13 record-click rule (replaces 0.11.1's "plain desktop click = window"): every plain open shows the record
+   in THIS window (open mode of the view, default full page). New window = double click or ⌘-click (click listeners
+   near openIn). refresh=true redraws in place. */
+function openDetail(ek, id, refresh = false, title = '', opt = {}) {
+  // opt.chain: opened from inside the detail (relation chip, linked row) · opt.crumb: record crumb index (ADR 0015)
+  const o = refresh ? {} : { ...opt, user: true, t: opt.t || title };
+  // 0.11.13: no more window on a plain desktop click — the record opens here; a click-started open waits for a possible double click
+  if (!refresh && Date.now() - clickOpenAt < 100) {
+    clickOpenAt = 0; clearTimeout(pendingOpen);
+    pendingOpen = setTimeout(() => { pendingOpen = null; openDetailPanel(ek, id, false, o); }, DBL_MS);
+    return;
+  }
+  return openDetailPanel(ek, id, refresh, o);
+}
+async function openDetailPanel(ek, id, refresh = false, opt = {}) {
+  if (refresh && (S.detail?.entity !== ek || S.detail?.id !== id)) return;   // a stale refresh must not cancel a newer open
+  const trail = nextTrail(ek, id, opt);   // before S.detail changes: a chain open extends the chain of the record shown now
+  const seq = ++detailSeq;
+  const e = ENT(ek);
+  const box = $('#detail'); const keepTop = refresh ? $('.db', box)?.scrollTop : 0;
+  // open mode: kept while the page is open (relation clicks stay in the same frame)
+  const mode = S.recWin ? 'side' : refresh || box.classList.contains('open') ? (box.dataset.mode || openMode()) : openMode();   // record window: always side (CSS makes it fill the window)
+  if (!refresh) {   // instant feedback: the frame opens empty with the loader while the row loads
+    box.innerHTML = ''; box.classList.add('open'); box.dataset.mode = mode;
+    $('#peekbg').classList.toggle('open', mode === 'center');
+    box.append(h('div', { class: 'dh' }, S.recWin ? null : h('button', { class: 'btn', title: 'Schließen', onclick: leaveDetail }, mode === 'full' ? '← Zurück' : '✕'), h('span', { class: 'muted' }, `${e.icon} ${e.singular}`), crumbsRec(trail)), h('div', { class: 'db' }, waitBox()));
+  }
+  let d;
+  try { d = await api(`/api/rows/${ek}/${id}`); } catch (err) { if (seq === detailSeq) { if (S.recWin && !refresh) $('.db', box)?.replaceChildren(h('div', { class: 'muted' }, String(err?.message || err))); else if (!refresh) closeDetail(); fail(err); } return; }
+  if (seq !== detailSeq || (!refresh && !box.classList.contains('open'))) return;   // superseded or closed meanwhile
+  S.detail = { entity: ek, id, row: d };
+  if (d.title) trail[trail.length - 1] = { ek, id, t: d.title };   // the loaded title names the current crumb
+  zw.wiki?.follow(ek, id);
+  markActive();
+  box.innerHTML = ''; box.classList.add('open'); box.dataset.mode = mode;
+  $('#peekbg').classList.toggle('open', mode === 'center');
+  const setMode = m => { box.dataset.mode = m; $('#peekbg').classList.toggle('open', m === 'center'); openDetail(ek, id, true); };
+  const row = { id, v: d.version };
+  const modes = [['side', '◨', 'Seitenvorschau rechts'], ['center', '◻', 'Vorschau mittig'], ['full', '⛶', 'Ganze Seite']];
+  const head = h('div', { class: 'dh' },
+    S.recWin ? null : h('button', { class: 'btn', title: 'Schließen', onclick: leaveDetail }, mode === 'full' ? '← Zurück' : '✕'),   // record window: the OS title bar closes it
+    h('span', { class: 'muted' }, `${e.icon} ${e.singular}`),
+    crumbsRec(trail),   // ADR 0015: the walked record chain, after the kind label
+    h('div', { style: 'flex:1' }),
+    h('span', { class: 'modes' }, modes.map(([m, ic, t]) => h('button', { class: `btn sm ${m === mode ? 'on' : ''}`, title: t, 'data-mode': m, onclick: () => setMode(m) }, ic))),
+    d.deleted_at ? h('span', { class: 'chip o-red' }, 'Im Papierkorb') : null,
+    ...actionButtons(ek, 'row', { get ids() { return [id]; }, live: !d.deleted_at, after: () => openDetail(ek, id, true) }),
+    ...zwHook('detailButtons', ek, d, id),
+    h('button', { class: 'btn sm', title: 'Link kopieren', onclick: () => { navigator.clipboard?.writeText(`${location.origin}/#e=${S.entity}&re=${ek}&row=${id}`); toast('Link kopiert'); } }, '🔗'),
+    d.deleted_at ? h('button', { class: 'btn sm', onclick: async () => { const r = await api(`/api/trash/${ek}`, { body: { ids: [id], restore: true } }).catch(fail); if (r) { pushUndo(r.batch, 'Wiederhergestellt'); openDetail(ek, id, true); load(true); } } }, 'Wiederherstellen')
+      : h('button', { class: 'btn sm danger', onclick: async () => { if (!await ask('In den Papierkorb?', 'In den Papierkorb')) return; const r = await api(`/api/trash/${ek}`, { body: { ids: [id] } }).catch(fail); if (r) { if (S.recWin) { pushUndo(r.batch, 'Gelöscht'); closeRecWin('In den Papierkorb verschoben.'); return; } pushUndo(r.batch, 'Gelöscht'); closeDetail(); load(true); } } }, 'Löschen'));
+  const body = h('div', { class: 'db' });
+  // title
+  const tf = FLD(ek, e.title_field);
+  const title = h('h2', { contenteditable: tf?.editable ? 'true' : 'false' }, d.title || 'Ohne Titel');
+  if (tf?.editable) {
+    title.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); title.blur(); } });
+    title.addEventListener('blur', () => { const t = title.textContent.trim(); if (t !== (d.title || '')) saveField(ek, row, e.title_field, t); });
+  }
+  body.append(title, h('div', { class: 'xr-only xr-panel', 'data-xr-panel': `${ek}:${id}` }, h('div', { class: 'muted small' }, `Alt-View · ${ek} #${id} · Version ${d.version} · ${(d.images || []).length} Bilder · ${(d.documents || []).length} Dokumente`)));
+  zwHook('detailTop', ek, d, id).forEach(el => body.append(el));
+  // images
+  if (e.has_images) {
+    const imgs = h('div', { class: 'imgs', 'data-f': 'cover' });
+    const list = d.images || [];
+    (list).forEach((im, i) => imgs.append(h('div', { class: 'im', ...imgReorderProps(ek, id, d, list, i, imgDragProps(im)) },
+      h('img', { src: thumb(im.name, 640), loading: 'lazy', alt: im.alt || '', draggable: 'false', onclick: () => lightbox(d.images, i, { entity: ek, id, deleted: !!d.deleted_at }) }),
+      h('div', { class: 'ia' },
+        i > 0 ? h('button', { class: 'btn sm', title: 'Als Titelbild', onclick: () => api(`/api/images/${im.id}`, { body: { op: 'first', entity: ek } }).then(r => { pushUndo(r.batch, 'Titelbild gesetzt'); openDetail(ek, id, true); load(true); }).catch(fail) }, '★') : null,
+        h('button', { class: 'btn sm danger', title: 'Entfernen', onclick: async () => { if (await ask('Bild entfernen?', 'Entfernen')) api(`/api/images/${im.id}`, { body: { op: 'delete', entity: ek } }).then(r => { pushUndo(r.batch, 'Bild entfernt'); openDetail(ek, id, true); load(true); }).catch(fail); } }, '✕')))));
+    body.append(imgs);
+  }
+  const dz = h('div', { class: 'drop-zone', onclick: () => $('#filepick').click() }, e.has_images ? `📷 Bilder hinzufügen — ziehen, einfügen (${MOD}+V) oder tippen für Kamera/Fotos` : '📎 Bild in die Notiz — ziehen, einfügen oder tippen');
+  dz.addEventListener('dragover', ev => { ev.preventDefault(); dz.classList.add('over'); });
+  dz.addEventListener('dragleave', () => dz.classList.remove('over'));
+  dz.addEventListener('drop', ev => { ev.preventDefault(); dz.classList.remove('over'); upload(ek, id, ev.dataTransfer.files); });
+  body.append(dz);
+  // properties
+  const props = h('div', { class: 'props' });
+  const groups = new Map();   // collapsed sections (field.group), e.g. "SEO & Übersetzung"
+  for (const f of e.fields) {
+    if (f.key === e.title_field || f.kind === 'image') continue;
+    const v = d.values[f.key];
+    let into = props;
+    if (f.group) {
+      if (!groups.has(f.group)) groups.set(f.group, { grid: h('div', { class: 'props' }), filled: 0 });
+      const g = groups.get(f.group); into = g.grid; if (v != null && v !== '') g.filled++;
+    }
+    const node = renderVal(ek, f, v, false);
+    // a filled relation row (key + value) is tinted in the target database's tone, so links stand out in the list
+    const relRow = f.kind === 'relation' && node != null ? f.rel.target : null;
+    const pv = h('div', { class: `pv ${f.editable && !d.deleted_at ? 'ed' : ''} ${node == null ? 'empty' : ''} ${relRow ? 'relrow' : ''}`, 'data-f': f.key, 'data-re': relRow });
+    if (node != null) pv.append(...[node].flat());
+    const ct = node != null && copyText(f, v); if (ct) pv.append(copyBtn(ct));
+    // a filled relation is all chips (click = open the linked record) — this pencil opens its editor (change / remove)
+    if (f.kind === 'relation' && node != null && f.editable && !d.deleted_at) pv.append(h('button', { class: 'pcopy pedit', type: 'button', title: 'Verknüpfung ändern', onclick: ev => { ev.stopPropagation(); editor(pv, ek, f, v, val => saveField(ek, row, f.key, val), row); } }, '✎'));
+    if (FLASH.size && flashed(ek, id, f.key)) pv.classList.add('zw-flash');
+    if (f.editable && !d.deleted_at) pv.addEventListener('click', ev => { if (ev.target.closest('.chip.rel,a')) return; editor(pv, ek, f, v, val => saveField(ek, row, f.key, val), row); });
+    into.append(h('div', { class: `pk ${relRow ? 'relrow' : ''}`, 'data-fk': f.key, 'data-re': relRow, title: f.computed ? 'berechnet' : '' }, FL(f), f.computed ? ' ƒ' : '', h('span', { class: 'xr-only xr-key' }, f.key + ' · ' + f.kind, h('a', { class: 'xr-wiki', href: '#', 'data-wiki': `field:${ek}.${f.key}`, 'data-wiki-rec': `${ek}:${id}`, title: `Im Wiki erklären (${MOD}+Mittelklick)` }, '→ Wiki'))), pv);
+  }
+  body.append(props);
+  for (const [name, g] of groups) {
+    const key = `${M.app.name}.sec.${ek}.${name}`;   // localStorage key: <app>.sec.<entity>.<section> — keep the format (open sections are remembered)
+    const sec = h('details', { class: 'psec', open: localStorage.getItem(key) === '1' }, h('summary', {}, name, h('span', { class: 'muted' }, ` ${g.filled}/${g.grid.children.length / 2}`)), g.grid);
+    sec.addEventListener('toggle', () => localStorage.setItem(key, sec.open ? '1' : '0'));
+    body.append(sec);
+  }
+  // linked views
+  for (const [te, fk, label, cols] of LINKED[ek] || []) {
+    const sec = h('div', {}); body.append(sec);
+    linkedView(sec, te, fk, id, label, cols);
+  }
+  // documents (any file type) — Kunden, Produkte, Aufträge
+  if (DOC_ENTITIES.includes(ek)) body.append(docsSection(ek, id, d));
+  // note
+  const note = h('div', { class: 'note' });
+  // empty: a dashed "+ Notiz schreiben" box; filled: ✎ Bearbeiten in the heading (0.10.40 — a note full of pictures had no free spot to click)
+  const md = h('div', { class: `md ${d.deleted_at ? '' : 'ed'} ${d.note_html ? '' : 'none'}`, title: d.deleted_at ? null : 'Klicken zum Bearbeiten', html: d.note_html || (d.deleted_at ? '<p class="muted">Keine Notiz.</p>' : '<p>+ Notiz schreiben…</p>') });
+  const editNote = () => {
+    const ta = h('textarea', { class: 'inp' }); ta.value = d.note_md || '';
+    // Auto-save (0.10.42): clicking outside the textarea saves, like the multi-select editor. Esc / „Abbrechen“ discard.
+    // A window-level blur (switching apps) is not a click outside: keep editing.
+    let fin = false;
+    const save = async () => { if (fin) return; fin = true; if (ta.value !== (d.note_md || '')) await saveField(ek, row, '_note', ta.value); else openDetail(ek, id, true); };
+    const cancel = () => { fin = true; openDetail(ek, id, true); };
+    note.replaceChildren(h('div', { class: 'section-h' }, 'Notiz (Markdown)', h('span', { class: 'muted small' }, 'speichert beim Klick daneben'), h('button', { class: 'btn sm', onmousedown: e => e.preventDefault(), onclick: cancel }, 'Abbrechen')), ta);
+    ta.addEventListener('keydown', k => { if (k.key === 'Enter' && (k.ctrlKey || k.metaKey)) { k.preventDefault(); save(); } if (k.key === 'Escape') { k.stopPropagation(); cancel(); } });
+    ta.addEventListener('blur', () => setTimeout(() => { if (!fin && document.hasFocus() && document.activeElement !== ta) save(); }, 0));
+    ta.focus();
+  };
+  md.addEventListener('click', ev => {
+    if (ev.target.tagName === 'IMG') { const srcs = $$('img', md).map(i => i.getAttribute('src').replace('/f/', '').split('?')[0]); lightbox(srcs, srcs.indexOf(ev.target.getAttribute('src').replace('/f/', '').split('?')[0])); return; }
+    if (ev.target.closest('a') || d.deleted_at) return;
+    editNote();
+  });
+  note.append(h('div', { class: 'section-h' }, 'Notiz', d.deleted_at ? null : h('button', { class: 'btn sm', title: 'Notiz bearbeiten', onclick: editNote }, '✎ Bearbeiten')), md);
+  body.append(note);
+  // history
+  if (d.history?.length) {
+    const hist = h('div', { class: 'hist' });
+    d.history.forEach(x => hist.append(h('div', { class: actorCls(x.actor) }, `${fmtDate(x.ts)} · `, h('span', { class: 'who' }, x.actor), ` · ${x.action}${x.field ? ' ' + (FLD(ek, x.field)?.label || x.field) : ''}`, x.action === 'update' && x.field !== '_note' ? `: ${short(x.old)} → ${short(x.new)}` : '')));
+    body.append(h('div', { class: 'section-h' }, 'Verlauf'), hist);
+  }
+  body.append(h('div', { class: 'muted', style: 'font-size:var(--fs-sm);margin-top:14px' }, `Erstellt ${fmtDate(d.created_at)} · geändert ${fmtDate(d.updated_at)} · Version ${d.version}`));
+  box.append(head, body);
+  if (refresh) body.scrollTop = keepTop;
+  if (XR.on) { XR.cache.delete(`${ek}:${id}`); xrayPaint(); }
+  const url = `${baseHash()}&re=${ek}&row=${id}`;
+  // record window: its first record replaces (rw 0 = nothing to go back to); later records push rw n+1 (leaveDetail)
+  // trail (ADR 0015) rides along in the same state object; a crumb jump pushes like any other open
+  if (S.recWin && !S.recWin.shown) { S.recWin.shown = true; history.replaceState({ zwd: 1, rw: 0, trail }, '', url); }
+  else if (location.hash !== url) history.pushState({ zwd: 1, rw: (history.state?.rw || 0) + 1, trail }, '', url); else history.replaceState({ ...(history.state || {}), trail }, '', url);
+}
+/** User closes the detail (Zurück/✕/Esc/backdrop): step back in history when the open pushed an entry, so Back/Forward stay in sync. */
+function leaveDetail() {
+  if (S.recWin) { if (history.state?.rw) history.back(); else closeRecWin(); return; }   // record window: back, else close the window (Esc)
+  if (history.state?.zwd) history.back(); else closeDetail();
+}
+/** Close this record window. window.close() is a no-op in a Tauri window, and the JS window API's
+ *  getCurrentWindow() names the OPENER in a spawned window (closed main, 0.11.6/7) → own command
+ *  `close_window` (desktop ≥ 0.11.8, Rust resolves the calling window). Older desktop → visible message. */
+function closeRecWin(msg = '') {
+  const stay = () => { window.close(); setTimeout(() => { if (!msg) return; $('#detail .dh')?.replaceChildren(); $('#detail .db')?.replaceChildren(h('div', { class: 'muted', style: 'padding:24px' }, msg, h('br'), 'Fenster bitte über die Titelleiste schließen.')); }, 150); };
+  if (!TAURI) return stay();
+  TAURI.invoke('close_window').catch(() => {});   // never await: in a spawned window the reply may never arrive (0.11.8 hung)
+  setTimeout(() => { if (msg) stay(); }, 800);    // still here after 0.8 s → the app could not close it (desktop < 0.11.9)
+}
+/** History line tint by who did it: me (logged-in user), the other human, or a machine actor (mapping, mcp:*, lab, …). */
+const actorCls = a => a === M.user ? 'by-me' : HUMANS.includes(a) ? 'by-human' : 'by-machine';
+const short = v => { const s = Array.isArray(v) ? v.join(', ') : v == null ? '—' : String(v); return s.length > 40 ? s.slice(0, 40) + '…' : s; };
+function closeDetail() { detailSeq++; $('#detail').classList.remove('open'); $('#peekbg').classList.remove('open'); S.detail = null; markActive(); history.replaceState(null, '', baseHash()); }
+async function linkedView(sec, te, fk, id, label, cols) {
+  const fields = [...cols, 'cover'].filter(k => FLD(te, k));
+  const d = await api('/api/query', { body: { entity: te, config: { columns: fields.map(f => ({ field: f })), aggs: cols.includes('total') ? { total: 'sum' } : cols.includes('sale_price') ? { sale_price: 'sum' } : {}, sorts: FLD(te, 'date') ? [{ field: 'date', dir: 'desc' }] : [] }, extra: { field: fk, cmp: 'rel_has', value: [id] } } }).catch(() => null);
+  if (!d || !d.rows.length) return;
+  const box = h('div', { class: 'linked' });
+  for (const r of d.rows.slice(0, 100)) {
+    const cov = d.fields.includes('cover') ? r.c[d.fields.indexOf('cover')] : undefined;
+    const pv = h('span', { class: 'pv' });
+    cols.forEach(k => { const f = FLD(te, k); const n = f && renderVal(te, f, r.c[d.fields.indexOf(k)]); if (n != null) { pv.append(...[n].flat()); pv.append(' '); } });
+    box.append(h('div', { class: 'lr', 'data-href': addrOf(te, r.id), 'data-title': r.t || '', onclick: ev => { if (!ev.target.closest('.chip.rel')) openDetail(te, r.id, false, r.t || '', { chain: true }); } }, cov !== undefined ? (cov ? h('img', { src: thumb(cov), alt: '' }) : h('div', { class: 'ph' })) : null, h('span', { class: 'tt' }, r.t), pv));
+  }
+  const agg = Object.entries(d.aggs).map(([k, v]) => `Summe ${eur.format(v || 0)}`).join(' · ');
+  box.append(h('div', { class: 'lf' }, `${d.rows.length} Einträge${agg ? ' · ' + agg : ''}`));
+  sec.append(h('div', { class: 'section-h' }, `${label} (${d.rows.length})`), box);
+}
+/** Full-size image viewer. `row` = {entity, id} (optional): when a module registered a row action
+ *  flagged for the lightbox (today: Image Lab) on that entity, its button jumps straight there with
+ *  the shown image preselected (ctx.image = position). `names` = file names or image objects from
+ *  /api/rows (name, w, h, bytes, mime, orig_name, created) — objects fill the info bar; bare names
+ *  fall back to the decoded pixel size. */
+function lightbox(names, i, row) {
+  if (!names.length) return;
+  const meta = names.map(x => typeof x === 'string' ? { name: x } : x);
+  names = meta.map(x => x.name);
+  const img = h('img', { alt: '' });
+  const info = h('div', { class: 'lb-info', onclick: e => e.stopPropagation() });
+  const gcd = (a, b) => b ? gcd(b, a % b) : a;
+  const fill = () => {
+    const m = meta[i], w = m.w || img.naturalWidth, ht = m.h || img.naturalHeight;
+    const segs = [];
+    if (names.length > 1) segs.push(`Bild ${i + 1}/${names.length}${row && i === 0 ? ' · Titelbild' : ''}`);
+    if (w && ht) { const g = gcd(w, ht), r = w / ht; segs.push(`${w} × ${ht} px`, `${(w * ht / 1e6).toFixed(1)} MP`, (w / g <= 32 ? `${w / g}:${ht / g}` : `${r.toFixed(2)}:1`) + (r > 1.02 ? ' quer' : r < 0.98 ? ' hoch' : ' quadratisch')); }
+    if (m.bytes) segs.push(fmtBytes(m.bytes) + (m.mime ? ' ' + m.mime.replace('image/', '').toUpperCase() : ''));
+    if (m.orig_name) segs.push(m.orig_name);
+    if (m.created) segs.push(fmtDate(m.created));
+    info.replaceChildren(...segs.flatMap((t, k) => k ? [h('span', { class: 'sep' }, '·'), h('span', {}, t)] : [h('span', {}, t)]),
+      h('a', { href: `/f/${names[i]}`, title: 'Original in neuem Fenster öffnen', onclick: ev => { ev.preventDefault(); openIn(`/f/${names[i]}`, 'window'); } }, '↗ Original'));
+  };
+  img.addEventListener('load', fill);
+  const show = () => { img.src = `/f/${names[i]}`; fill(); };
+  if (TAURI) {   // desktop app: drag the shown image out as a file (0.9.5)
+    img.draggable = true;
+    img.addEventListener('mouseenter', () => { const p = imgDragProps(meta[i]); p.onmouseenter && p.onmouseenter(); });
+    img.addEventListener('dragstart', ev => { const p = imgDragProps(meta[i]); if (p.ondragstart) p.ondragstart(ev); });
+  }
+  const lb = h('div', { class: 'lightbox', onclick: e => { if (e.target === lb || e.target === img) lb.remove(); } }, img, info);
+  if (row) {
+    const lab = (M.actions || []).find(a => a.module === 'lab' && a.id === 'lab' && a.entity === row.entity && a.scope === 'row' && (a.visible_if !== 'live' || !row.deleted));
+    const fn = lab && zw.modules.lab?.actions?.lab;
+    if (fn) lb.append(h('div', { class: 'lb-acts' }, h('button', { class: 'btn', title: 'Dieses Bild im Image Lab öffnen', onclick: ev => { ev.stopPropagation(); lb.remove(); fn({ entity: row.entity, ids: [row.id], image: i, action: lab }); } }, '🎨 Image Lab')));
+  }
+  if (names.length > 1) {
+    lb.append(h('div', { class: 'nv', style: 'left:0', onclick: e => { e.stopPropagation(); i = (i - 1 + names.length) % names.length; show(); } }, '‹'), h('div', { class: 'nv', style: 'right:0', onclick: e => { e.stopPropagation(); i = (i + 1) % names.length; show(); } }, '›'));
+  }
+  const k = e => { if (!document.body.contains(lb)) return document.removeEventListener('keydown', k); if (e.key === 'Escape') lb.remove(); if (e.key === 'ArrowRight') { i = (i + 1) % names.length; show(); } if (e.key === 'ArrowLeft') { i = (i - 1 + names.length) % names.length; show(); } };
+  document.addEventListener('keydown', k);
+  show(); document.body.append(lb);
+}
+/** Table thumbnail → lightbox on that row's images, starting at the cover (falls back to the cover alone). */
+function thumbLightbox(ek, id, cover) {
+  api(`/api/rows/${ek}/${id}`).then(d => {
+    const names = (d.images || []).map(x => x.name);
+    if (!names.length) return lightbox([cover], 0, ENT(ek)?.has_images ? { entity: ek, id, deleted: !!d.deleted_at } : null);
+    lightbox(d.images, Math.max(0, names.indexOf(cover)), { entity: ek, id, deleted: !!d.deleted_at });
+  }).catch(fail);
+}
+/* ── documents strip ─────────────────────────────────────────────────── */
+const DOC_ACCEPT = '.pdf,.doc,.docx,.odt,.rtf,.txt,.md,.xls,.xlsx,.ods,.csv,.ppt,.pptx,.odp,.jpg,.jpeg,.png,.gif,.webp,.heic,.tif,.tiff,.svg,.zip,.eml,.msg,.mp4,.mov,.mp3,.dwg,.dxf,.stl,.f3d,.step,.stp,.skp';
+const DOC_KIND = [   // [label, colour, extensions]
+  ['PDF', '#d93025', ['pdf']],
+  ['DOC', '#2b579a', ['doc', 'docx', 'odt', 'rtf', 'pages']],
+  ['XLS', '#217346', ['xls', 'xlsx', 'ods', 'csv', 'numbers']],
+  ['PPT', '#d24726', ['ppt', 'pptx', 'odp', 'key']],
+  ['TXT', '#6b7280', ['txt', 'md']],
+  ['IMG', '#8b5cf6', ['jpg', 'jpeg', 'png', 'gif', 'webp', 'heic', 'tif', 'tiff', 'svg', 'bmp']],
+  ['ZIP', '#a16207', ['zip', 'rar', '7z']],
+  ['MAIL', '#0e7490', ['eml', 'msg']],
+  ['VID', '#be185d', ['mp4', 'mov', 'mp3', 'wav', 'm4a']],
+  ['CAD', '#0f766e', ['dwg', 'dxf', 'stl', 'f3d', 'step', 'stp', '3mf', 'skp']],
+];
+function docIcon(ext) {
+  const k = DOC_KIND.find(x => x[2].includes(ext)) || [ext.toUpperCase().slice(0, 4) || 'FILE', '#6b7280'];
+  return h('div', { class: 'di', html: `<svg viewBox="0 0 40 50" width="40" height="50" aria-hidden="true"><path d="M3 1h24l10 10v36a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V3a2 2 0 0 1 2-2z" fill="var(--surface)" stroke="var(--line-strong)"/><path d="M27 1v10h10" fill="none" stroke="var(--line-strong)"/><rect x="1" y="30" width="34" height="12" rx="1.5" fill="${k[1]}"/><text x="18" y="39.2" text-anchor="middle" font-size="8.5" font-weight="700" fill="#fff" font-family="system-ui,sans-serif">${k[0]}</text></svg>` });
+}
+const fmtBytes = b => b < 1024 ? `${b} B` : b < 1048576 ? `${(b / 1024).toFixed(0)} KB` : `${(b / 1048576).toFixed(1)} MB`;
+/* Drag-out of image docs (Safari → WhatsApp desktop). Safari's native <img> drag writes the image's decoded
+   bitmap (TIFF, intrinsic size ≤4096 px) plus a file promise to the macOS pasteboard — as long as dragstart
+   sets NO custom data (any setData switches WebKit to the "non-default pasteboard data" path and drops the
+   bitmap). So: no dragstart handler; on hover, swap the 160 px thumb for the original once it has loaded, so
+   the dragged bitmap is the full-quality photo. */
+const DRAG_IMG_EXT = ['jpg', 'jpeg', 'png', 'gif', 'webp'];
+/* Desktop app (0.9.3): every document drags out as a real file (file manager, mail, other apps). The page
+   fetches the file (it holds the login cookie) and hands the bytes to the app's `drag_prepare`, which writes a
+   temp copy; dragstart then starts a native file drag of that copy. Pre-warmed on hover, so the drag starts at
+   once. In a browser none of this runs. */
+const TAURI = window.__TAURI__ && window.__TAURI__.core;
+const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);   // labels ⌘ vs Strg; Mac-app key/drag rules (0.10.27)
+const MOD = MAC ? '⌘' : 'Strg';
+const dragFiles = new Map();   // key (doc id, or "img<id>" for product images) → Promise<absolute temp path>
+const dragReady = new Map();   // key → absolute temp path once written (dragstart must set data synchronously)
+function prepDrag(doc, url) {
+  const key = String(doc.id);
+  if (!dragFiles.has(key)) {
+    const p = fetch(url, { credentials: 'same-origin' }).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
+      .then(b => TAURI.invoke('drag_prepare', new Uint8Array(b), { headers: { 'x-zw-key': key, 'x-zw-name': encodeURIComponent(doc.name) } }));
+    p.then(path => dragReady.set(key, path), () => dragFiles.delete(key));
+    dragFiles.set(key, p);
+  }
+  return dragFiles.get(key);
+}
+/* Drag a product image onto another one to reorder (0.9.7). 0.9.9: the drag lives on the thumbnail BOX (the <img>
+   is draggable=false), so every engine draws the drag picture at the shown size; the dragged index is kept in a JS
+   variable (pattern of the filter-value reorder), never in a custom dataTransfer type — WebKitGTK drops custom
+   types on the way through GTK. In the desktop app the same drag still carries the file (uri-list) for drag-out. */
+/* 0.9.10: WebKitGTK draws the drag picture of a product image at the full image size, whatever element is
+   dragged. So each tile gets a small pre-rendered copy (canvas → data URL, built on hover because dragstart cannot
+   wait for an image to decode) at the size it is shown, used via setDragImage. */
+function dragIcon(box) {
+  if (box._dragIcon) return;
+  const im = box.querySelector('img');
+  if (!im || !im.complete || !im.naturalWidth || !im.clientWidth) return;
+  const c = document.createElement('canvas');
+  c.width = Math.round(im.clientWidth); c.height = Math.round(im.clientHeight);
+  try { c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); } catch (e) { return; }
+  const ic = new Image();
+  ic.src = c.toDataURL('image/jpeg', 0.8);
+  box._dragIcon = ic;
+}
+let imgDrag = null;   // { row, from } while a product image is dragged
+function imgReorderProps(ek, id, d, list, i, out) {
+  const reorder = !d.deleted_at && list.length > 1;
+  if (!reorder && !out.ondragstart) return {};
+  const ours = () => reorder && imgDrag && imgDrag.row === `${ek}:${id}`;
+  const stripOf = ev => ev.currentTarget.closest('.imgs');
+  return {
+    draggable: 'true',
+    title: out.title || (reorder ? 'auf ein anderes Bild ziehen = Reihenfolge ändern' : null),
+    onmouseenter: ev => { dragIcon(ev.currentTarget); if (out.onmouseenter) out.onmouseenter(ev); },
+    ondragstart: ev => {
+      if (ev.target !== ev.currentTarget) return;
+      if (out.ondragstart) out.ondragstart(ev);
+      if (ev.defaultPrevented) return;   // desktop fallback drag (copy not ready): no reorder this time
+      const ic = ev.currentTarget._dragIcon, r = ev.currentTarget.getBoundingClientRect();
+      if (ic && ic.complete && ic.naturalWidth) ev.dataTransfer.setDragImage(ic, Math.min(ev.clientX - r.left, ic.naturalWidth), Math.min(ev.clientY - r.top, ic.naturalHeight));
+      if (reorder) imgDrag = { row: `${ek}:${id}`, from: i };
+      if (!out.ondragstart) { ev.dataTransfer.setData('text/plain', ''); ev.dataTransfer.effectAllowed = 'move'; }
+      stripOf(ev)?.classList.add('dragging');
+    },
+    ondragend: ev => { imgDrag = null; stripOf(ev)?.classList.remove('dragging'); },
+    ondragenter: ev => { if (ours()) ev.preventDefault(); },
+    ondragover: ev => { if (!ours()) return; ev.preventDefault(); ev.currentTarget.classList.add('drop'); },
+    ondragleave: ev => { if (!ev.currentTarget.contains(ev.relatedTarget)) ev.currentTarget.classList.remove('drop'); },
+    ondrop: ev => {
+      if (!ours()) return;
+      ev.preventDefault(); ev.stopPropagation();
+      ev.currentTarget.classList.remove('drop');
+      stripOf(ev)?.classList.remove('dragging');
+      const from = imgDrag.from; imgDrag = null;
+      if (from === i) return;
+      const ids = list.map(x => x.id);
+      const [x] = ids.splice(from, 1); ids.splice(i, 0, x);
+      api(`/api/images/${list[from].id}`, { body: { op: 'order', order: ids, entity: ek } })
+        .then(r => { pushUndo(r.batch, 'Bildreihenfolge geändert'); openDetail(ek, id, true); load(true); }).catch(fail);
+    },
+  };
+}
+/* Desktop app (0.9.5): product images drag out as real files too (file name = name it arrived with). */
+function imgDragProps(im) {
+  if (!TAURI || !im || !im.name) return {};
+  const doc = { id: 'img' + (im.id || im.name.split('.')[0].slice(0, 24)), name: im.orig_name || im.name };
+  const url = `/f/${im.name}`;
+  return { draggable: 'true', onmouseenter: () => prepDrag(doc, url), ondragstart: ev => nativeDrag(ev, doc, url), title: 'herausziehen = Datei (z. B. in Downloads)' };
+}
+/* 0.9.6: the temp copy (pre-warmed on hover) rides WebKit's OWN drag as a file:// uri-list — a drag started
+   separately through GTK (drag_start) shows the drag icon but drops nothing on Wayland/COSMIC. drag_start stays
+   only as a fallback when the copy is not ready yet. No text/plain: file managers would save it as a .txt. */
+function fileUri(path) { return 'file://' + path.split('/').map(encodeURIComponent).join('/'); }
+function nativeDrag(ev, doc, url) {
+  const ready = dragReady.get(String(doc.id));
+  // Mac app (0.10.27): WKWebView's own drag carries a file:// uri-list as a URL, not a file — documents and the
+  // lightbox start an AppKit file drag instead (drag crate, NSDraggingSession). Image tiles keep WebKit's drag so
+  // the in-page reorder still works.
+  if (MAC && !ev.currentTarget?.closest?.('.imgs')) {
+    ev.preventDefault();
+    prepDrag(doc, url).then(path => TAURI.invoke('drag_start', { path })).catch(e => fail(new Error('Ziehen fehlgeschlagen: ' + (e.message || e))));
+    return;
+  }
+  if (ready && ev.dataTransfer) {
+    ev.dataTransfer.clearData();
+    ev.dataTransfer.setData('text/uri-list', fileUri(ready));
+    ev.dataTransfer.effectAllowed = 'copy';
+    return;
+  }
+  ev.preventDefault();
+  prepDrag(doc, url).then(path => TAURI.invoke('drag_start', { path })).catch(e => fail(new Error('Ziehen fehlgeschlagen: ' + (e.message || e))));
+}
+function warmOriginal(img, url) {
+  if (img.dataset.full) return;
+  img.dataset.full = '1';
+  const pre = new Image();
+  pre.onload = () => { img.src = url; };
+  pre.onerror = () => { delete img.dataset.full; };
+  pre.src = url;
+}
+function docsSection(ek, id, d) {
+  const docs = d.documents || [];
+  const strip = h('div', { class: 'docs' });
+  for (const doc of docs) {
+    const url = `/d/${doc.id}/${encodeURIComponent(doc.name)}`;
+    DOCS.set(String(doc.id), { doc, ek, id });
+    const draggable = TAURI ? true : !!doc.thumb && DRAG_IMG_EXT.includes((doc.ext || '').toLowerCase());
+    strip.append(h('a', { class: 'doc' + (draggable ? ' drag' : ''), href: url, 'data-href': url, 'data-title': doc.name, onclick: ev => { ev.preventDefault(); openDoc(doc, url); },
+      onmouseenter: TAURI ? (() => prepDrag(doc, url)) : draggable ? (ev => { const im = ev.currentTarget.querySelector('img.di'); if (im) warmOriginal(im, url); }) : null,
+      ondragstart: TAURI ? (ev => nativeDrag(ev, doc, url)) : null,
+      title: `${doc.name} · ${fmtBytes(doc.bytes)} · ${fmtDate(doc.created)}${TAURI ? ' · herausziehen = Datei (z. B. in Downloads)' : draggable ? ' · ziehen zum Teilen (z. B. WhatsApp)' : ''}` },
+      doc.thumb ? h('img', { class: 'di', src: thumb(doc.file, 160), loading: 'lazy', alt: '' }) : docIcon(doc.ext),
+      h('div', { class: 'dn' }, doc.name),
+      d.deleted_at ? null : h('button', { class: 'btn sm danger dx', title: 'Dokument entfernen', onclick: async ev => {
+        ev.preventDefault(); ev.stopPropagation();
+        if (await ask(`„${doc.name}“ entfernen?`, 'Entfernen')) api(`/api/docs/${doc.id}/delete`, { body: {} }).then(() => openDetail(ek, id, true)).catch(fail);
+      } }, '✕')));
+  }
+  const pick = h('input', { type: 'file', multiple: true, hidden: true, accept: DOC_ACCEPT });
+  pick.addEventListener('change', () => { uploadDocs(ek, id, pick.files); pick.value = ''; });
+  if (!d.deleted_at) strip.append(h('div', { class: 'doc add', title: 'Dokumente hinzufügen (oder hierher ziehen)', onclick: () => pick.click() }, h('div', { class: 'di plus' }, '+'), h('div', { class: 'dn' }, 'Hinzufügen')));
+  const sec = h('div', { class: 'docs-sec' }, h('div', { class: 'section-h' }, `Dokumente${docs.length ? ` · ${docs.length}` : ''}`), strip, pick);
+  if (!d.deleted_at) {
+    sec.addEventListener('dragover', ev => { if ([...(ev.dataTransfer?.types || [])].includes('Files')) { ev.preventDefault(); sec.classList.add('over'); } });
+    sec.addEventListener('dragleave', ev => { if (!sec.contains(ev.relatedTarget)) sec.classList.remove('over'); });
+    sec.addEventListener('drop', ev => { ev.preventDefault(); ev.stopPropagation(); sec.classList.remove('over'); uploadDocs(ek, id, ev.dataTransfer.files); });
+  }
+  return sec;
+}
+async function uploadDocs(ek, id, files) {
+  files = [...files].filter(f => f.size); if (!files.length) return;
+  const fd = new FormData(); files.forEach(f => fd.append('file', f, f.name || 'Dokument'));
+  toast(`Lade ${files.length} Dokument(e) hoch…`);
+  const r = await api(`/api/docs/${ek}/${id}`, { body: fd }).catch(fail);
+  if (r) { toast(`${r.added.length} Dokument(e) hinzugefügt`); openDetail(ek, id, true); }
+}
+async function upload(ek, id, files) {
+  files = [...files].filter(f => f.size); if (!files.length) return;
+  const fd = new FormData(); files.forEach(f => fd.append('file', f, f.name || 'paste.png'));
+  toast(`Lade ${files.length} Datei(en) hoch…`);
+  const r = await api(`/api/upload/${ek}/${id}`, { body: fd }).catch(fail);
+  if (!r) return;
+  const bs = r.batches || [];
+  if (bs.length === 1) pushUndo(bs[0], `${r.added.length} hinzugefügt`);
+  else if (bs.length) pushUndo(async () => { for (const b of [...bs].reverse()) await api('/api/undo', { body: { batch: b } }); }, `${r.added.length} hinzugefügt`);
+  else toast(`${r.added.length} hinzugefügt`);
+  openDetail(ek, id, true); load(true);
+}
+document.addEventListener('paste', e => {
+  if (!S.detail || e.target.closest('input,textarea')) return;
+  const files = [...(e.clipboardData?.files || [])]; if (files.length) { e.preventDefault(); upload(S.detail.entity, S.detail.id, files); }
+});
+
+/* ── History (Alt-View only, 0.10.41): the whole audit log, newest first, same lines as a detail's „Verlauf“ ── */
+async function showHistory() {
+  if (S.detail || $('#detail').classList.contains('open')) closeDetail();
+  S.review = true; S.start = false; S.hist = true; S.doc = null; renderSide();
+  pageHash('#history');
+  $('#title').textContent = '↺ History'; renderCrumbs(); $('#tabs').innerHTML = ''; $('#bar').innerHTML = ''; $('#selbar').classList.remove('on'); $('#gear').hidden = true;
+  const v = $('#view'); v.innerHTML = ''; v.append(waitBox());
+  const sc = h('div', { class: 'scroll' }), list = h('div', { class: 'hist hist-all' });
+  const more = h('button', { class: 'btn sm', style: 'margin:12px 0' }, 'Mehr laden');
+  let before = null, n = 0;
+  const page = async () => {
+    more.disabled = true;
+    const items = await api(`/api/history?limit=200${before ? `&before=${before}` : ''}`).catch(fail); if (!items || !S.hist) return;
+    items.forEach(x => {
+      const e = ENT(x.entity), lab = e ? `${e.icon} ${x.title || `${e.singular} #${x.row_id}`}` : `${x.entity} #${x.row_id}`;
+      const fl = x.field ? ' ' + ((e && FLD(x.entity, x.field)?.label) || x.field) : '';
+      list.append(h('div', { class: actorCls(x.actor) }, `${fmtDate(x.ts)} · `, h('span', { class: 'who' }, x.actor), ' · ',
+        e && !x.entity.startsWith('_') ? h('a', { href: '#', onclick: ev => { ev.preventDefault(); openDetail(x.entity, x.row_id, false, lab); } }, lab) : lab,
+        ` · ${x.action}${fl}`, x.action === 'update' && x.field !== '_note' ? `: ${short(x.old)} → ${short(x.new)}` : ''));
+    });
+    n += items.length; before = items.length ? items[items.length - 1].id : before;
+    $('#bar').innerHTML = ''; $('#bar').append(h('span', { class: 'muted' }, `${n} Einträge`));
+    more.disabled = false; more.hidden = items.length < 200;
+  };
+  more.onclick = page;
+  await page(); if (!S.hist) return;
+  v.innerHTML = ''; sc.append(list, more); v.append(sc);
+}
+
+/* ── document viewer (ADR 0013 §4): #doc=<id>&of=<entity>:<row> ─────────────
+   A document as a page, so it can live in a work tab, a window or `here` like a record. Data = the owning record's
+   existing row (documents list); without `of` a HEAD on /d/ gives name and type. PDF/text = <iframe> on /d/ (the
+   browser's / WebKitGTK's own viewer, no pdf.js), image inline (click = lightbox), audio/video native, SKP = its
+   preview picture, anything else = type icon + system/download button. */
+async function showDoc() {
+  const want = location.hash, q = new URLSearchParams(want.slice(1));
+  const did = q.get('doc'), [ek, rid] = (q.get('of') || '').split(':');
+  if (S.doc?.id === did && S.doc.of === q.get('of')) return;
+  if (S.detail || $('#detail').classList.contains('open')) { closeDetail(); history.replaceState(null, '', want); }
+  S.review = true; S.start = false; S.hist = false; S.doc = { id: did, of: q.get('of'), name: 'Dokument' }; renderSide();
+  $('#title').textContent = '📄 Dokument'; renderCrumbs(); $('#tabs').innerHTML = ''; $('#bar').innerHTML = ''; $('#selbar').classList.remove('on'); $('#gear').hidden = true;
+  const v = $('#view'); v.innerHTML = ''; v.append(waitBox());
+  const mine = () => S.doc?.id === did && location.hash === want;
+  let doc = null, row = null;
+  if (ek && ENT(ek) && +rid) {
+    row = await api(`/api/rows/${ek}/${+rid}`).catch(() => null);
+    doc = row?.documents?.find(x => String(x.id) === did) || null;
+    if (row?.title) S.doc.ofTitle = row.title;
+    if (doc) DOCS.set(did, { doc, ek, id: +rid });
+  }
+  if (!doc) {   // unknown owner (pasted link, old address) or the record no longer lists it: read the file's headers
+    const r = await fetch(`/d/${did}/x`, { method: 'HEAD', credentials: 'same-origin' }).catch(() => null);
+    if (r?.ok) {
+      const cd = r.headers.get('content-disposition') || '', m = /filename\*=UTF-8''([^;]+)/.exec(cd);
+      const name = m ? decodeURIComponent(m[1]) : 'Dokument';
+      doc = { id: +did, name, ext: (name.split('.').pop() || '').toLowerCase(), bytes: +r.headers.get('content-length') || 0, thumb: false };
+    }
+  }
+  if (!mine()) return;
+  v.innerHTML = '';
+  if (!doc) { S.doc.name = 'Dokument fehlt'; wtSoon(); v.append(h('div', { class: 'empty-state' }, 'Dokument nicht gefunden — vielleicht entfernt.')); return; }
+  S.doc.name = doc.name; $('#title').textContent = '📄 ' + doc.name; renderCrumbs(); wtSoon();
+  const url = `/d/${doc.id}/${encodeURIComponent(doc.name)}`, ext = (doc.ext || '').toLowerCase();
+  const head = h('div', { class: 'docv-h' },
+    h('span', { class: 'muted' }, [fmtBytes(doc.bytes || 0), doc.created ? fmtDate(doc.created) : ''].filter(Boolean).join(' · ')),
+    row ? h('span', { class: 'chip docv-of', 'data-href': addrOf(ek, +rid), 'data-title': row.title || '', title: 'Zum Datensatz', onclick: () => openIn(addrOf(ek, +rid), 'here') }, `${ENT(ek).icon} ${row.title || `${ENT(ek).singular} #${rid}`}`) : null,
+    h('span', { class: 'grow' }),
+    h('button', { class: 'btn sm', onclick: () => openIn(url, 'system') }, TAURI ? 'Mit Programm öffnen' : 'Herunterladen'),
+    h('button', { class: 'btn sm', title: 'Link kopieren', onclick: () => copyToClipboard(absLink(url), 'Link kopiert') }, '🔗 Link kopieren'));
+  let body;
+  if (ext === 'pdf' || ext === 'txt' || ext === 'md' || ext === 'csv') body = h('iframe', { src: url, title: doc.name });
+  else if (DRAG_IMG_EXT.includes(ext)) body = h('img', { src: url, alt: doc.name, title: doc.file ? 'Vollbild' : null, onclick: doc.file ? () => lightbox([doc.file], 0) : null });
+  else if (ext === 'mp3' || ext === 'wav' || ext === 'm4a') body = h('audio', { src: url, controls: true });
+  else if (ext === 'mp4' || ext === 'mov') body = h('video', { src: url, controls: true });
+  else if (ext === 'skp' && doc.thumb && doc.file) body = h('div', { class: 'docv-skp' }, h('img', { src: thumb(doc.file, 640), alt: doc.name }), h('div', { class: 'muted' }, `SketchUp-Modell · ${doc.name} · ${fmtBytes(doc.bytes || 0)}`));
+  else body = h('div', { class: 'docv-other' }, docIcon(ext), h('div', {}, doc.name), h('button', { class: 'btn', onclick: () => openIn(url, 'system') }, TAURI ? 'Mit Programm öffnen' : 'Herunterladen'));
+  v.append(h('div', { class: 'docv' }, head, h('div', { class: `docv-b docv-${body.tagName.toLowerCase()}` }, body)));
+}
+
+/* ── Start page (ADR 0010) ───────────────────────────────────────────────
+   The user's own landing page: a list of slots in user_prefs "dashboard" ({slots: [{kind, id, label?}]}), from
+   /api/meta.me.prefs. Slots only reference: kind view → id = view id; kind record → id = "<entity>:<row id>".
+   A slot the viewer cannot see (deleted / foreign private view, unknown kind) is skipped silently. Shown instead
+   of Aufträge only when the user has slots; pinned from the view ⚙ menu ("Auf Startseite"). */
+const startSlots = () => M?.me?.prefs?.dashboard?.slots || [];
+async function saveSlots(slots) {
+  ((M.me ||= {}).prefs ||= {}).dashboard = slots.length ? { slots } : undefined;
+  await api('/api/prefs/dashboard', { method: 'PUT', body: slots.length ? { slots } : null }).catch(fail);
+}
+const isPinned = id => startSlots().some(s => s.kind === 'view' && s.id === id);
+async function togglePin(v) {
+  const had = isPinned(v.id);
+  await saveSlots(had ? startSlots().filter(s => !(s.kind === 'view' && s.id === v.id)) : [...startSlots(), { kind: 'view', id: v.id }]);
+  toast(had ? 'Von der Startseite entfernt' : 'Auf der Startseite'); renderSide();
+}
+/* Sidebar pins (ADR 0010 part 4): user_prefs "sidebar" = {slots: [{kind, id}]} — same slot objects as the Start
+   page, rendered under ⌂ Start in pin order; independent of the Start list. */
+const sideSlots = () => M?.me?.prefs?.sidebar?.slots || [];
+const sameSlot = (a, b) => a.kind === b.kind && String(a.id) === String(b.id);
+const isSidePinned = sl => sideSlots().some(x => sameSlot(x, sl));
+async function toggleSide(sl) {
+  const had = isSidePinned(sl);
+  const slots = had ? sideSlots().filter(x => !sameSlot(x, sl)) : [...sideSlots(), { kind: sl.kind, id: sl.id }];
+  ((M.me ||= {}).prefs ||= {}).sidebar = slots.length ? { slots } : undefined;
+  await api('/api/prefs/sidebar', { method: 'PUT', body: slots.length ? { slots } : null }).catch(fail);
+  toast(had ? 'Von der Seitenleiste gelöst' : 'An die Seitenleiste angeheftet'); renderSide();
+}
+/** Resolve a slot for this viewer → {icon, title, sub, go, count?} or null (not visible → dropped). */
+function slotTarget(s) {
+  if (s.kind === 'view') {
+    const v = M.views.find(x => x.id === s.id); if (!v || !ENT(v.entity)) return null;
+    const e = ENT(v.entity);
+    return { icon: VICON[v.type] || '▦', title: s.label || v.name, sub: `${e.icon} ${e.label}${v.owner ? ' · Nur für mich' : ''}`, href: `#e=${v.entity}&v=${v.id}`, go: () => { S.review = false; selectEntity(v.entity, v.id); }, view: v };
+  }
+  if (s.kind === 'record') {
+    const [ek, id] = String(s.id).split(':'); const e = ENT(ek); if (!e || !+id) return null;
+    return { icon: e.icon, title: s.label || `${e.singular} #${id}`, sub: e.label, href: addrOf(ek, +id), go: () => openDetail(ek, +id, false, s.label || `${e.singular} #${id}`) };
+  }
+  return null;
+}
+async function showStart() {
+  if (S.detail || $('#detail').classList.contains('open')) closeDetail();
+  S.review = true; S.start = true; S.hist = false; S.doc = null; renderSide();
+  pageHash('#start');
+  $('#title').textContent = '⌂ Start'; renderCrumbs(); $('#tabs').innerHTML = ''; $('#bar').innerHTML = ''; $('#selbar').classList.remove('on'); $('#gear').hidden = true;
+  const box = $('#view'); box.innerHTML = '';
+  const slots = startSlots();
+  const shown = slots.map((s, i) => [s, i, slotTarget(s)]).filter(x => x[2]);
+  if (!shown.length) { box.append(h('div', { class: 'empty-state' }, 'Noch nichts auf der Startseite. Eine Ansicht öffnen → ⚙ → „Auf Startseite“.')); return; }
+  const grid = h('div', { class: 'start' }); let dragI = null;
+  const dragWire = (el, i) => {
+    labelDrag(el, () => { dragI = i; });
+    el.addEventListener('dragend', () => { dragI = null; });
+    el.addEventListener('dragenter', e => { if (dragI != null) e.preventDefault(); });
+    el.addEventListener('dragover', e => { if (dragI != null) e.preventDefault(); });
+    el.addEventListener('drop', async e => { e.preventDefault(); if (dragI == null || dragI === i) return; const a = [...slots]; a.splice(i, 0, ...a.splice(dragI, 1)); dragI = null; await saveSlots(a); showStart(); });
+  };
+  // ⚙ widget menu: sidebar pin · inline/card (views only) · remove from Start
+  const gear = (s, i, t) => h('button', { class: 'btn sm sgear', title: 'Widget-Einstellungen', onclick: ev => {
+    ev.stopPropagation();
+    const act = (icon, label, fn) => h('div', { class: 'vs-item', onclick: async () => { closePop(); await fn(); } }, h('span', { class: 'ic' }, icon), h('span', { class: 'grow' }, label));
+    pop(ev.currentTarget, p => p.append(
+      act(isSidePinned(s) ? '📌' : '📍', isSidePinned(s) ? 'Von Seitenleiste lösen' : 'An Seitenleiste anheften', () => toggleSide(s)),
+      t.view ? act(s.display === 'inline' ? '▦' : '☰', s.display === 'inline' ? 'Als Karte anzeigen' : 'Inline anzeigen', async () => {
+        const a = slots.map((x, j) => j !== i ? x : x.display === 'inline' ? (({ display, limit, ...r }) => r)(x) : { ...x, display: 'inline' });
+        await saveSlots(a); showStart(); }) : null,
+      t.view && s.display === 'inline' ? limitRow(s, i, slots) : null,
+      h('div', { class: 'sep' }),
+      act('✕', 'Von Startseite entfernen', async () => { await saveSlots(slots.filter((_, j) => j !== i)); showStart(); })));
+  } }, '⚙');
+  for (const [s, i, t] of shown) {
+    if (t.view && s.display === 'inline') { const sec = inlineSection(s, t, gear(s, i, t)); dragWire($('.sih', sec), i); grid.append(sec); continue; }
+    const n = h('span', { class: 'n muted' }, t.view ? '…' : '');
+    const card = h('div', { class: 'scard', draggable: 'true', title: t.title, 'data-href': t.href || null, 'data-title': t.title, onclick: t.go },
+      h('span', { class: 'ic' }, t.icon), h('div', { class: 'grow' }, h('div', { class: 'nm' }, t.title), h('div', { class: 'muted small' }, t.sub)), n,
+      gear(s, i, t));
+    dragWire(card, i);
+    if (t.view) api('/api/query', { body: { entity: t.view.entity, config: t.view.config } }).then(d => { n.textContent = `${d.rows?.length ?? ''}`; }).catch(() => { n.textContent = ''; });
+    grid.append(card);
+  }
+  box.append(h('div', { class: 'scroll' }, grid));
+}
+
+/* Inline widget: full-width section — header (name, total, link to the full view) + the view's first `limit` rows
+   drawn in the view's own layout (table / gallery / list / board) by the same renderers as the open view, through
+   a read-only context (renderLayout). `limit` per slot, set in the ⚙ menu (limitRow); unset = INLINE_LIMIT. */
+const INLINE_LIMIT = 20, INLINE_MAX = 80;
+/** ⚙ menu row: max rows of an inline widget — range slider (1…INLINE_MAX, default ≈ ¼) + typed number, kept in sync;
+ *  saved on release / Enter / blur. The popover stays open while the Start page redraws. */
+function limitRow(s, i, slots) {
+  const cur = s.limit || INLINE_LIMIT;
+  const rng = h('input', { type: 'range', class: 'lim-rng', min: '1', max: String(INLINE_MAX), step: '1', value: String(Math.min(cur, INLINE_MAX)) });
+  const num = h('input', { type: 'number', class: 'inp lim-num', min: '1', max: '999', step: '1', value: String(cur) });
+  let saved = cur;
+  const save = async n => {
+    n = Math.max(1, Math.min(999, Math.round(+n) || INLINE_LIMIT)); num.value = n; rng.value = Math.min(n, INLINE_MAX);
+    if (n === saved) return; saved = n; slots[i] = { ...slots[i], limit: n };
+    await saveSlots([...slots]); const p = openPop; showStart(); if (p) openPop = p;
+  };
+  rng.addEventListener('input', () => { num.value = rng.value; });
+  rng.addEventListener('change', () => save(rng.value));
+  num.addEventListener('input', () => { if (+num.value >= 1) rng.value = Math.min(+num.value, INLINE_MAX); });
+  num.addEventListener('change', () => save(num.value));
+  num.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); save(num.value); } });
+  return h('div', { class: 'vs-lim', title: 'Maximale Anzahl Einträge im Widget' },
+    h('span', { class: 'ic' }, '#'), h('span', {}, 'Max. Einträge'), rng, num);
+}
+/** First n rows of a query result; group (and sub-group) counts trimmed to match, so grouped layouts stay aligned. */
+function capRows(d, n) {
+  if (d.rows.length <= n) return d;
+  const cut = (gs, left) => { const out = []; for (const g of gs || []) { if (left <= 0) break; const c = Math.min(g.count, left); out.push({ ...g, count: c, ...(g.subs ? { subs: cut(g.subs, c) } : {}) }); left -= c; } return out; };
+  return { ...d, rows: d.rows.slice(0, n), groups: cut(d.groups, n) };
+}
+function inlineSection(s, t, gearBtn) {
+  const v = t.view, n = h('span', { class: 'n muted' }, '…'), lim = s.limit || INLINE_LIMIT;
+  const body = h('div', { class: 'sbody' }, h('div', { class: 'muted pad' }, loader()));
+  const sec = h('div', { class: `sinline lay-${v.type || 'table'}` },
+    h('div', { class: 'sih', draggable: 'true' },
+      h('span', { class: 'ic' }, t.icon),
+      h('span', { class: 'nm', 'data-href': t.href, 'data-title': t.title, onclick: t.go }, t.title),
+      h('span', { class: 'muted small' }, t.sub), n, h('span', { class: 'grow' }),
+      h('span', { class: 'all', 'data-href': t.href, 'data-title': t.title, onclick: t.go }, 'Alle anzeigen →'), gearBtn),
+    body);
+  api('/api/query', { body: { entity: v.entity, config: v.config } }).then(d => {
+    n.textContent = `${d.rows.length}`; body.innerHTML = '';
+    if (!d.rows.length) { body.append(h('div', { class: 'muted pad' }, 'Keine Einträge.')); return; }
+    renderLayout(body, { entity: v.entity, cfg: structuredClone(v.config || {}), vtype: v.type || 'table', data: capRows(d, lim), sel: new Set(), collapsed: new Set(), search: '', trash: false, ro: true });
+    if (d.rows.length > lim) body.append(h('div', { class: 'lf', 'data-href': t.href, 'data-title': t.title, onclick: t.go }, `+ ${d.rows.length - lim} weitere`));
+  }).catch(() => { body.innerHTML = ''; body.append(h('div', { class: 'muted pad' }, 'Konnte nicht geladen werden.')); });
+  return sec;
+}
+
+/* ── quick switcher ──────────────────────────────────────────────────── */
+let qsHits = [], qsHl = 0;
+function openQS() { $('#qs').classList.add('open'); const i = $('#qsi'); i.placeholder = `Suchen … (${MOD} O)`; i.value = ''; $('#qsr').innerHTML = ''; i.focus(); }
+function closeQS() { $('#qs').classList.remove('open'); }
+$('#qs')?.addEventListener('mousedown', e => { if (e.target.id === 'qs') closeQS(); });
+$('#qsi')?.addEventListener('input', () => { clearTimeout(openQS.t); openQS.t = setTimeout(qsSearch, 120); });
+$('#qsi')?.addEventListener('keydown', e => {
+  if (e.key === 'Escape') closeQS();
+  if (e.key === 'ArrowDown') { qsHl = Math.min(qsHl + 1, qsHits.length - 1); drawQS(); e.preventDefault(); }
+  if (e.key === 'ArrowUp') { qsHl = Math.max(qsHl - 1, 0); drawQS(); e.preventDefault(); }
+  if (e.key === 'Enter') { const x = qsHits[qsHl]; if (x) { closeQS(); x.go(); } }
+});
+async function qsSearch() {
+  const q = $('#qsi').value.trim();
+  const nav = [];
+  const ql = q.toLowerCase();
+  for (const e of M.entities) if (!ql || e.label.toLowerCase().includes(ql)) nav.push({ t: `${e.icon} ${e.label}`, e: 'Datenbank', href: `#e=${e.key}`, go: () => { S.review = false; selectEntity(e.key); } });
+  for (const v of M.views) if (ql && v.name.toLowerCase().includes(ql)) nav.push({ t: v.name, e: `Ansicht · ${ENT(v.entity).label}`, href: `#e=${v.entity}&v=${v.id}`, go: () => { S.review = false; selectEntity(v.entity, v.id); } });
+  const rows = q.length >= 2 ? await api(`/api/search?q=${encodeURIComponent(q)}`).catch(() => []) : [];
+  const wk = (await zw.wiki?.search(q, 6).catch(() => [])) || [];   // ADR 0014: group "Wiki"
+  if ($('#qsi').value.trim() !== q) return;   // a newer keystroke won
+  qsHits = [...rows.map(r => ({ t: r.title || '#' + r.id, cover: r.cover, e: ENT(r.entity).singular, href: addrOf(r.entity, r.id), go: () => openDetail(r.entity, r.id, false, r.title || '') })), ...nav].slice(0, 34)
+    .concat(wk.map(x => ({ t: `${x.icon} ${x.name}`, e: x.subgroup, grp: 'Wiki', wiki: true, href: zw.wiki.addr(x.key), go: () => zw.wiki.open(x.key) })));
+  qsHl = 0; drawQS();
+}
+function drawQS() {
+  const r = $('#qsr'); r.innerHTML = '';
+  qsHits.forEach((x, i) => (x.grp && x.grp !== qsHits[i - 1]?.grp ? r.append(h('div', { class: 'qs-g' }, x.grp)) : 0, r.append(h('div', { class: `hit ${i === qsHl ? 'hl' : ''} ${x.wiki ? 'wk-hit' : ''}`, 'data-href': x.href || null, 'data-title': x.t, onclick: () => { closeQS(); x.go(); } }, x.cover ? h('img', { src: thumb(x.cover), alt: '' }) : h('div', { class: 'ph' }), x.t, h('span', { class: 'e' }, x.e)))));
+}
+
+/* ── find on page (desktop app only: WebKitGTK has no find bar; browsers keep their own) ── */
+let findBar = null, findHits = [], findAt = -1;
+function findText() {
+  const q = $('input', findBar).value.toLowerCase();
+  findHits = []; findAt = -1;
+  if (q) {
+    const tw = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, { acceptNode: n => (n.parentElement.closest('#zfind,script,style') || !n.parentElement.getClientRects().length) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT });
+    for (let n; (n = tw.nextNode());) {
+      const t = n.data.toLowerCase();
+      for (let i = t.indexOf(q); i >= 0; i = t.indexOf(q, i + q.length)) { const r = new Range(); r.setStart(n, i); r.setEnd(n, i + q.length); findHits.push(r); }
+    }
+  }
+  CSS.highlights.set('zf', new Highlight(...findHits));
+  findStep(1);
+}
+function findStep(d) {
+  if (findHits.some(r => !r.startContainer.isConnected)) { findAt = -1; return findText(); }   // page re-rendered
+  findAt = findHits.length ? (findAt + d + findHits.length) % findHits.length : -1;
+  const cur = findHits[findAt];
+  CSS.highlights.set('zf-cur', cur ? new Highlight(cur) : new Highlight());
+  cur?.startContainer.parentElement.scrollIntoView({ block: 'center', inline: 'nearest' });
+  $('.n', findBar).textContent = $('input', findBar).value ? (findHits.length ? `${findAt + 1}/${findHits.length}` : '0/0') : '';
+}
+function openFind() {
+  if (!findBar) {
+    const inp = h('input', { placeholder: 'Auf Seite suchen', autocomplete: 'off' });
+    inp.addEventListener('input', findText);
+    inp.addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault(); findStep(e.shiftKey ? -1 : 1); }
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeFind(); }
+    });
+    findBar = h('div', { id: 'zfind' }, inp, h('span', { class: 'n' }),
+      h('button', { class: 'btn sm', title: 'Vorheriger (Umschalt+Enter)', onclick: () => findStep(-1) }, '↑'),
+      h('button', { class: 'btn sm', title: 'Nächster (Enter)', onclick: () => findStep(1) }, '↓'),
+      h('button', { class: 'btn sm', title: 'Schließen (Esc)', onclick: closeFind }, '✕'));
+    document.body.append(findBar);
+  }
+  findBar.classList.add('open');
+  const i = $('input', findBar); i.focus(); i.select(); if (i.value) findText();
+}
+function closeFind() { findBar?.classList.remove('open'); CSS.highlights.delete('zf'); CSS.highlights.delete('zf-cur'); findHits = []; }
+
+/* ── X-Ray (ADR 0008) ─────────────────────────────────────────────────────
+   Tap Opt/Alt → toggles the X-ray layer: technical detail (field keys, versions, ids) + insight marks painted onto
+   table cells and detail property keys (labels). Tap again turns it off.
+   Two extension points, both cheap:
+   1. Marks (data): `POST /api/insight/{entity} {ids}` → [{row, field, state, group, note}] — core adds field
+      provenance (who wrote it last), each module adds its own via `Module::insights` (Rust). field '' = row line.
+      Two channels (0.10.12): ORIGIN = cell fill (where the value came from: info = a person, no fill · research blue ·
+      enrich violet · legacy grey (old mapping tool / Notion import) · agent brown (other job)); READINESS = cell frame
+      (missing red · warn amber · ok green). Row lines (field '') keep filled dots/pills.
+   2. Markup: any element with class `xr-only` is shown only while X-ray is on — put technical details there.
+   A module script can also register `zw.registerModule({id, xray: (ctx) => void})`; it runs after every
+   paint with ctx = {marks, entity, detail}. */
+const XR = { on: false, cache: new Map(), seq: 0 };
+const XR_RANK = { missing: 3, warn: 2, ok: 1 };                     // readiness → frame
+const XR_ORIGIN = ['info', 'research', 'enrich', 'legacy', 'agent']; // origin → fill
+const XR_WIKI_HINT = `\n→ Wiki: ${MOD}+Mittelklick`;   // ADR 0014
+function xraySet(on) {
+  if (XR.on === on) return;
+  XR.on = on; document.body.classList.toggle('xray', on);
+  requestAnimationFrame(fitTabs);   // Alt-View scope labels widen the tabs
+  if (on) xrayPaint(); else xrayClear();
+}
+function xrayClear() {
+  document.querySelectorAll('[data-xm]').forEach(el => {
+    el.classList.remove('xm-missing', 'xm-warn', 'xm-ok', ...XR_ORIGIN.map(o => 'xo-' + o));
+    if ('xot' in el.dataset) { el.title = el.dataset.xot; delete el.dataset.xot; }
+    delete el.dataset.xm; delete el.dataset.xo;
+  });
+  document.querySelectorAll('.xr-dots, .xr-lines').forEach(x => x.remove());
+  document.querySelectorAll('.xr-sold').forEach(x => x.classList.remove('xr-sold'));
+}
+async function xrayMarks(ek, ids) {
+  const want = ids.filter(id => !XR.cache.has(`${ek}:${id}`));
+  if (want.length) {
+    const r = await api(`/api/insight/${ek}`, { body: { ids: want } }).catch(() => null);
+    if (!r) return null;
+    want.forEach(id => XR.cache.set(`${ek}:${id}`, []));
+    for (const m of r.marks) XR.cache.get(`${ek}:${m.row}`)?.push(m);
+  }
+  return ids.flatMap(id => XR.cache.get(`${ek}:${id}`) || []);
+}
+function xrayMark(el, m) {
+  if (!('xm' in el.dataset)) { el.dataset.xot = el.title || ''; el.title = ''; el.dataset.xm = ''; }
+  if (XR_ORIGIN.includes(m.state)) { el.classList.add('xo-' + m.state); el.dataset.xo = m.state; }
+  else {
+    const cur = el.dataset.xm;
+    if (!cur || XR_RANK[m.state] > XR_RANK[cur]) { if (cur) el.classList.remove('xm-' + cur); el.classList.add('xm-' + m.state); el.dataset.xm = m.state; }
+  }
+  el.title = (el.title ? el.title.replace(XR_WIKI_HINT, '') + '\n' : '') + `${m.group}: ${m.note}` + XR_WIKI_HINT;
+}
+async function xrayPaint() {
+  const seq = ++XR.seq;
+  const jobs = [];
+  if (S.data && S.vtype !== 'board') jobs.push([S.entity, S.data.rows.slice(0, 2000).map(r => r.id), 'table']);
+  if (S.detail) jobs.push([S.detail.entity, [S.detail.id], 'detail']);
+  const got = await Promise.all(jobs.map(([ek, ids]) => xrayMarks(ek, ids)));
+  if (seq !== XR.seq || !XR.on) return;
+  xrayClear();
+  jobs.forEach(([ek, , where], i) => {
+    const marks = got[i] || [];
+    const rows = new Map();
+    for (const m of marks) { if (!rows.has(m.row)) rows.set(m.row, []); rows.get(m.row).push(m); }
+    if (where === 'table') {
+      for (const [id, ms] of rows) {
+        const r = document.querySelector(`#view .tbl .r[data-id="${id}"]`); if (!r) continue;
+        for (const m of ms) { if (!m.field) continue; const c = r.querySelector(`.c[data-f="${m.field}"]`); if (c) xrayMark(c, m); }
+        if (ms.some(m => !m.field && m.state === 'sold')) r.classList.add('xr-sold');   // sold product → whole row greyed
+        const lines = ms.filter(m => !m.field && m.state !== 'sold');
+        if (lines.length) {
+          const t = r.querySelector('.c.title') || r.querySelector('.c[data-f]');
+          t?.prepend(h('span', { class: 'xr-dots', title: lines.map(m => `${m.group}: ${m.note}`).join('\n') }, lines.map(m => h('i', { class: 'xm-' + m.state }, m.group[0]))));
+        }
+      }
+    } else {
+      const box = $('#detail'); const ms = rows.get(S.detail.id) || [];
+      // detail: the mark goes on the property KEY (label), not the value; image strip has no key → strip itself
+      for (const m of ms) { if (!m.field) continue; const ks = box.querySelectorAll(`.pk[data-fk="${m.field}"]`); (ks.length ? ks : box.querySelectorAll(`.imgs[data-f="${m.field}"]`)).forEach(el => xrayMark(el, m)); }
+      const panel = box.querySelector(`[data-xr-panel="${ek}:${S.detail.id}"]`);
+      if (panel) {
+        const groups = new Map();
+        for (const m of ms) { if (!m.field) { if (!groups.has(m.group)) groups.set(m.group, []); groups.get(m.group).push(m); } }
+        panel.append(h('div', { class: 'xr-lines' }, [...groups].map(([g, ls]) => h('div', {}, h('b', {}, g + ' '), ls.map(m => h('span', { class: 'xr-pill xm-' + m.state }, m.note))))));
+      }
+    }
+    for (const mod of Object.values(zw.modules)) try { mod.xray?.({ marks, entity: ek, detail: where === 'detail' }); } catch (e) { console.warn('xray', mod.id, e); }
+  });
+}
+function xrayKeys() {
+  // a bare Alt tap (press + release, no other key in between) toggles X-Ray; Alt+←/→ etc. does not
+  let armed = false;
+  document.addEventListener('keydown', e => { armed = e.key === 'Alt' && !e.repeat ? true : (e.key === 'Alt' ? armed : false); }, true);
+  document.addEventListener('keyup', e => {
+    if (e.key !== 'Alt') return;
+    e.preventDefault();   // no browser menu bar on a bare Alt tap
+    if (armed) xraySet(!XR.on);
+    armed = false;
+  }, true);
+  window.addEventListener('blur', () => { armed = false; });
+}
+
+/* ── keyboard ────────────────────────────────────────────────────────── */
+function keys() {
+  document.addEventListener('keydown', e => {
+    const typing = e.target.closest('input,textarea,[contenteditable="true"]');
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key.toLowerCase() === 'k' || e.key.toLowerCase() === 'o')) { e.preventDefault(); openQS(); return; }   // ⌘O / ⌘K = global search (0.11.16)
+    // ⌘R / Strg+R = the ⤓ pull button (new version from the server); the desktop app has no reload key of its own (0.10.36)
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'r') { e.preventDefault(); location.reload(); return; }
+    if (TAURI && !MAC && e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); e.key === 'ArrowLeft' ? history.back() : history.forward(); return; }
+    // Mac app: ⌘[ / ⌘] like Safari/Finder — Option+← / → stays word-jump in text fields
+    if (TAURI && MAC && e.metaKey && !e.altKey && (e.key === '[' || e.key === ']')) { e.preventDefault(); e.key === '[' ? history.back() : history.forward(); return; }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f' && TAURI && window.CSS?.highlights) { e.preventDefault(); openFind(); return; }
+    // Cmd/Ctrl+Enter submits the frontmost dialog: inline editor › popover › Image Lab (its [data-submit] button)
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !e.defaultPrevented) {
+      const scope = openEditor || openPop || document.querySelector('.lab-overlay');
+      const b = scope && (scope.querySelector('[data-submit]') || scope.querySelector('.btn.primary'));
+      if (b && !b.disabled) { e.preventDefault(); b.click(); }
+      return;
+    }
+    // work tabs (ADR 0012): desktop only — in a browser these keys belong to the browser
+    if (TAURI && S.recWin && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'w') { e.preventDefault(); closeRecWin(); return; }
+    if (TAURI && !S.recWin && (e.ctrlKey || e.metaKey) && !e.altKey) {
+      const k = e.key.toLowerCase();
+      if (k === 't' && !e.shiftKey) { e.preventDefault(); wtNew(); return; }
+      if (k === 'w' && !e.shiftKey) { e.preventDefault(); if (WT.tabs.length < 2) closeRecWin(); else wtClose(WT.active); return; }   // last tab → close the window
+      if (e.key === 'Tab') { e.preventDefault(); wtStep(e.shiftKey ? -1 : 1); return; }
+      if (/^[1-9]$/.test(e.key) && !e.shiftKey) { e.preventDefault(); wtJump(+e.key); return; }
+    }
+    if (typing) return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); doUndo(); return; }
+    if (e.key === 'Escape') { if (openEditor) closeEditor(); else if (openPop) closePop(); else if ($('#qs').classList.contains('open')) closeQS(); else if (S.detail) leaveDetail(); else if (S.sel.size) { S.sel.clear(); render(); renderSel(); } }
+    if (S.recWin) return;   // record window: n, /, 1-9 belong to the table page
+    if (e.key === 'n' && !S.review) { e.preventDefault(); newRow(); }
+    if (e.key === '/' && !S.review) { e.preventDefault(); $('#bar input.inp')?.focus(); }
+    if (/^[1-9]$/.test(e.key) && !S.review) { const v = viewsOf(S.entity)[+e.key - 1]; if (v) selectEntity(S.entity, v.id); }
+  });
+}
+
+/* ── live refresh ────────────────────────────────────────────────────── */
+function sse() {
+  const es = new EventSource('/api/events');
+  let pending = null;
+  es.onmessage = m => {
+    let ev; try { ev = JSON.parse(m.data); } catch { return; }
+    if (ev.kind === 'views') { api('/api/meta').then(m2 => { M.views = m2.views; M.options = m2.options; M.me = m2.me; if (S.recWin) return; if (S.start) showStart(); if (!S.review) { if (S.viewId != null && !curView()) { selectEntity(S.entity); return; } renderTabs(); if (vsOpen?.() && vsPage === 'views') drawVS(vsOpen()); openPop?._redraw?.(); } if (ev.options && ev.actor !== M.user && !S.review && !openEditor) load(true); }); return; }
+    if (ev.kind !== 'rows') return;
+    (ev.ids || []).forEach(id => XR.cache.delete(`${ev.entity}:${id}`));
+    if (ev.entity === S.entity && !S.review && !S.recWin && !openEditor) { clearTimeout(pending); pending = setTimeout(() => load(true), 150); }
+    if (S.detail && ev.entity === S.detail.entity && ev.ids.includes(S.detail.id) && ev.actor && ev.actor !== M.user) {
+      toast(`${ev.actor} hat diesen Eintrag geändert`, 'warn'); openDetail(S.detail.entity, S.detail.id, true);
+    }
+    if (ev.actor && ev.actor !== M.user) api('/api/meta').then(m2 => { M.options = m2.options; zwHook('metaRefresh', m2); });
+  };
+  es.onerror = () => { es.close(); setTimeout(sse, 3000); };
+}
+
+/* ── page dispatch (must stay last — see note near the top) ──────────── */
+if (PAGE === 'login') {
+  $('#f').addEventListener('submit', async e => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const r = await fetch('/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ user: fd.get('user'), password: fd.get('password') }) });
+    if (r.ok) location.href = '/';
+    else $('#err').textContent = (await r.json().catch(() => ({}))).error || 'Fehler';
+  });
+} else boot();

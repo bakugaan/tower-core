@@ -1,6 +1,7 @@
 //! tower-core: the kernel — SQLite + migration runner, the typed entity registry (filled by the modules),
 //! view queries, writes with version check, audit log, undo and trash.
 
+pub mod app;
 pub mod module;
 pub mod prefs;
 pub mod query;

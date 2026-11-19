@@ -1,5 +1,5 @@
-//! The Wiki's prose layer (ADR 0014 §1.3, §3, §3a): authored Markdown read at RUNTIME from zwerk-doc
-//! (`ZWERK_DOC`, default `~/cmd-center/projects/zwerk-doc`), so a doc edit shows without a deploy. A host
+//! The Wiki's prose layer (ADR 0014 §1.3, §3, §3a): authored Markdown read at RUNTIME from the app's doc dir
+//! (`<prefix>_DOC`, default `~/<App::doc_home>`), so a doc edit shows without a deploy. A host
 //! without the docs gets [`Docs::empty`] — facts only, never an error.
 //!
 //! Address convention (where the prose of a key lives):
@@ -72,13 +72,13 @@ pub struct Docs {
     pub prose: HashMap<String, Vec<(String, String)>>,
 }
 
-/// `ZWERK_DOC`, else `$HOME/cmd-center/projects/zwerk-doc`.
+/// `<prefix>_DOC` (e.g. `ZWERK_DOC`), else `$HOME/<App::doc_home>` (see [`crate::app`]).
 pub fn default_root() -> PathBuf {
-    if let Some(p) = std::env::var_os("ZWERK_DOC") {
+    if let Some(p) = crate::app::var_os("DOC") {
         return PathBuf::from(p);
     }
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
-    home.join("cmd-center/projects/zwerk-doc")
+    home.join(crate::app::get().doc_home)
 }
 
 /// URL-ish slug: lower case, umlauts folded (ä→ae …), every other non-alphanumeric run → `-`.

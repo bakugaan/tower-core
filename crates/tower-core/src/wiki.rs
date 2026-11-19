@@ -196,6 +196,17 @@ pub fn value_text(f: &Field, v: &Value, lang: Lang) -> String {
     }
 }
 
+/// Every string of a generated page with the app placeholders (`{ENV}`, `{DOC_HOME}`) filled in (see
+/// [`crate::app::fill`]) — the kernel's texts name env vars by the running app's prefix.
+fn fill_app(v: &mut Value) {
+    match v {
+        Value::String(s) if s.contains('{') => *s = crate::app::fill(s),
+        Value::Array(a) => a.iter_mut().for_each(fill_app),
+        Value::Object(m) => m.values_mut().for_each(fill_app),
+        _ => {}
+    }
+}
+
 fn stat(label: &str, value: impl Into<Value>) -> Value {
     json!({"label": label, "value": value.into()})
 }
@@ -266,9 +277,10 @@ fn call(tool: &str, args: Value) -> String {
 }
 
 impl Wiki {
-    /// Walk the linked modules (the app's domain module first). `core_tools` = the MCP tools the app's MCP
-    /// server defines itself (zwerk-mcp `core_tools()`); they attach to the first module. Every module's own
-    /// `mcp_tools()` is taken from the walk.
+    /// Walk the linked modules (the app's domain module first). `core_tools` = the kernel's MCP tools
+    /// (`tower_mcp::core_tools()`), optionally merged with the domain module's in the app's `tools/list` order;
+    /// they attach to the first module. Every module's own `mcp_tools()` is taken from the walk (a domain tool
+    /// already in `core_tools` is not added twice).
     pub fn new(mods: &[Arc<dyn Module>], core_tools: &[McpTool], user: &str) -> Wiki {
         let domain = mods.first().map(|m| m.id()).unwrap_or_default();
         let mut out = vec![];
@@ -278,7 +290,9 @@ impl Wiki {
             if id == domain {
                 tools.extend(core_tools.iter().map(|t| ToolInfo { name: t.name, writer: t.writer, module: id, def: (t.def)() }));
             }
-            tools.extend(m.mcp_tools().iter().map(|t| ToolInfo { name: t.name, writer: t.writer, module: id, def: (t.def)() }));
+            // the domain module's own tools may already be in `core_tools` (the app's full tools/list order)
+            let own: Vec<McpTool> = m.mcp_tools().into_iter().filter(|t| !tools.iter().any(|x| x.name == t.name)).collect();
+            tools.extend(own.iter().map(|t| ToolInfo { name: t.name, writer: t.writer, module: id, def: (t.def)() }));
             out.push(ModInfo {
                 id,
                 label: m.label(),
@@ -387,7 +401,7 @@ impl Wiki {
         }
         for c in CONCEPTS {
             let cat = if c.key.starts_with("ui:") { "ui" } else { "platform" };
-            v.push(e(c.key.to_string(), c.name.to_string(), c.icon, cat, c.group.to_string()));
+            v.push(e(c.key.to_string(), crate::app::fill(c.name), c.icon, cat, c.group.to_string()));
         }
         for a in &self.docs.adrs {
             v.push(e(format!("adr:{}", a.num), format!("{} · {}", a.num, a.title), "⚖", "adr", if a.archived { tr(self.lang, "Implemented (archive)").into() } else { tr(self.lang, "Open / in progress").into() }));
@@ -508,6 +522,7 @@ impl Wiki {
         if let Some(a) = page["sections"].as_array_mut() {
             a.extend(extra);
         }
+        fill_app(&mut page);
         Ok(Some(page))
     }
 
@@ -922,7 +937,7 @@ impl Wiki {
         let ml = self.module(t.module).map(|m| m.label).unwrap_or(t.module);
         let stats = vec![
             stat(tr(self.lang, "Name"), t.name),
-            stat(tr(self.lang, "Role"), tr(self.lang, if t.writer { "writing (ZWERK_MCP_ROLE=writer)" } else { "reading (reader)" })),
+            stat(tr(self.lang, "Role"), tr(self.lang, if t.writer { "writing ({ENV}_MCP_ROLE=writer)" } else { "reading (reader)" })),
             stat(tr(self.lang, "Module"), ml),
             stat(tr(self.lang, "Required fields"), if req.is_empty() { "—".to_string() } else { req.join(", ") }),
         ];
@@ -960,7 +975,7 @@ impl Wiki {
         }
         if t.writer {
             s.add("rueckgaengig", line(tr(self.lang, "Writes via tower_core::write"), Some(tr(self.lang, "Audit batch under the MCP actor; undo in the web UI (history)").into())));
-            s.add("voraussetzungen", line("ZWERK_MCP_ROLE=writer", Some(tr(self.lang, "otherwise not listed and not callable").into())));
+            s.add("voraussetzungen", line("{ENV}_MCP_ROLE=writer", Some(tr(self.lang, "otherwise not listed and not callable").into())));
         }
         // example call: required args with placeholders (database / id filled sensibly)
         let mut args = serde_json::Map::new();
@@ -1015,15 +1030,15 @@ pub const CONCEPTS: &[Concept] = &[
         stats: &[("Key (keyboard)","Tap Alt/Opt briefly (on/off)"), ("Code name","xray")],
         how: &[("Switch on/off","Press Alt (Mac: Opt) alone briefly and release; again = off"), ("Read","Field keys, versions, origin and marks appear; cells/properties are tinted"), ("To the wiki","Detail page: „→ Wiki“ next to a field key")],
         chain: &[("app.js xrayKeys()","Alt tap without another key in between → xraySet() toggles body.xray"), ("POST /api/insight/{entity}","Core origin + Module::insights() of every module → marks {row, field, state, group, note}"), ("app.js XR.cache","Marks per entity:id; SSE rows clears the entry"), ("CSS .xr-only","Elements that are only visible in the Alt-View")],
-        src: &[("crates/zwerk-server/ui/app.js","xrayKeys · xraySet · xrayPaint"), ("crates/tower-core/src/module.rs","Module::insights · Mark")],
+        src: &[("crates/tower-web/ui/app.js","xrayKeys · xraySet · xrayPaint"), ("crates/tower-core/src/module.rs","Module::insights · Mark")],
         refs: &["ui:wiki", "platform:modules"],
     },
     Concept {
         key: "ui:wiki", name: "Wiki", icon: "📖", group: "View", kinds: &["UI", "Reference"], adrs: &["0014"],
         stats: &[("Open","📖 at the top · Ctrl/⌘ + middle click on something · Ctrl/⌘+K · right click „Im Wiki erklären“"), ("Address","#wiki=<key>")],
         how: &[("Explain something","Hold Ctrl (Mac: ⌘) and click a cell, property or action with the middle mouse button"), ("Browse","◀ ▶ · Alt+←/→ (Mac ⌘[ ⌘]) · mouse back/forward"), ("Depth","on = tables, source files, schemas, architecture chain; off = usage only"), ("Pin","Side panel on the right, follows the open record")],
-        chain: &[("ui/wiki.js wikiRef(el)","Element → entry: data-wiki › data-act › data-q › relation chip › data-f/.pk[data-fk] › data-href"), ("GET /api/wiki/{key}?record=","api.rs wiki_page → tower_core::wiki::Wiki::page"), ("tower_core::wiki","Facts from registry() + module walk (actions, jobs, MCP tools)"), ("tower_core::wiki_docs","Prose at runtime from ZWERK_DOC (changeable without a deploy)")],
-        src: &[("crates/tower-core/src/wiki.rs","Page building"), ("crates/tower-core/src/wiki_docs.rs","Prose + guides"), ("crates/zwerk-server/ui/wiki.js","Window + click verb"), ("crates/tower-core/ui/resolve.js","wikiRef · qRef")],
+        chain: &[("ui/wiki.js wikiRef(el)","Element → entry: data-wiki › data-act › data-q › relation chip › data-f/.pk[data-fk] › data-href"), ("GET /api/wiki/{key}?record=","api.rs wiki_page → tower_core::wiki::Wiki::page"), ("tower_core::wiki","Facts from registry() + module walk (actions, jobs, MCP tools)"), ("tower_core::wiki_docs","Prose at runtime from {ENV}_DOC (changeable without a deploy)")],
+        src: &[("crates/tower-core/src/wiki.rs","Page building"), ("crates/tower-core/src/wiki_docs.rs","Prose + guides"), ("crates/tower-web/ui/wiki.js","Window + click verb"), ("crates/tower-core/ui/resolve.js","wikiRef · qRef")],
         refs: &["platform:docs", "ui:alt-view", "ui:search"],
     },
     Concept {
@@ -1031,7 +1046,7 @@ pub const CONCEPTS: &[Concept] = &[
         stats: &[("Key (keyboard)","Ctrl+K / ⌘K")],
         how: &[("Search","Ctrl/⌘+K, type: records, databases, views and wiki entries in groups"), ("Open","↑/↓ and Enter, or click")],
         chain: &[("app.js openQS() / qsSearch()","Databases + views from /api/meta, records from GET /api/search?q="), ("tower_core::query::search","Full text over the title/search fields"), ("zw.wiki.search","Wiki index as the group „Wiki“")],
-        src: &[("crates/zwerk-server/ui/app.js","openQS · qsSearch · drawQS")],
+        src: &[("crates/tower-web/ui/app.js","openQS · qsSearch · drawQS")],
         refs: &["ui:wiki", "ui:detail"],
     },
     Concept {
@@ -1039,7 +1054,7 @@ pub const CONCEPTS: &[Concept] = &[
         stats: &[("Table","views"), ("Layouts","Table · gallery · list · board")],
         how: &[("Switch","Tabs at the top; 1–9 jumps to the n-th view"), ("Configure","⚙: filter, sort, groups, columns, layout — saves itself"), ("Only for me","private view (owner = you), „Nur für mich“")],
         chain: &[("app.js load()","POST /api/query {entity, config, trash}"), ("tower_core::query::Query::build","ViewConfig → one SELECT with bound values"), ("tower_core::views","the only write door of the views table; create/delete/reorder audited (pseudo-entity _views)"), ("SSE views","other tabs reload /api/meta")],
-        src: &[("crates/tower-core/src/views.rs","create · update · delete · reorder"), ("crates/tower-core/src/query.rs","ViewConfig · Query::build"), ("crates/zwerk-server/ui/views.js","⚙ view settings")],
+        src: &[("crates/tower-core/src/views.rs","create · update · delete · reorder"), ("crates/tower-core/src/query.rs","ViewConfig · Query::build"), ("crates/tower-web/ui/views.js","⚙ view settings")],
         refs: &["ui:start", "platform:write-path"],
     },
     Concept {
@@ -1047,7 +1062,7 @@ pub const CONCEPTS: &[Concept] = &[
         stats: &[("Open as","Side (right) · centre · full screen — per view")],
         how: &[("Open","Click a row/card"), ("Edit","Click a property; page content (note) below"), ("Actions","Module buttons at the top (RowAction, scope row)")],
         chain: &[("app.js openDetail(ek, id)","GET /api/rows/{entity}/{id} → values, images, documents, note_html"), ("SSE rows","if someone else changes the record, the page reloads (notice)")],
-        src: &[("crates/zwerk-server/ui/app.js","openDetail · saveField")],
+        src: &[("crates/tower-web/ui/app.js","openDetail · saveField")],
         refs: &["platform:write-path", "ui:context-menu"],
     },
     Concept {
@@ -1055,7 +1070,7 @@ pub const CONCEPTS: &[Concept] = &[
         stats: &[("New tab","Ctrl+click (Mac app ⌘+click) · middle click"), ("New window","⌘+click (Mac app ⌘⇧+click)")],
         how: &[("Open","Click anything that has an address (data-href) with a modifier"), ("Desktop keys","Ctrl/⌘+T new · +W close · +Tab next · +1…9 jump"), ("Remembered","a window's tabs survive a reload (sessionStorage, user_prefs worktabs)")],
         chain: &[("app.js openIn(href, target)","one bottleneck: here · tab · window · system"), ("app.js wtAdd / wtActivate","Tab = one zwerk address (#e=…, #doc=…, #wiki=…)"), ("Desktop on_new_window","new window with &wt=new")],
-        src: &[("crates/zwerk-server/ui/app.js","openIn · wtInit · wtAdd · wtRender")],
+        src: &[("crates/tower-web/ui/app.js","openIn · wtInit · wtAdd · wtRender")],
         refs: &["ui:context-menu", "ui:wiki"],
     },
     Concept {
@@ -1063,7 +1078,7 @@ pub const CONCEPTS: &[Concept] = &[
         stats: &[("Where","after the page title at the top · after the record kind in the detail head")],
         how: &[("Jump back","Click a crumb: that level opens, Back returns to the deeper record"), ("Record chain","Relation chips and linked rows inside a record extend the chain; at most 6 shown, older ones behind „…“"), ("Elsewhere","Ctrl/⌘/middle/right click on a crumb as on any link")],
         chain: &[("app.js crumbsPage() / renderCrumbs()","Page trail derived from the open page (view, document → record)"), ("app.js nextTrail() → history.state.trail","Walked record chain, kept per history entry (Back/Forward/reload)"), ("app.js crumbsEl()","Each crumb carries data-href + data-title → openIn() / openDetail()")],
-        src: &[("crates/zwerk-server/ui/app.js","crumbsEl · crumbsPage · renderCrumbs · nextTrail · crumbsRec")],
+        src: &[("crates/tower-web/ui/app.js","crumbsEl · crumbsPage · renderCrumbs · nextTrail · crumbsRec")],
         refs: &["ui:worktabs", "ui:context-menu", "ui:detail"],
     },
     Concept {
@@ -1071,7 +1086,7 @@ pub const CONCEPTS: &[Concept] = &[
         stats: &[("Where","every element with data-href")],
         how: &[("Open","Right-click a row, card, link, document"), ("Entries","„In neuem Tab / Fenster öffnen“ · „Link kopieren“ · „Mit Programm öffnen“ / „Herunterladen“ · „Im Wiki erklären“")],
         chain: &[("app.js ctxMenu(el, x, y)","one capture contextmenu listener on [data-href]"), ("openIn(…, 'system')","Desktop: open_system (Tauri) · browser: download")],
-        src: &[("crates/zwerk-server/ui/app.js","ctxMenu · ctxHints · openSystem")],
+        src: &[("crates/tower-web/ui/app.js","ctxMenu · ctxHints · openSystem")],
         refs: &["ui:worktabs", "ui:wiki"],
     },
     Concept {
@@ -1079,7 +1094,7 @@ pub const CONCEPTS: &[Concept] = &[
         stats: &[("Address","#start"), ("Storage","user_prefs dashboard (per user)")],
         how: &[("Pin","⚙ → „Auf Startseite“"), ("Arrange","Drag cards; ⚙ on a card: „Inline anzeigen“, „An Seitenleiste anheften“")],
         chain: &[("app.js showStart()","Cards from user_prefs dashboard"), ("PUT /api/prefs/{key}","tower_core::prefs::set (fixed key list prefs::KEYS)")],
-        src: &[("crates/tower-core/src/prefs.rs","KEYS · set"), ("crates/zwerk-server/ui/app.js","showStart")],
+        src: &[("crates/tower-core/src/prefs.rs","KEYS · set"), ("crates/tower-web/ui/app.js","showStart")],
         refs: &["ui:views"],
     },
     Concept {
@@ -1087,7 +1102,7 @@ pub const CONCEPTS: &[Concept] = &[
         stats: &[("Key (keyboard)","Strg/⌘+Z"), ("Unit","one batch (one write transaction)")],
         how: &[("Last change","Ctrl/⌘+Z or „Rückgängig“ in the notice"), ("Older ones","History (#history) — every batch on its own")],
         chain: &[("app.js doUndo(batch)","POST /api/undo {batch}"), ("tower_core::write::undo","replays the batch's audit_log rows backwards — as a new batch"), ("SSE rows","affected entities reload")],
-        src: &[("crates/tower-core/src/write.rs","undo"), ("crates/zwerk-server/src/api.rs","undo")],
+        src: &[("crates/tower-core/src/write.rs","undo"), ("crates/tower-web/src/lib.rs","undo")],
         refs: &["platform:write-path"],
     },
     Concept {
@@ -1111,7 +1126,7 @@ pub const CONCEPTS: &[Concept] = &[
         stats: &[("Door","tower_core::write (the only one)"), ("Unit","Batch = transaction = one undo step"), ("Conflict","stale version → Conflict → HTTP 409")],
         how: &[("Rule","Never change business data directly via SQL — always through tower_core::write (or a domain action built on it)")],
         chain: &[("UI","app.js saveField() → PATCH /api/rows/{entity}/{id} {version, changes}"), ("Route","api.rs patch_row (auth_mw: cookie zw + header x-csrf)"), ("Write door","tower_core::write::update → new_batch + update_in (check version, normalise values)"), ("Audit","audit_log: one row per changed field (old/new, actor, batch_id)"), ("SSE","emit → {kind:\"rows\", entity, ids, actor, batch} an /api/events (+ related_emit)"), ("Other tabs","app.js sse() → load(true) of the open view"), ("Undo","POST /api/undo {batch} → write::undo")],
-        src: &[("crates/tower-core/src/write.rs","new_batch · update_in · create_in · set_trashed · undo"), ("crates/zwerk-server/src/api.rs","patch_row · create_row · trash · undo · emit")],
+        src: &[("crates/tower-core/src/write.rs","new_batch · update_in · create_in · set_trashed · undo"), ("crates/tower-web/src/lib.rs","patch_row · create_row · trash · undo · emit")],
         refs: &["platform:sse", "platform:database", "ui:undo", "platform:mcp"],
     },
     Concept {
@@ -1119,7 +1134,7 @@ pub const CONCEPTS: &[Concept] = &[
         stats: &[("Endpoint","GET /api/events"), ("Events","rows · views")],
         how: &[("Effect","a change in one tab shows in all other open tabs/windows")],
         chain: &[("tower_core::module::emit","broadcast channel in the server process (AppState.events)"), ("api.rs events()","Server-sent events per connected tab"), ("app.js sse()","rows → reload the view (150 ms debounced), reload an open detail page of another author"), ("Limit","zwerk-mcp is a separate process without broadcast: MCP writes trigger NO SSE — open tabs show them only on the next load")],
-        src: &[("crates/tower-core/src/module.rs","emit"), ("crates/zwerk-server/src/api.rs","events · related_emit")],
+        src: &[("crates/tower-core/src/module.rs","emit"), ("crates/tower-web/src/lib.rs","events · related_emit")],
         refs: &["platform:write-path", "platform:mcp"],
     },
     Concept {
@@ -1132,10 +1147,10 @@ pub const CONCEPTS: &[Concept] = &[
     },
     Concept {
         key: "platform:mcp", name: "MCP server (zwerk-mcp)", icon: "🔌", group: "Access", kinds: &["Platform", "MCP"], adrs: &["0006"],
-        stats: &[("Transport","stdio, JSON-RPC 2.0 (no network)"), ("Roles","reader (default) · writer"), ("Env","ZWERK_MCP_ROLE · ZWERK_MCP_ACTOR · ZWERK_DATA · ZWERK_DB")],
+        stats: &[("Transport","stdio, JSON-RPC 2.0 (no network)"), ("Roles","reader (default) · writer"), ("Env","{ENV}_MCP_ROLE · {ENV}_MCP_ACTOR · {ENV}_DATA · {ENV}_DB")],
         how: &[("From Hermes","tools are named mcp__zwerk__<name>"), ("Read first","list_databases shows fields and options")],
         chain: &[("Hermes","starts zwerk-mcp as a child process"), ("tools/list","core_tools() + mcp_tools() of the linked modules; writer tools only with role writer"), ("tools/call → Server::call","check the role, run the tool"), ("tower_core::write","same version check, audit, batches as the UI"), ("no SSE","own process without broadcast — open tabs see MCP changes only after a reload")],
-        src: &[("crates/zwerk-mcp/src/lib.rs","core_tools · all_tools · Server::handle"), ("crates/zwerk-mcp/src/main.rs","stdio loop")],
+        src: &[("crates/tower-mcp/src/lib.rs","core_tools · Server::handle · run"), ("crates/zwerk-mcp/src/lib.rs","all_tools · modules")],
         refs: &["platform:write-path", "platform:sse"],
     },
     Concept {
@@ -1159,12 +1174,12 @@ pub const CONCEPTS: &[Concept] = &[
         stats: &[("Password","argon2id"), ("Session","cookie zw (HttpOnly, SameSite=Lax), only SHA-256 stored"), ("CSRF","header x-csrf on every non-GET"), ("Network","127.0.0.1; from outside only via tailscale serve")],
         how: &[("Create a user","zwerk-server user <name> --password …")],
         chain: &[("api.rs auth_mw","public paths (/health, /login, /app.js, /wiki.js …) open; otherwise cookie + CSRF"), ("security_headers","CSP script-src 'self' (no inline JS), nosniff, X-Frame-Options")],
-        src: &[("crates/zwerk-server/src/api.rs","auth_mw · security_headers · login")],
+        src: &[("crates/tower-web/src/lib.rs","auth_mw · security_headers · login")],
         refs: &["platform:deploy"],
     },
     Concept {
-        key: "platform:docs", name: "Documentation (ZWERK_DOC)", icon: "📚", group: "Build", kinds: &["Platform", "Wiki"], adrs: &["0014"],
-        stats: &[("Location","ZWERK_DOC, else ~/cmd-center/projects/zwerk-doc"), ("Gelesen","at runtime, per request — no deploy")],
+        key: "platform:docs", name: "Documentation ({ENV}_DOC)", icon: "📚", group: "Build", kinds: &["Platform", "Wiki"], adrs: &["0014"],
+        stats: &[("Location","{ENV}_DOC, else ~/{DOC_HOME}"), ("Gelesen","at runtime, per request — no deploy")],
         how: &[("Attach prose to an entry","line <!-- wiki:<key> --> above a heading in a doc file"), ("Module","lead of modules/<id>.md"), ("Guide","guides/<nn>-<slug>.md mit verified: <Version>")],
         chain: &[("Docs::load","liest modules/, platform/, zwerk/, decisions/, glossary.md, guides/"), ("wiki_docs::render","Markdown → sanitised HTML; [[wiki:…]] → slot, [[open:…]] → try-it button")],
         src: &[("crates/tower-core/src/wiki_docs.rs","Docs · render · plain")],
@@ -1379,7 +1394,7 @@ impl Wiki {
             "mcp" => {
                 let Some(t) = self.tool(rest) else { return v };
                 v.push(step(1, tr(self.lang, "Hermes"), format!("mcp__zwerk__{} → zwerk-mcp (stdio JSON-RPC tools/call)", t.name)));
-                v.push(step(2, tr(self.lang, "Role"), tr(self.lang, if t.writer { "Server::call: only with ZWERK_MCP_ROLE=writer" } else { "Server::call: reader is enough" }).into()));
+                v.push(step(2, tr(self.lang, "Role"), tr(self.lang, if t.writer { "Server::call: only with {ENV}_MCP_ROLE=writer" } else { "Server::call: reader is enough" }).into()));
                 v.push(step(3, tr(self.lang, "Handler"), if t.module == self.domain { format!("zwerk-mcp core_tools() → {}", t.name) } else { fill(tr(self.lang, "Module::mcp_tools() of {0}"), &[&t.module]) }));
                 if t.writer {
                     v.push(step(4, tr(self.lang, "Write"), tr(self.lang, "tower_core::write → audit_log under the MCP actor").into()));

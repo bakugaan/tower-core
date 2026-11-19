@@ -1,0 +1,12 @@
+[package]
+name = "tower-mcp"
+edition.workspace = true
+version.workspace = true
+description = "Kernel MCP server: stdio JSON-RPC, role check, core tools (list_databases/find/get/history/create/update) + module tools"
+
+[dependencies]
+anyhow.workspace = true
+rusqlite.workspace = true
+serde_json.workspace = true
+tower-core.workspace = true
+tower-files.workspace = true

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="de" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="{{THEME}}">
+<title>{{APP}} · Anmelden</title>
+<link rel="stylesheet" href="/app.css">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="{{APP}}">
+<link rel="icon" href="/icon.svg">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+</head>
+<body>
+<div class="login">
+  <form id="f" method="post" action="/api/login" autocomplete="on">
+    <h1>{{APP}}</h1>
+    <input class="inp" name="user" placeholder="Name" autocomplete="username" autocapitalize="none" required autofocus>
+    <input class="inp" name="password" type="password" placeholder="Passwort" autocomplete="current-password" required>
+    <button class="btn primary" type="submit">Anmelden</button>
+    <div class="err" id="err"></div>
+  </form>
+</div>
+<script src="/app.js" data-page="login"></script>
+</body>
+</html>

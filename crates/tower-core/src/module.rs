@@ -106,8 +106,8 @@ pub struct ToolCtx<'a> {
     pub actor: &'a str,
 }
 
-/// One MCP tool a module contributes to `zwerk-mcp`. `def` returns `{name, description, inputSchema}`.
-/// `writer` tools are listed and callable only with `ZWERK_MCP_ROLE=writer`.
+/// One MCP tool a module contributes to the app's MCP server (`tower-mcp`). `def` returns
+/// `{name, description, inputSchema}`. `writer` tools are listed and callable only with `<prefix>_MCP_ROLE=writer`.
 #[derive(Clone, Copy)]
 pub struct McpTool {
     pub name: &'static str,
