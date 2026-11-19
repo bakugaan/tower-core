@@ -558,7 +558,35 @@ fn build() -> Registry {
     Registry { entities: vec![products, clients, orders, order_items, parts, partners] }
 }
 
+static REG: OnceLock<Registry> = OnceLock::new();
+
+/// The six Zeitwerk entities as built here (what `CoreModule::entities()` declares). Not the registry:
+/// the registry is whatever the binary assembled from its modules with [`init`].
+pub fn core_entities() -> &'static [Entity] {
+    static CORE: OnceLock<Vec<Entity>> = OnceLock::new();
+    CORE.get_or_init(|| build().entities)
+}
+
+/// Fill the registry once at startup with the entities of every registered module (in module order).
+/// Errors on a duplicate entity key or when it was already filled with a different entity list.
+pub fn init(entities: Vec<Entity>) -> anyhow::Result<()> {
+    let mut seen = std::collections::HashSet::new();
+    for e in &entities {
+        anyhow::ensure!(seen.insert(e.key), "duplicate entity key {}", e.key);
+    }
+    let keys: Vec<&str> = entities.iter().map(|e| e.key).collect();
+    let reg = REG.get_or_init(|| Registry { entities });
+    let have: Vec<&str> = reg.entities.iter().map(|e| e.key).collect();
+    anyhow::ensure!(have == keys, "registry already initialised with {have:?}, not {keys:?}");
+    Ok(())
+}
+
+/// Tests: fill the registry with the core entities (idempotent, any thread).
+pub fn test_registry() {
+    REG.get_or_init(|| Registry { entities: core_entities().to_vec() });
+}
+
+/// The entity registry. Panics when called before [`init`].
 pub fn registry() -> &'static Registry {
-    static REG: OnceLock<Registry> = OnceLock::new();
-    REG.get_or_init(build)
+    REG.get().expect("registry not initialised — call schema::init at startup")
 }

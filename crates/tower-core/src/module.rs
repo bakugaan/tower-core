@@ -143,8 +143,8 @@ pub trait Module: Send + Sync {
     fn permission(&self) -> Option<&'static str> {
         None
     }
-    /// Entities the module adds to the registry. (Core's are `registry()`; no feature module adds any yet —
-    /// the server refuses to start if one does, until the registry is assembled from modules.)
+    /// Entities the module adds to the registry. The binary assembles the registry from every module's
+    /// entities at startup ([`init_registry`]); entity keys must be unique across modules.
     fn entities(&self) -> &'static [Entity] {
         &[]
     }
@@ -193,11 +193,24 @@ impl Module for CoreModule {
         "Zeitwerk"
     }
     fn entities(&self) -> &'static [Entity] {
-        &crate::registry().entities
+        crate::schema::core_entities()
     }
     fn migrations(&self) -> &'static [Migration] {
         crate::MIGRATIONS
     }
+}
+
+/// Assemble the registry from the modules' entities (in module order) and fill it — once, at startup,
+/// before anything reads `registry()`. Errors on a duplicate entity key across modules.
+pub fn init_registry<'a>(mods: impl IntoIterator<Item = &'a dyn Module>) -> anyhow::Result<()> {
+    let mut all: Vec<Entity> = Vec::new();
+    for m in mods {
+        for e in m.entities() {
+            anyhow::ensure!(all.iter().all(|x| x.key != e.key), "module {}: entity {} is already registered", m.id(), e.key);
+            all.push(e.clone());
+        }
+    }
+    crate::schema::init(all)
 }
 
 /// Permission check. Roles are not modelled yet (philip / artur hold `*`), so every logged-in user
@@ -238,5 +251,30 @@ pub mod web {
             let code = if s.contains("not found") { StatusCode::NOT_FOUND } else { StatusCode::BAD_REQUEST };
             ApiError(code, s)
         }
+    }
+}
+
+#[cfg(test)]
+mod registry_tests {
+    use super::*;
+
+    struct Dup;
+    impl Module for Dup {
+        fn id(&self) -> &'static str {
+            "dup"
+        }
+        fn label(&self) -> &'static str {
+            "Dup"
+        }
+        fn entities(&self) -> &'static [Entity] {
+            &crate::schema::core_entities()[..1]
+        }
+    }
+
+    #[test]
+    fn duplicate_entity_key_across_modules_is_refused() {
+        let mods: [&dyn Module; 2] = [&CoreModule, &Dup];
+        let e = init_registry(mods).unwrap_err().to_string();
+        assert!(e.contains("module dup: entity products is already registered"), "{e}");
     }
 }

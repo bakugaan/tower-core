@@ -233,6 +233,7 @@ mod migration_tests {
 
     #[test]
     fn legacy_migrations_table_is_renamed_to_core_idempotently() {
+        crate::schema::test_registry();
         let c = Connection::open_in_memory().unwrap();
         c.execute_batch("CREATE TABLE _migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL);
             INSERT INTO _migrations VALUES ('001_init', '2026-11-04T13:40:41'), ('002_x', '2026-11-04T13:40:42');").unwrap();
@@ -253,6 +254,7 @@ mod migration_tests {
 
     #[test]
     fn same_name_in_two_modules_runs_twice() {
+        crate::schema::test_registry();
         let c = Connection::open_in_memory().unwrap();
         ensure_migrations_table(&c).unwrap();
         let m = [Migration { name: "001_t", sql: "CREATE TABLE IF NOT EXISTS t (x);" }];

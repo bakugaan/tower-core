@@ -565,6 +565,7 @@ mod tests {
 
     #[test]
     fn render_is_sanitised_and_knows_the_markup() {
+        crate::schema::test_registry();
         let h = render("Hi <script>alert(1)</script> [[wiki:entity:products]] [[open:e=products&v=2]] [x](../a.md) [y](javascript:alert(1)) [z](https://a.b)\n\n> [!tip]\n> Alt drücken\n\n<!-- wiki:x -->\n![bild](guides/_assets/a.png)", &names, crate::wiki_i18n::Lang::En);
         assert!(!h.contains("<script"), "{h}");
         assert!(h.contains("&lt;script&gt;"));
@@ -585,6 +586,7 @@ mod tests {
 
     #[test]
     fn markers_leads_glossary_guides() {
+        crate::schema::test_registry();
         let dir = std::env::temp_dir().join(format!("zwdocs-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("modules")).unwrap();

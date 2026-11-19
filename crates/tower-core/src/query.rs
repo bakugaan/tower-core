@@ -761,6 +761,7 @@ mod tests {
 
     #[test]
     fn old_config_round_trips_without_new_keys() {
+        crate::schema::test_registry();
         // a saved pre-panel config: re-serialising must not add any of the new keys
         let old = json!({"columns": [{"field": "name", "width": 200}], "wrap": true, "frozen": 1, "group": {"field": "progress", "by": "option", "dir": null, "hide_empty": false}});
         let s = serde_json::to_value(cfg(old)).unwrap();
@@ -772,6 +773,7 @@ mod tests {
 
     #[test]
     fn sub_groups_partition_each_group_and_carry_aggs() {
+        crate::schema::test_registry();
         let c = db();
         let r = run_cfg(&c, json!({"columns": [{"field": "name"}, {"field": "price"}], "aggs": {"price": "sum"},
             "group": {"field": "progress"}, "sub_group": {"field": "lead_time"}}));
@@ -789,6 +791,7 @@ mod tests {
 
     #[test]
     fn colour_rules_first_match_wins_and_bad_rules_are_skipped() {
+        crate::schema::test_registry();
         let c = db();
         let r = run_cfg(&c, json!({"columns": [{"field": "name"}], "sorts": [{"field": "name"}],
             "filter": {"op": "and", "items": [{"field": "price", "cmp": "gt", "value": 0}]},
@@ -811,6 +814,7 @@ mod tests {
 
     #[test]
     fn every_field_of_every_entity_compiles() {
+        crate::schema::test_registry();
         // a broken formula SQL (e.g. a bad alias) only shows when the column is selected
         let c = db();
         for e in &registry().entities {
@@ -823,6 +827,7 @@ mod tests {
 
     #[test]
     fn formula_lead_time_filters_sorts_and_groups_like_a_stored_select() {
+        crate::schema::test_registry();
         let c = db();
         let names = |r: &Result_| r.rows.iter().map(|x| x.t.clone()).collect::<Vec<_>>();
         let any = run_cfg(&c, json!({"columns": [{"field": "name"}], "sorts": [{"field": "name"}],
@@ -847,6 +852,7 @@ mod tests {
 
     #[test]
     fn content_preview_only_when_asked() {
+        crate::schema::test_registry();
         let c = db();
         c.execute("UPDATE products SET note_md = 'hello ![](/f/x.jpg)' WHERE name = 'A'", []).unwrap();
         let off = run_cfg(&c, json!({"columns": [{"field": "name"}]}));
@@ -857,6 +863,7 @@ mod tests {
 
     #[test]
     fn filter_nests_three_levels_not_more() {
+        crate::schema::test_registry();
         let c = db();
         let e = registry().get("products").unwrap();
         let leaf = json!({"field": "price", "cmp": "gt", "value": 0});

@@ -1466,6 +1466,7 @@ mod tests {
 
     #[test]
     fn every_key_builds_a_page() {
+        crate::schema::test_registry();
         let w = wiki();
         let c = db();
         let keys = w.keys();
@@ -1519,6 +1520,7 @@ mod tests {
 
     #[test]
     fn prose_kinds_and_back_links() {
+        crate::schema::test_registry();
         let dir = docs_dir();
         let w = wiki().with_docs(Docs::load(&dir));
         let c = db();
@@ -1582,6 +1584,7 @@ mod tests {
 
     #[test]
     fn english_by_default_german_with_lang_de() {
+        crate::schema::test_registry();
         let c = db();
         let en = wiki().page(Some(&c), "entity:products", None).unwrap().unwrap();
         assert_eq!(en["sections"][0]["title"], "Components");
@@ -1603,6 +1606,7 @@ mod tests {
 
     #[test]
     fn record_values_and_mcp_example() {
+        crate::schema::test_registry();
         let w = wiki().with_lang(Lang::De);
         let c = db();
         let p = w.page(Some(&c), "field:products.price", Some(1)).unwrap().unwrap();
@@ -1619,6 +1623,7 @@ mod tests {
 
     #[test]
     fn modules_actions_tools_from_the_walk() {
+        crate::schema::test_registry();
         let w = wiki().with_lang(Lang::De);
         let keys = w.keys();
         // row + selection of one id = one merged page

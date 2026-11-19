@@ -304,6 +304,7 @@ mod tests {
 
     #[test]
     fn unique_piece_sells_once_and_product_is_untouched() {
+        crate::schema::test_registry();
         let mut c = db();
         assert_eq!(lead(&c, 1), "Available");
         let r = go(&mut c, SaleIn { lines: vec![line(1, 1.0)], client: Some(1), channel: Some("Online".into()), ..Default::default() }).unwrap();
@@ -327,6 +328,7 @@ mod tests {
 
     #[test]
     fn snapshot_has_first_image_only_and_survives_edits() {
+        crate::schema::test_registry();
         let mut c = db();
         go(&mut c, SaleIn { lines: vec![line(1, 1.0)], ..Default::default() }).unwrap();
         let (no, name, cover, det, sp): (i64, String, String, String, f64) =
@@ -345,6 +347,7 @@ mod tests {
 
     #[test]
     fn repeatable_sells_twice_as_one_product() {
+        crate::schema::test_registry();
         let mut c = db();
         go(&mut c, SaleIn { lines: vec![line(2, 1.0)], ..Default::default() }).unwrap();
         go(&mut c, SaleIn { lines: vec![line(2, 1.0)], new_client: Some(NewClient { name: "Neu".into(), ..Default::default() }), ..Default::default() }).unwrap();
@@ -359,6 +362,7 @@ mod tests {
 
     #[test]
     fn stock_three_sell_two_cancel_and_uncancel() {
+        crate::schema::test_registry();
         let mut c = db();
         let r = go(&mut c, SaleIn { lines: vec![line(3, 2.0)], ..Default::default() }).unwrap();
         assert_eq!(stock(&c, 3), 1.0);
@@ -385,6 +389,7 @@ mod tests {
 
     #[test]
     fn two_positions_in_one_auftrag_and_add_to_open_order() {
+        crate::schema::test_registry();
         let mut c = db();
         let r = go(&mut c, SaleIn { lines: vec![line(1, 1.0), line(3, 1.0)], client: Some(1), ..Default::default() }).unwrap();
         let oid = r["order"].as_i64().unwrap();
@@ -409,6 +414,7 @@ mod new_product_defaults {
 
     #[test]
     fn new_product_gets_notion_template_defaults_unless_given() {
+        crate::schema::test_registry();
         let mut c = Connection::open_in_memory().unwrap();
         crate::migrate(&c).unwrap();
         let v = json!({"name": "Test"}).as_object().cloned().unwrap();

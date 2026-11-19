@@ -960,6 +960,7 @@ mod document_replace_tests {
 
     #[test]
     fn trash_and_add_same_name_in_one_batch_undoes_to_the_old_row() {
+        crate::schema::test_registry();
         let mut c = Connection::open_in_memory().unwrap();
         crate::migrate(&c).unwrap();
         let (pid, _) = create(&mut c, "t", "products", &serde_json::Map::new()).unwrap();
@@ -986,6 +987,7 @@ mod option_order_tests {
 
     #[test]
     fn reorder_options_moves_named_first_and_keeps_the_rest() {
+        crate::schema::test_registry();
         let mut c = Connection::open_in_memory().unwrap();
         crate::migrate(&c).unwrap();
         for (i, n) in ["A", "B", "C", "D"].iter().enumerate() {
@@ -1005,6 +1007,7 @@ mod changed_flag_tests {
 
     #[test]
     fn product_was_changed_lands_on_pruefliste_and_reopens() {
+        crate::schema::test_registry();
         let mut c = Connection::open_in_memory().unwrap();
         crate::migrate(&c).unwrap();
         let mut v = serde_json::Map::new();
@@ -1039,6 +1042,7 @@ mod option_edit_tests {
 
     #[test]
     fn rename_option_rewrites_rows_views_and_undoes() {
+        crate::schema::test_registry();
         let mut c = Connection::open_in_memory().unwrap();
         crate::migrate(&c).unwrap();
         let mut v = serde_json::Map::new();
@@ -1084,6 +1088,7 @@ mod image_link_undo_tests {
 
     #[test]
     fn add_remove_first_each_undo_exactly() {
+        crate::schema::test_registry();
         let mut c = Connection::open_in_memory().unwrap();
         crate::migrate(&c).unwrap();
         let (pid, _) = create(&mut c, "t", "products", &serde_json::Map::new()).unwrap();
@@ -1192,6 +1197,7 @@ mod note_image_tests {
 
     #[test]
     fn moves_pictures_out_of_the_note_and_undo_restores() {
+        crate::schema::test_registry();
         let mut c = Connection::open_in_memory().unwrap();
         crate::migrate(&c).unwrap();
         let mut v = serde_json::Map::new();
@@ -1217,6 +1223,7 @@ mod note_image_tests {
 
     #[test]
     fn order_images_reorder_and_first_undo() {
+        crate::schema::test_registry();
         let mut c = Connection::open_in_memory().unwrap();
         crate::migrate(&c).unwrap();
         let (oid, _) = create(&mut c, "t", "orders", &serde_json::Map::new()).unwrap();

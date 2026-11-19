@@ -268,6 +268,7 @@ mod tests {
 
     #[test]
     fn create_reorder_delete_undo() {
+        crate::schema::test_registry();
         let mut c = Connection::open_in_memory().unwrap();
         crate::migrate(&c).unwrap();
         c.execute("DELETE FROM views", []).unwrap();
@@ -308,6 +309,7 @@ mod tests {
 
     #[test]
     fn private_views_scoped_per_owner() {
+        crate::schema::test_registry();
         let mut c = Connection::open_in_memory().unwrap();
         crate::migrate(&c).unwrap();
         c.execute("DELETE FROM views", []).unwrap();
@@ -355,6 +357,7 @@ mod tests {
 
     #[test]
     fn undo_create_removes_view() {
+        crate::schema::test_registry();
         let mut c = Connection::open_in_memory().unwrap();
         crate::migrate(&c).unwrap();
         let before = names(&c, "orders").len();

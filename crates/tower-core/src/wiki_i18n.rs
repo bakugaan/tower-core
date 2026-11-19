@@ -557,6 +557,7 @@ mod tests {
 
     #[test]
     fn catalog_has_no_conflicting_duplicates() {
+        crate::schema::test_registry();
         let mut seen: HashMap<&str, &str> = HashMap::new();
         for (en, de) in DE {
             if let Some(prev) = seen.insert(en, de) {

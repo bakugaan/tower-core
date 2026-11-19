@@ -58,6 +58,7 @@ mod tests {
 
     #[test]
     fn set_read_clear_per_user() {
+        crate::schema::test_registry();
         let c = Connection::open_in_memory().unwrap();
         crate::migrate(&c).unwrap();
         for u in ["philip", "artur"] {
