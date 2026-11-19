@@ -1,4 +1,4 @@
-//! zwerk-auth: users with argon2id passwords, opaque session tokens (stored hashed), per-session
+//! tower-auth: users with argon2id passwords, opaque session tokens (stored hashed), per-session
 //! CSRF token, login rate limit (5 failures / 15 min per user and per IP).
 
 use anyhow::{Result, bail};
@@ -7,7 +7,7 @@ use argon2::Argon2;
 use rand::RngCore;
 use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
-use zwerk_core::now;
+use tower_core::now;
 
 pub const SESSION_DAYS: i64 = 30;
 const MAX_FAILS: i64 = 5;

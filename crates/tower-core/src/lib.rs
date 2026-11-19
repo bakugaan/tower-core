@@ -1,4 +1,4 @@
-//! zwerk-core: the kernel — SQLite + migration runner, the typed entity registry (filled by the modules),
+//! tower-core: the kernel — SQLite + migration runner, the typed entity registry (filled by the modules),
 //! view queries, writes with version check, audit log, undo and trash.
 
 pub mod module;

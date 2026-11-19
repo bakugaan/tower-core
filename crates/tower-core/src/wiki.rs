@@ -639,7 +639,7 @@ impl Wiki {
         if !tools.is_empty() {
             s.add("andere_wege", line(tr(self.lang, "MCP (Hermes)"), Some(tools.iter().map(|t| t.name).collect::<Vec<_>>().join(", "))));
         }
-        s.add("rueckgaengig", line(tr(self.lang, "Every change = one audit batch"), Some(tr(self.lang, "Undo (Ctrl/⌘+Z) reverts the last batch (zwerk_core::write::undo)").into())));
+        s.add("rueckgaengig", line(tr(self.lang, "Every change = one audit batch"), Some(tr(self.lang, "Undo (Ctrl/⌘+Z) reverts the last batch (tower_core::write::undo)").into())));
         s.add("rueckgaengig", line(tr(self.lang, "Delete = trash"), Some(tr(self.lang, "deleted_at is set; restore from the trash (write::set_trashed)").into())));
         let id_ex = record.unwrap_or(1);
         if self.tool("get").is_some() {
@@ -827,7 +827,7 @@ impl Wiki {
         if !m.migrations.is_empty() {
             s.add("bestandteile", deep(line(fill(tr(self.lang, "Migrations ({0})"), &[&m.migrations.len()]), Some(m.migrations.join(" · ")))));
         }
-        s.add("gebaut_in", deep(line(format!("{}/", self.crate_of(m.id)), Some("impl Module (zwerk_core::module::Module)".to_string()))));
+        s.add("gebaut_in", deep(line(format!("{}/", self.crate_of(m.id)), Some("impl Module (tower_core::module::Module)".to_string()))));
         s.add("gebaut_in", deep(line("crates/zwerk-server/src/main.rs", Some(tr(self.lang, "modules(): a Cargo feature switches the module on").into()))));
         if let Some(p) = m.permission {
             s.add("voraussetzungen", line(fill(tr(self.lang, "Permission {0}"), &[&p]), None));
@@ -959,7 +959,7 @@ impl Wiki {
             }
         }
         if t.writer {
-            s.add("rueckgaengig", line(tr(self.lang, "Writes via zwerk_core::write"), Some(tr(self.lang, "Audit batch under the MCP actor; undo in the web UI (history)").into())));
+            s.add("rueckgaengig", line(tr(self.lang, "Writes via tower_core::write"), Some(tr(self.lang, "Audit batch under the MCP actor; undo in the web UI (history)").into())));
             s.add("voraussetzungen", line("ZWERK_MCP_ROLE=writer", Some(tr(self.lang, "otherwise not listed and not callable").into())));
         }
         // example call: required args with placeholders (database / id filled sensibly)
@@ -1015,22 +1015,22 @@ pub const CONCEPTS: &[Concept] = &[
         stats: &[("Key (keyboard)","Tap Alt/Opt briefly (on/off)"), ("Code name","xray")],
         how: &[("Switch on/off","Press Alt (Mac: Opt) alone briefly and release; again = off"), ("Read","Field keys, versions, origin and marks appear; cells/properties are tinted"), ("To the wiki","Detail page: „→ Wiki“ next to a field key")],
         chain: &[("app.js xrayKeys()","Alt tap without another key in between → xraySet() toggles body.xray"), ("POST /api/insight/{entity}","Core origin + Module::insights() of every module → marks {row, field, state, group, note}"), ("app.js XR.cache","Marks per entity:id; SSE rows clears the entry"), ("CSS .xr-only","Elements that are only visible in the Alt-View")],
-        src: &[("crates/zwerk-server/ui/app.js","xrayKeys · xraySet · xrayPaint"), ("crates/zwerk-core/src/module.rs","Module::insights · Mark")],
+        src: &[("crates/zwerk-server/ui/app.js","xrayKeys · xraySet · xrayPaint"), ("crates/tower-core/src/module.rs","Module::insights · Mark")],
         refs: &["ui:wiki", "platform:modules"],
     },
     Concept {
         key: "ui:wiki", name: "Wiki", icon: "📖", group: "View", kinds: &["UI", "Reference"], adrs: &["0014"],
         stats: &[("Open","📖 at the top · Ctrl/⌘ + middle click on something · Ctrl/⌘+K · right click „Im Wiki erklären“"), ("Address","#wiki=<key>")],
         how: &[("Explain something","Hold Ctrl (Mac: ⌘) and click a cell, property or action with the middle mouse button"), ("Browse","◀ ▶ · Alt+←/→ (Mac ⌘[ ⌘]) · mouse back/forward"), ("Depth","on = tables, source files, schemas, architecture chain; off = usage only"), ("Pin","Side panel on the right, follows the open record")],
-        chain: &[("ui/wiki.js wikiRef(el)","Element → entry: data-wiki › data-act › data-q › relation chip › data-f/.pk[data-fk] › data-href"), ("GET /api/wiki/{key}?record=","api.rs wiki_page → zwerk_core::wiki::Wiki::page"), ("zwerk_core::wiki","Facts from registry() + module walk (actions, jobs, MCP tools)"), ("zwerk_core::wiki_docs","Prose at runtime from ZWERK_DOC (changeable without a deploy)")],
-        src: &[("crates/zwerk-core/src/wiki.rs","Page building"), ("crates/zwerk-core/src/wiki_docs.rs","Prose + guides"), ("crates/zwerk-server/ui/wiki.js","Window + click verb")],
+        chain: &[("ui/wiki.js wikiRef(el)","Element → entry: data-wiki › data-act › data-q › relation chip › data-f/.pk[data-fk] › data-href"), ("GET /api/wiki/{key}?record=","api.rs wiki_page → tower_core::wiki::Wiki::page"), ("tower_core::wiki","Facts from registry() + module walk (actions, jobs, MCP tools)"), ("tower_core::wiki_docs","Prose at runtime from ZWERK_DOC (changeable without a deploy)")],
+        src: &[("crates/tower-core/src/wiki.rs","Page building"), ("crates/tower-core/src/wiki_docs.rs","Prose + guides"), ("crates/zwerk-server/ui/wiki.js","Window + click verb"), ("crates/tower-core/ui/resolve.js","wikiRef · qRef")],
         refs: &["platform:docs", "ui:alt-view", "ui:search"],
     },
     Concept {
         key: "ui:search", name: "Quick search (Ctrl/⌘+K)", icon: "⌕", group: "Navigate", kinds: &["UI"], adrs: &[],
         stats: &[("Key (keyboard)","Ctrl+K / ⌘K")],
         how: &[("Search","Ctrl/⌘+K, type: records, databases, views and wiki entries in groups"), ("Open","↑/↓ and Enter, or click")],
-        chain: &[("app.js openQS() / qsSearch()","Databases + views from /api/meta, records from GET /api/search?q="), ("zwerk_core::query::search","Full text over the title/search fields"), ("zw.wiki.search","Wiki index as the group „Wiki“")],
+        chain: &[("app.js openQS() / qsSearch()","Databases + views from /api/meta, records from GET /api/search?q="), ("tower_core::query::search","Full text over the title/search fields"), ("zw.wiki.search","Wiki index as the group „Wiki“")],
         src: &[("crates/zwerk-server/ui/app.js","openQS · qsSearch · drawQS")],
         refs: &["ui:wiki", "ui:detail"],
     },
@@ -1038,8 +1038,8 @@ pub const CONCEPTS: &[Concept] = &[
         key: "ui:views", name: "Views", icon: "▦", group: "View", kinds: &["UI", "Data"], adrs: &["0009", "0010"],
         stats: &[("Table","views"), ("Layouts","Table · gallery · list · board")],
         how: &[("Switch","Tabs at the top; 1–9 jumps to the n-th view"), ("Configure","⚙: filter, sort, groups, columns, layout — saves itself"), ("Only for me","private view (owner = you), „Nur für mich“")],
-        chain: &[("app.js load()","POST /api/query {entity, config, trash}"), ("zwerk_core::query::Query::build","ViewConfig → one SELECT with bound values"), ("zwerk_core::views","the only write door of the views table; create/delete/reorder audited (pseudo-entity _views)"), ("SSE views","other tabs reload /api/meta")],
-        src: &[("crates/zwerk-core/src/views.rs","create · update · delete · reorder"), ("crates/zwerk-core/src/query.rs","ViewConfig · Query::build"), ("crates/zwerk-server/ui/views.js","⚙ view settings")],
+        chain: &[("app.js load()","POST /api/query {entity, config, trash}"), ("tower_core::query::Query::build","ViewConfig → one SELECT with bound values"), ("tower_core::views","the only write door of the views table; create/delete/reorder audited (pseudo-entity _views)"), ("SSE views","other tabs reload /api/meta")],
+        src: &[("crates/tower-core/src/views.rs","create · update · delete · reorder"), ("crates/tower-core/src/query.rs","ViewConfig · Query::build"), ("crates/zwerk-server/ui/views.js","⚙ view settings")],
         refs: &["ui:start", "platform:write-path"],
     },
     Concept {
@@ -1078,16 +1078,16 @@ pub const CONCEPTS: &[Concept] = &[
         key: "ui:start", name: "Start page", icon: "⌂", group: "Navigate", kinds: &["UI"], adrs: &["0010"],
         stats: &[("Address","#start"), ("Storage","user_prefs dashboard (per user)")],
         how: &[("Pin","⚙ → „Auf Startseite“"), ("Arrange","Drag cards; ⚙ on a card: „Inline anzeigen“, „An Seitenleiste anheften“")],
-        chain: &[("app.js showStart()","Cards from user_prefs dashboard"), ("PUT /api/prefs/{key}","zwerk_core::prefs::set (fixed key list prefs::KEYS)")],
-        src: &[("crates/zwerk-core/src/prefs.rs","KEYS · set"), ("crates/zwerk-server/ui/app.js","showStart")],
+        chain: &[("app.js showStart()","Cards from user_prefs dashboard"), ("PUT /api/prefs/{key}","tower_core::prefs::set (fixed key list prefs::KEYS)")],
+        src: &[("crates/tower-core/src/prefs.rs","KEYS · set"), ("crates/zwerk-server/ui/app.js","showStart")],
         refs: &["ui:views"],
     },
     Concept {
         key: "ui:undo", name: "Undo", icon: "↶", group: "Edit", kinds: &["UI", "Audit"], adrs: &[],
         stats: &[("Key (keyboard)","Strg/⌘+Z"), ("Unit","one batch (one write transaction)")],
         how: &[("Last change","Ctrl/⌘+Z or „Rückgängig“ in the notice"), ("Older ones","History (#history) — every batch on its own")],
-        chain: &[("app.js doUndo(batch)","POST /api/undo {batch}"), ("zwerk_core::write::undo","replays the batch's audit_log rows backwards — as a new batch"), ("SSE rows","affected entities reload")],
-        src: &[("crates/zwerk-core/src/write.rs","undo"), ("crates/zwerk-server/src/api.rs","undo")],
+        chain: &[("app.js doUndo(batch)","POST /api/undo {batch}"), ("tower_core::write::undo","replays the batch's audit_log rows backwards — as a new batch"), ("SSE rows","affected entities reload")],
+        src: &[("crates/tower-core/src/write.rs","undo"), ("crates/zwerk-server/src/api.rs","undo")],
         refs: &["platform:write-path"],
     },
     Concept {
@@ -1108,50 +1108,50 @@ pub const CONCEPTS: &[Concept] = &[
     },
     Concept {
         key: "platform:write-path", name: "Write path", icon: "✎", group: "Data", kinds: &["Platform", "Architecture"], adrs: &["0001", "0009"],
-        stats: &[("Door","zwerk_core::write (the only one)"), ("Unit","Batch = transaction = one undo step"), ("Conflict","stale version → Conflict → HTTP 409")],
-        how: &[("Rule","Never change business data directly via SQL — always through zwerk_core::write (or a domain action built on it)")],
-        chain: &[("UI","app.js saveField() → PATCH /api/rows/{entity}/{id} {version, changes}"), ("Route","api.rs patch_row (auth_mw: cookie zw + header x-csrf)"), ("Write door","zwerk_core::write::update → new_batch + update_in (check version, normalise values)"), ("Audit","audit_log: one row per changed field (old/new, actor, batch_id)"), ("SSE","emit → {kind:\"rows\", entity, ids, actor, batch} an /api/events (+ related_emit)"), ("Other tabs","app.js sse() → load(true) of the open view"), ("Undo","POST /api/undo {batch} → write::undo")],
-        src: &[("crates/zwerk-core/src/write.rs","new_batch · update_in · create_in · set_trashed · undo"), ("crates/zwerk-server/src/api.rs","patch_row · create_row · trash · undo · emit")],
+        stats: &[("Door","tower_core::write (the only one)"), ("Unit","Batch = transaction = one undo step"), ("Conflict","stale version → Conflict → HTTP 409")],
+        how: &[("Rule","Never change business data directly via SQL — always through tower_core::write (or a domain action built on it)")],
+        chain: &[("UI","app.js saveField() → PATCH /api/rows/{entity}/{id} {version, changes}"), ("Route","api.rs patch_row (auth_mw: cookie zw + header x-csrf)"), ("Write door","tower_core::write::update → new_batch + update_in (check version, normalise values)"), ("Audit","audit_log: one row per changed field (old/new, actor, batch_id)"), ("SSE","emit → {kind:\"rows\", entity, ids, actor, batch} an /api/events (+ related_emit)"), ("Other tabs","app.js sse() → load(true) of the open view"), ("Undo","POST /api/undo {batch} → write::undo")],
+        src: &[("crates/tower-core/src/write.rs","new_batch · update_in · create_in · set_trashed · undo"), ("crates/zwerk-server/src/api.rs","patch_row · create_row · trash · undo · emit")],
         refs: &["platform:sse", "platform:database", "ui:undo", "platform:mcp"],
     },
     Concept {
         key: "platform:sse", name: "Live update (SSE)", icon: "📡", group: "Data", kinds: &["Platform"], adrs: &[],
         stats: &[("Endpoint","GET /api/events"), ("Events","rows · views")],
         how: &[("Effect","a change in one tab shows in all other open tabs/windows")],
-        chain: &[("zwerk_core::module::emit","broadcast channel in the server process (AppState.events)"), ("api.rs events()","Server-sent events per connected tab"), ("app.js sse()","rows → reload the view (150 ms debounced), reload an open detail page of another author"), ("Limit","zwerk-mcp is a separate process without broadcast: MCP writes trigger NO SSE — open tabs show them only on the next load")],
-        src: &[("crates/zwerk-core/src/module.rs","emit"), ("crates/zwerk-server/src/api.rs","events · related_emit")],
+        chain: &[("tower_core::module::emit","broadcast channel in the server process (AppState.events)"), ("api.rs events()","Server-sent events per connected tab"), ("app.js sse()","rows → reload the view (150 ms debounced), reload an open detail page of another author"), ("Limit","zwerk-mcp is a separate process without broadcast: MCP writes trigger NO SSE — open tabs show them only on the next load")],
+        src: &[("crates/tower-core/src/module.rs","emit"), ("crates/zwerk-server/src/api.rs","events · related_emit")],
         refs: &["platform:write-path", "platform:mcp"],
     },
     Concept {
         key: "platform:database", name: "Database", icon: "🗄", group: "Data", kinds: &["Platform"], adrs: &["0001"],
         stats: &[("Engine","SQLite, WAL"), ("File","data/zwerk.db"), ("Connections","1 writer (BEGIN IMMEDIATE, busy_timeout 5 s) + 4 readers")],
         how: &[("Backup","never copy zwerk.db without -wal; use the backup API (operations)")],
-        chain: &[("zwerk_core::Db::write","Writer behind a mutex — the server and zwerk-mcp both write"), ("zwerk_core::Db::read","4 read connections in turn"), ("Migrations","embedded SQL, _migrations(module, name); modules bring their own")],
-        src: &[("crates/zwerk-core/src/lib.rs","Db · migrate · migrate_module")],
+        chain: &[("tower_core::Db::write","Writer behind a mutex — the server and zwerk-mcp both write"), ("tower_core::Db::read","4 read connections in turn"), ("Migrations","embedded SQL, _migrations(module, name); modules bring their own")],
+        src: &[("crates/tower-core/src/lib.rs","Db · migrate · migrate_module")],
         refs: &["platform:write-path", "platform:deploy"],
     },
     Concept {
         key: "platform:mcp", name: "MCP server (zwerk-mcp)", icon: "🔌", group: "Access", kinds: &["Platform", "MCP"], adrs: &["0006"],
         stats: &[("Transport","stdio, JSON-RPC 2.0 (no network)"), ("Roles","reader (default) · writer"), ("Env","ZWERK_MCP_ROLE · ZWERK_MCP_ACTOR · ZWERK_DATA · ZWERK_DB")],
         how: &[("From Hermes","tools are named mcp__zwerk__<name>"), ("Read first","list_databases shows fields and options")],
-        chain: &[("Hermes","starts zwerk-mcp as a child process"), ("tools/list","core_tools() + mcp_tools() of the linked modules; writer tools only with role writer"), ("tools/call → Server::call","check the role, run the tool"), ("zwerk_core::write","same version check, audit, batches as the UI"), ("no SSE","own process without broadcast — open tabs see MCP changes only after a reload")],
+        chain: &[("Hermes","starts zwerk-mcp as a child process"), ("tools/list","core_tools() + mcp_tools() of the linked modules; writer tools only with role writer"), ("tools/call → Server::call","check the role, run the tool"), ("tower_core::write","same version check, audit, batches as the UI"), ("no SSE","own process without broadcast — open tabs see MCP changes only after a reload")],
         src: &[("crates/zwerk-mcp/src/lib.rs","core_tools · all_tools · Server::handle"), ("crates/zwerk-mcp/src/main.rs","stdio loop")],
         refs: &["platform:write-path", "platform:sse"],
     },
     Concept {
         key: "platform:modules", name: "Modules", icon: "🧩", group: "Build", kinds: &["Platform", "Contract"], adrs: &["0006"],
-        stats: &[("Contract","zwerk_core::module::Module"), ("Switch on/off","Cargo feature in zwerk-server (+ zwerk-mcp for tools)")],
+        stats: &[("Contract","tower_core::module::Module"), ("Switch on/off","Cargo feature in zwerk-server (+ zwerk-mcp for tools)")],
         how: &[("New module","copy templates/module/; wire it in 3 places (Cargo.toml, zwerk-server/Cargo.toml, main.rs modules())")],
         chain: &[("main.rs modules()","list from Cargo features"), ("init_modules","migrations per module (_migrations)"), ("Module::routes","nested under /api/m/<id>, same auth/CSRF"), ("/api/meta","row_actions + job_kinds as data to the UI"), ("/modules.js","ui_js() of all modules, joined"), ("zwerk-mcp all_tools()","mcp_tools() of the modules linked there")],
-        src: &[("crates/zwerk-core/src/module.rs","Module · RowAction · JobKind · McpTool"), ("crates/zwerk-server/src/main.rs","modules · init_modules")],
+        src: &[("crates/tower-core/src/module.rs","Module · RowAction · JobKind · McpTool"), ("crates/zwerk-server/src/main.rs","modules · init_modules")],
         refs: &["platform:mcp", "platform:jobs"],
     },
     Concept {
         key: "platform:jobs", name: "Jobs", icon: "⚙", group: "Build", kinds: &["Platform"], adrs: &["0006"],
         stats: &[("Start","action of kind Job, or MCP"), ("Restart","ends running jobs")],
         how: &[("Before every restart","grep -l '\"status\":\"running\"' data/jobs/*.json — Treffer = warten")],
-        chain: &[("RowAction kind Job","button → module UI handler → module route"), ("Module worker","runs in the server process, writes via zwerk_core::write"), ("Status","Mapping: data/jobs/<id>.json; on server start, stuck „running“ jobs are marked interrupted")],
-        src: &[("crates/zwerk-core/src/module.rs","JobKind")],
+        chain: &[("RowAction kind Job","button → module UI handler → module route"), ("Module worker","runs in the server process, writes via tower_core::write"), ("Status","Mapping: data/jobs/<id>.json; on server start, stuck „running“ jobs are marked interrupted")],
+        src: &[("crates/tower-core/src/module.rs","JobKind")],
         refs: &["platform:modules", "platform:deploy"],
     },
     Concept {
@@ -1167,7 +1167,7 @@ pub const CONCEPTS: &[Concept] = &[
         stats: &[("Location","ZWERK_DOC, else ~/cmd-center/projects/zwerk-doc"), ("Gelesen","at runtime, per request — no deploy")],
         how: &[("Attach prose to an entry","line <!-- wiki:<key> --> above a heading in a doc file"), ("Module","lead of modules/<id>.md"), ("Guide","guides/<nn>-<slug>.md mit verified: <Version>")],
         chain: &[("Docs::load","liest modules/, platform/, zwerk/, decisions/, glossary.md, guides/"), ("wiki_docs::render","Markdown → sanitised HTML; [[wiki:…]] → slot, [[open:…]] → try-it button")],
-        src: &[("crates/zwerk-core/src/wiki_docs.rs","Docs · render · plain")],
+        src: &[("crates/tower-core/src/wiki_docs.rs","Docs · render · plain")],
         refs: &["ui:wiki"],
     },
     Concept {
@@ -1337,7 +1337,7 @@ impl Wiki {
                 if f.editable {
                     v.push(step(1, tr(self.lang, "UI"), format!("app.js saveField() → PATCH /api/rows/{ek}/<id> {{version, changes: {{{fk}: …}}}}")));
                     v.push(step(2, tr(self.lang, "Route"), tr(self.lang, "api.rs patch_row (cookie zw + header x-csrf)").into()));
-                    v.push(step(3, tr(self.lang, "Write door"), fill(tr(self.lang, "zwerk_core::write::update → update_in normalises „{0}“ and checks version"), &[&kind_name(f.kind, self.lang)])));
+                    v.push(step(3, tr(self.lang, "Write door"), fill(tr(self.lang, "tower_core::write::update → update_in normalises „{0}“ and checks version"), &[&kind_name(f.kind, self.lang)])));
                     v.push(step(4, tr(self.lang, "Audit"), format!("audit_log (entity {ek}, field {fk}, old/new, batch_id)")));
                     v.push(step(5, "SSE", format!("emit → {{kind:\"rows\", entity:\"{ek}\", ids, actor, batch}}")));
                     v.push(step(6, tr(self.lang, "Other tabs"), "app.js sse() → load(true)".into()));
@@ -1345,7 +1345,7 @@ impl Wiki {
                 } else {
                     v.push(step(1, tr(self.lang, "UI"), "app.js load() → POST /api/query".into()));
                     v.push(step(2, tr(self.lang, "Query"), if f.computed { format!("query.rs Query::build: SELECT … ({}) AS {fk}", f.expr) } else { fill(tr(self.lang, "query.rs Query::build reads {0}"), &[&f.col.unwrap_or(fk)]) }));
-                    v.push(step(3, tr(self.lang, "Write"), tr(self.lang, if f.computed { "never — computed on every read" } else { "only automatically (zwerk_core::write)" }).into()));
+                    v.push(step(3, tr(self.lang, "Write"), tr(self.lang, if f.computed { "never — computed on every read" } else { "only automatically (tower_core::write)" }).into()));
                 }
             }
             "entity" => {
@@ -1373,7 +1373,7 @@ impl Wiki {
             "job" => {
                 let Some((mid, jk)) = rest.split_once('.') else { return v };
                 v.push(step(1, tr(self.lang, "Start"), fill(tr(self.lang, "POST /api/m/{0}/jobs {kind:\"{1}\", ids} (action or MCP)"), &[&mid, &jk])));
-                v.push(step(2, tr(self.lang, "Worker"), tr(self.lang, "in the server process; writes via zwerk_core::write").into()));
+                v.push(step(2, tr(self.lang, "Worker"), tr(self.lang, "in the server process; writes via tower_core::write").into()));
                 v.push(deep(slot("platform:jobs", tr(self.lang, "Jobs"), "⚙", None)));
             }
             "mcp" => {
@@ -1382,7 +1382,7 @@ impl Wiki {
                 v.push(step(2, tr(self.lang, "Role"), tr(self.lang, if t.writer { "Server::call: only with ZWERK_MCP_ROLE=writer" } else { "Server::call: reader is enough" }).into()));
                 v.push(step(3, tr(self.lang, "Handler"), if t.module == self.domain { format!("zwerk-mcp core_tools() → {}", t.name) } else { fill(tr(self.lang, "Module::mcp_tools() of {0}"), &[&t.module]) }));
                 if t.writer {
-                    v.push(step(4, tr(self.lang, "Write"), tr(self.lang, "zwerk_core::write → audit_log under the MCP actor").into()));
+                    v.push(step(4, tr(self.lang, "Write"), tr(self.lang, "tower_core::write → audit_log under the MCP actor").into()));
                     v.push(step(5, tr(self.lang, "No SSE"), tr(self.lang, "own process without broadcast: open tabs see it on the next load").into()));
                 }
                 v.push(deep(slot("platform:mcp", tr(self.lang, "MCP server (zwerk-mcp)"), "🔌", None)));

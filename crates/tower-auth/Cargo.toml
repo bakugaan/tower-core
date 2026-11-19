@@ -1,5 +1,5 @@
 [package]
-name = "zwerk-auth"
+name = "tower-auth"
 edition.workspace = true
 version.workspace = true
 
@@ -10,5 +10,5 @@ chrono.workspace = true
 hex.workspace = true
 rand.workspace = true
 rusqlite.workspace = true
-zwerk-core.workspace = true
+tower-core.workspace = true
 sha2.workspace = true

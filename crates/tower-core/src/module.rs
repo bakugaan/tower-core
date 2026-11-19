@@ -3,7 +3,7 @@
 //! module contributes is declared here as DATA (migrations, job kinds, row actions, MCP tools, its UI
 //! script) or as one narrow code hook (its axum routes under `/api/m/<id>/…`, the sale event).
 //!
-//! Dependency rule: a module crate depends on `zwerk-core` + helper crates (`zwerk-files`, `zwerk-print`)
+//! Dependency rule: a module crate depends on `tower-core` + helper crates (`tower-files`, `zwerk-print`)
 //! only — never on another module crate and never on `zwerk-server`. Exception: the app's domain module
 //! (`zwerk-domain`: entities, sale, stock) may be a dependency of the feature modules that build on it.
 //!
@@ -187,7 +187,7 @@ pub trait Module: Send + Sync {
     fn seed(&self, _c: &Connection) -> anyhow::Result<()> {
         Ok(())
     }
-    /// Rules the write door (`zwerk_core::write`) runs for this module's entities.
+    /// Rules the write door (`tower_core::write`) runs for this module's entities.
     fn write_hooks(&self) -> Vec<Arc<dyn WriteHook>> {
         vec![]
     }
@@ -232,7 +232,7 @@ static HOOKS: OnceLock<Vec<Arc<dyn WriteHook>>> = OnceLock::new();
 
 /// Register the binary's modules — once, at startup, before anything reads `registry()` or opens a `Db`:
 /// fills the entity registry from their entities (in module order), keeps their migrations + seeds for
-/// `Db::open` and their write hooks for `zwerk_core::write`. Errors on a duplicate module id or entity key.
+/// `Db::open` and their write hooks for `tower_core::write`. Errors on a duplicate module id or entity key.
 /// Idempotent for the same module list.
 pub fn init_registry(mods: &[Arc<dyn Module>]) -> anyhow::Result<()> {
     let mut ids = std::collections::HashSet::new();

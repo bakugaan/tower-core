@@ -1,5 +1,5 @@
 [package]
-name = "zwerk-core"
+name = "tower-core"
 edition.workspace = true
 version.workspace = true
 

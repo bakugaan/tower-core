@@ -1,5 +1,5 @@
 [package]
-name = "zwerk-files"
+name = "tower-files"
 edition.workspace = true
 version.workspace = true
 
@@ -10,4 +10,4 @@ hex.workspace = true
 image.workspace = true
 rusqlite.workspace = true
 sha2.workspace = true
-zwerk-core.workspace = true
+tower-core.workspace = true

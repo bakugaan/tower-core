@@ -1,4 +1,4 @@
-//! zwerk-files: content-addressed file store + thumbnails.
+//! tower-files: content-addressed file store + thumbnails.
 //! Originals: `<root>/files/<aa>/<sha>.<ext>`; thumbnails: `<root>/thumbs/<sha>_<w>.jpg` (w = 160, 640).
 
 use anyhow::{Context, Result};
@@ -67,7 +67,7 @@ impl Store {
         let (w, h) = self.make_thumbs(&sha, bytes).unwrap_or((None, None));
         c.execute(
             "INSERT INTO files (sha256, ext, mime, bytes, width, height, orig_name, source_url_key, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
-            params![sha, ext, mime, bytes.len() as i64, w, h, orig_name, source_key, zwerk_core::now()],
+            params![sha, ext, mime, bytes.len() as i64, w, h, orig_name, source_key, tower_core::now()],
         )?;
         Ok(Stored { id: c.last_insert_rowid(), sha, ext: ext.to_string(), new: true })
     }
@@ -104,7 +104,7 @@ impl Store {
         };
         c.execute(
             "INSERT INTO files (sha256, ext, mime, bytes, width, height, orig_name, source_url_key, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
-            params![sha, ext, mime_for(&ext), bytes.len() as i64, w, h, orig_name, Option::<&str>::None, zwerk_core::now()],
+            params![sha, ext, mime_for(&ext), bytes.len() as i64, w, h, orig_name, Option::<&str>::None, tower_core::now()],
         )?;
         Ok(Stored { id: c.last_insert_rowid(), sha, ext, new: true })
     }
@@ -263,7 +263,7 @@ fn ffmpeg_to_jpeg(bytes: &[u8], ext: &str) -> Result<Vec<u8>> {
 /// One-off repair for files stored before `normalize`: convert HEIC/RAW to JPEG and drop empty files,
 /// repointing every registry image table and the note links of every registry entity. Returns (converted, dropped, failed).
 pub fn repair_unviewable(store: &Store, c: &Connection) -> Result<(usize, usize, Vec<String>)> {
-    let reg = zwerk_core::registry();
+    let reg = tower_core::registry();
     let img_tables: Vec<&str> = reg.entities.iter().filter_map(|e| e.image_table.map(|(t, _)| t)).collect();
     let note_tables: Vec<&str> = reg.entities.iter().map(|e| e.table).collect();
     let rows: Vec<(i64, String, String, i64, Option<String>)> = c
@@ -389,7 +389,7 @@ mod tests {
     #[test]
     fn plain_jpeg_untouched_and_empty_refused() {
         assert!(super::normalize(&[0xFF, 0xD8, 0xFF, 0xE0]).unwrap().is_none());
-        let dir = std::env::temp_dir().join(format!("zwerk-files-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tower-files-test-{}", std::process::id()));
         let c = rusqlite::Connection::open_in_memory().unwrap();
         assert!(super::Store::new(&dir).put(&c, &[], None, None).is_err());
     }
@@ -419,7 +419,7 @@ mod tests {
 
     #[test]
     fn skp_document_gets_thumbnails() {
-        let dir = std::env::temp_dir().join(format!("zwerk-files-skp-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tower-files-skp-{}", std::process::id()));
         let c = rusqlite::Connection::open_in_memory().unwrap();
         c.execute_batch("CREATE TABLE files (id INTEGER PRIMARY KEY, sha256 TEXT UNIQUE, ext TEXT, mime TEXT, bytes INTEGER, width INTEGER, height INTEGER, orig_name TEXT, source_url_key TEXT, created_at TEXT)").unwrap();
         let mut f = b"\xff\xfe\xff\x0eS\x00k\x00".to_vec();
