@@ -261,8 +261,11 @@ fn ffmpeg_to_jpeg(bytes: &[u8], ext: &str) -> Result<Vec<u8>> {
 }
 
 /// One-off repair for files stored before `normalize`: convert HEIC/RAW to JPEG and drop empty files,
-/// repointing product images and note links. Returns (converted, dropped, failed).
+/// repointing every registry image table and the note links of every registry entity. Returns (converted, dropped, failed).
 pub fn repair_unviewable(store: &Store, c: &Connection) -> Result<(usize, usize, Vec<String>)> {
+    let reg = zwerk_core::registry();
+    let img_tables: Vec<&str> = reg.entities.iter().filter_map(|e| e.image_table.map(|(t, _)| t)).collect();
+    let note_tables: Vec<&str> = reg.entities.iter().map(|e| e.table).collect();
     let rows: Vec<(i64, String, String, i64, Option<String>)> = c
         .prepare("SELECT id, sha256, ext, bytes, source_url_key FROM files WHERE ext IN ('heic', 'bin') OR bytes = 0")?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
@@ -271,8 +274,10 @@ pub fn repair_unviewable(store: &Store, c: &Connection) -> Result<(usize, usize,
     for (id, sha, ext, size, key) in rows {
         let old = format!("/f/{sha}.{ext}");
         if size == 0 {
-            c.execute("DELETE FROM product_images WHERE file_id = ?", [id])?;
-            for t in ["products", "clients"] {
+            for t in &img_tables {
+                c.execute(&format!("DELETE FROM {t} WHERE file_id = ?"), [id])?;
+            }
+            for t in &note_tables {
                 c.execute(&format!("UPDATE {t} SET note_md = replace(replace(note_md, '![](' || ?1 || ')' || char(10), ''), '![](' || ?1 || ')', '') WHERE note_md LIKE '%' || ?1 || '%'"), [&old])?;
             }
             drop += 1;
@@ -286,10 +291,12 @@ pub fn repair_unviewable(store: &Store, c: &Connection) -> Result<(usize, usize,
             Ok(s) => s,
             Err(e) => { failed.push(format!("{sha}.{ext}: {e:#}")); continue; }
         };
-        c.execute("UPDATE OR IGNORE product_images SET file_id = ?1 WHERE file_id = ?2", [st.id, id])?;
-        c.execute("DELETE FROM product_images WHERE file_id = ?", [id])?;
+        for t in &img_tables {
+            c.execute(&format!("UPDATE OR IGNORE {t} SET file_id = ?1 WHERE file_id = ?2"), [st.id, id])?;
+            c.execute(&format!("DELETE FROM {t} WHERE file_id = ?"), [id])?;
+        }
         let new = format!("/f/{}.{}", st.sha, st.ext);
-        for t in ["products", "clients"] {
+        for t in &note_tables {
             c.execute(&format!("UPDATE {t} SET note_md = replace(note_md, ?1, ?2) WHERE note_md LIKE '%' || ?1 || '%'"), [&old, &new])?;
         }
         conv += 1;

@@ -87,6 +87,9 @@ pub fn categories(lang: Lang) -> Vec<Category> {
 /// The wiki of one viewer: modules + actions filtered by `permits()` like `/api/meta`.
 pub struct Wiki {
     pub mods: Vec<ModInfo>,
+    /// Id of the app's domain module (the first module passed to [`Wiki::new`]): owns the core REST API,
+    /// the app's own MCP tools and every entity no other module declares.
+    pub domain: &'static str,
     /// The prose layer (zwerk-doc, read at runtime); [`Docs::empty`] = facts only.
     pub docs: Docs,
     /// Language of the generated text (personal pref `wiki_lang`; source text = English).
@@ -155,13 +158,9 @@ fn action_name(a: &RowAction) -> String {
     a.label.replace("({n})", "").replace("{n}", "").replace("  ", " ").trim().trim_end_matches('…').trim().to_string()
 }
 
-/// Crate dir of a module (workspace convention `crates/zwerk-<id>`; core = zwerk-core).
-fn crate_of(module: &str) -> String {
-    format!("crates/zwerk-{module}")
-}
-
-fn module_name(id: &str, lang: Lang) -> &str {
-    if id == crate::CORE { tr(lang, "Zeitwerk (core)") } else { id }
+/// Crate dir of a module (workspace convention `crates/zwerk-<id>`; the app's domain module = `crates/<id>-domain`).
+fn crate_of(module: &str, domain: &str) -> String {
+    if module == domain { format!("crates/{module}-domain") } else { format!("crates/zwerk-{module}") }
 }
 
 /// Plain display text of a field value (what the UI shows, minus chips).
@@ -267,14 +266,16 @@ fn call(tool: &str, args: Value) -> String {
 }
 
 impl Wiki {
-    /// Walk the linked modules (core first). `core_tools` = the MCP tools zwerk-mcp defines for core itself
-    /// (they live in zwerk-mcp, not in `CoreModule`); every module's own `mcp_tools()` is taken from the walk.
+    /// Walk the linked modules (the app's domain module first). `core_tools` = the MCP tools the app's MCP
+    /// server defines itself (zwerk-mcp `core_tools()`); they attach to the first module. Every module's own
+    /// `mcp_tools()` is taken from the walk.
     pub fn new(mods: &[Arc<dyn Module>], core_tools: &[McpTool], user: &str) -> Wiki {
+        let domain = mods.first().map(|m| m.id()).unwrap_or_default();
         let mut out = vec![];
         for m in mods.iter().filter(|m| permits(user, m.permission())) {
             let id = m.id();
             let mut tools: Vec<ToolInfo> = vec![];
-            if id == crate::CORE {
+            if id == domain {
                 tools.extend(core_tools.iter().map(|t| ToolInfo { name: t.name, writer: t.writer, module: id, def: (t.def)() }));
             }
             tools.extend(m.mcp_tools().iter().map(|t| ToolInfo { name: t.name, writer: t.writer, module: id, def: (t.def)() }));
@@ -290,7 +291,7 @@ impl Wiki {
                 entities: m.entities().iter().map(|e| e.key).collect(),
             });
         }
-        Wiki { mods: out, docs: Docs::empty(), lang: Lang::En }
+        Wiki { mods: out, domain, docs: Docs::empty(), lang: Lang::En }
     }
 
     /// Attach the prose layer (`Docs::load(&wiki_docs::default_root())` on the server).
@@ -314,9 +315,16 @@ impl Wiki {
     fn tool(&self, name: &str) -> Option<&ToolInfo> {
         self.tools().find(|t| t.name == name)
     }
-    /// Owning module of an entity (core's registry, or a module that declares it).
+    /// Owning module of an entity (the module that declares it; else the domain module).
     fn entity_module(&self, ek: &str) -> &'static str {
-        self.mods.iter().find(|m| m.entities.contains(&ek)).map(|m| m.id).unwrap_or(crate::CORE)
+        self.mods.iter().find(|m| m.entities.contains(&ek)).map(|m| m.id).unwrap_or(self.domain)
+    }
+    fn crate_of(&self, module: &str) -> String {
+        crate_of(module, self.domain)
+    }
+    /// Display name of a module id (its label; the id when the viewer does not see the module).
+    fn module_name<'a>(&'a self, id: &'a str) -> &'a str {
+        self.module(id).map(|m| m.label).unwrap_or(id)
     }
     /// Actions of one module, merged by id (row + selection scope of the same id = one page), in declared order.
     fn action_groups<'a>(&self, m: &'a ModInfo) -> Vec<(&'static str, Vec<&'a RowAction>)> {
@@ -335,7 +343,7 @@ impl Wiki {
             .filter(|t| {
                 let p = &t.def["inputSchema"]["properties"];
                 p["database"]["enum"].as_array().is_some_and(|a| a.iter().any(|x| x == ek))
-                    || (ek == "products" && ["product_id", "product", "artikel_no", "lines"].iter().any(|k| !p[k].is_null()))
+                    || registry().get(ek).is_some_and(|e| e.tool_args.iter().any(|k| !p[*k].is_null()))
             })
             .collect()
     }
@@ -591,10 +599,10 @@ impl Wiki {
             stat(tr(self.lang, "Singular"), e.singular),
             stat(tr(self.lang, "Fields"), fill(tr(self.lang, "{0} ({1} computed)"), &[&e.fields.len(), &n_comp])),
             stat(tr(self.lang, "Title field"), e.title_field),
-            stat(tr(self.lang, "Module"), module_name(mid, self.lang)),
+            stat(tr(self.lang, "Module"), self.module_name(mid)),
             deep_stat(tr(self.lang, "Table"), e.table),
         ];
-        if let Some((it, own)) = crate::schema::image_table(e.key).filter(|_| e.has_images) {
+        if let Some((it, own)) = e.image_table.filter(|_| e.has_images) {
             stats.push(stat(tr(self.lang, "Images"), tr(self.lang, "yes (image strip)")));
             stats.push(deep_stat(tr(self.lang, "Image table"), format!("{it}.{own}")));
         }
@@ -608,7 +616,7 @@ impl Wiki {
             s.add("bestandteile", it);
         }
         s.add("gebaut_in", slot(format!("module:{mid}"), self.module(mid).map(|m| m.label).unwrap_or(mid), "🧩", None));
-        s.add("gebaut_in", deep(line(format!("{}/src/schema.rs", crate_of(mid)), Some(tr(self.lang, "Registry: entity + fields").into()))));
+        s.add("gebaut_in", deep(line(format!("{}/src/schema.rs", self.crate_of(mid)), Some(tr(self.lang, "Registry: entity + fields").into()))));
         // incoming relations: fields of any entity that point here
         for o in &reg.entities {
             for f in o.fields.iter().filter(|f| f.rel.as_ref().is_some_and(|r| r.target == e.key)) {
@@ -704,7 +712,7 @@ impl Wiki {
             s.add("bestandteile", deep(code(tr(self.lang, "Formula (SQL over row t)"), f.expr.clone())));
         }
         s.add("gebaut_in", slot(format!("module:{mid}"), self.module(mid).map(|m| m.label).unwrap_or(mid), "🧩", None));
-        s.add("gebaut_in", deep(line(format!("{}/src/schema.rs", crate_of(mid)), Some(fill(tr(self.lang, "Entity {0} · field {1}"), &[&e.key, &f.key])))));
+        s.add("gebaut_in", deep(line(format!("{}/src/schema.rs", self.crate_of(mid)), Some(fill(tr(self.lang, "Entity {0} · field {1}"), &[&e.key, &f.key])))));
         if f.kind == Kind::Relation {
             // reverse direction: fields on the target that point back
             if let Some(t) = f.rel.as_ref().and_then(|r| registry().get(r.target)) {
@@ -773,7 +781,7 @@ impl Wiki {
             }
         }
         s.add("bestandteile", deep(code(tr(self.lang, "ids SQL"), rel.ids_sql.clone())));
-        s.add("gebaut_in", deep(line(format!("{}/src/schema.rs", crate_of(self.entity_module(e.key))), Some(fill(tr(self.lang, "{0}(…) in entity {1}"), &[&(if rel.fk_col.is_some() { "rel_fk" } else if rel.join.is_some() { "rel_join" } else { "rel_ro" }), &e.key])))));
+        s.add("gebaut_in", deep(line(format!("{}/src/schema.rs", self.crate_of(self.entity_module(e.key))), Some(fill(tr(self.lang, "{0}(…) in entity {1}"), &[&(if rel.fk_col.is_some() { "rel_fk" } else if rel.join.is_some() { "rel_join" } else { "rel_ro" }), &e.key])))));
         if f.editable {
             s.add("rueckgaengig", line(tr(self.lang, "Link/unlink = audit entry"), Some(tr(self.lang, "Ctrl/⌘+Z (write::undo)").into())));
         }
@@ -794,10 +802,10 @@ impl Wiki {
             stat(tr(self.lang, "Actions"), self.action_groups(m).len() as i64),
             stat(tr(self.lang, "Jobs"), m.jobs.len() as i64),
             stat(tr(self.lang, "MCP tools"), n_tools as i64),
-            deep_stat(tr(self.lang, "Crate"), crate_of(m.id)),
+            deep_stat(tr(self.lang, "Crate"), self.crate_of(m.id)),
             deep_stat(tr(self.lang, "Migrations"), m.migrations.len() as i64),
-            deep_stat(tr(self.lang, "Routes"), if m.id == crate::CORE { tr(self.lang, "Core REST /api/…").to_string() } else { format!("/api/m/{}/…", m.id) }),
-            deep_stat(tr(self.lang, "UI script"), if m.has_ui { format!("{}/ui/{}.js (in /modules.js)", crate_of(m.id), m.id) } else { "—".into() }),
+            deep_stat(tr(self.lang, "Routes"), if m.id == self.domain { tr(self.lang, "Core REST /api/…").to_string() } else { format!("/api/m/{}/…", m.id) }),
+            deep_stat(tr(self.lang, "UI script"), if m.has_ui { format!("{}/ui/{}.js (in /modules.js)", self.crate_of(m.id), m.id) } else { "—".into() }),
         ];
         let mut s = Sections::new();
         s.1 = self.lang;
@@ -819,7 +827,7 @@ impl Wiki {
         if !m.migrations.is_empty() {
             s.add("bestandteile", deep(line(fill(tr(self.lang, "Migrations ({0})"), &[&m.migrations.len()]), Some(m.migrations.join(" · ")))));
         }
-        s.add("gebaut_in", deep(line(format!("{}/", crate_of(m.id)), Some(format!("impl Module ({})", if m.id == crate::CORE { "CoreModule" } else { "zwerk_core::module::Module" })))));
+        s.add("gebaut_in", deep(line(format!("{}/", self.crate_of(m.id)), Some("impl Module (zwerk_core::module::Module)".to_string()))));
         s.add("gebaut_in", deep(line("crates/zwerk-server/src/main.rs", Some(tr(self.lang, "modules(): a Cargo feature switches the module on").into()))));
         if let Some(p) = m.permission {
             s.add("voraussetzungen", line(fill(tr(self.lang, "Permission {0}"), &[&p]), None));
@@ -868,9 +876,9 @@ impl Wiki {
             }
         }
         s.add("gebaut_in", slot(format!("module:{}", m.id), m.label, "🧩", None));
-        s.add("gebaut_in", deep(line(format!("{}/src", crate_of(m.id)), Some(tr(self.lang, "ROW_ACTIONS (Rust, as data)").into()))));
+        s.add("gebaut_in", deep(line(format!("{}/src", self.crate_of(m.id)), Some(tr(self.lang, "ROW_ACTIONS (Rust, as data)").into()))));
         if m.has_ui {
-            s.add("gebaut_in", deep(line(format!("{}/ui/{}.js", crate_of(m.id), m.id), Some(format!("Handler zw.registerModule → actions['{}']", a.id)))));
+            s.add("gebaut_in", deep(line(format!("{}/ui/{}.js", self.crate_of(m.id), m.id), Some(format!("Handler zw.registerModule → actions['{}']", a.id)))));
         }
         if let Some(e) = ent {
             s.add("verwendet_in", slot(format!("entity:{}", e.key), e.label, e.icon, None));
@@ -897,7 +905,7 @@ impl Wiki {
         let mut s = Sections::new();
         s.1 = self.lang;
         s.add("gebaut_in", slot(format!("module:{}", m.id), m.label, "🧩", None));
-        s.add("gebaut_in", deep(line(format!("{}/src", crate_of(m.id)), Some(tr(self.lang, "JOB_KINDS + worker").into()))));
+        s.add("gebaut_in", deep(line(format!("{}/src", self.crate_of(m.id)), Some(tr(self.lang, "JOB_KINDS + worker").into()))));
         for (id, acts) in self.action_groups(m) {
             if acts.iter().any(|a| a.kind == ActionKind::Job && a.target == j.kind) {
                 let a = acts[0];
@@ -941,7 +949,7 @@ impl Wiki {
             s.add("ergebnis", line(d, None));
         }
         s.add("gebaut_in", slot(format!("module:{}", t.module), ml, "🧩", None));
-        s.add("gebaut_in", deep(line(if t.module == crate::CORE { "crates/zwerk-mcp/src/lib.rs".to_string() } else { format!("{}/src", crate_of(t.module)) }, Some(if t.module == crate::CORE { "core_tools()" } else { "Module::mcp_tools()" }.into()))));
+        s.add("gebaut_in", deep(line(if t.module == self.domain { "crates/zwerk-mcp/src/lib.rs".to_string() } else { format!("{}/src", self.crate_of(t.module)) }, Some(if t.module == self.domain { "core_tools()" } else { "Module::mcp_tools()" }.into()))));
         // which entities it touches (from the real `database` enum)
         if let Some(en) = schema["properties"]["database"]["enum"].as_array() {
             for ek in en.iter().filter_map(|x| x.as_str()) {
@@ -960,7 +968,7 @@ impl Wiki {
             for k in &req {
                 let p = &props[*k];
                 let v = match (*k, p["type"].as_str()) {
-                    ("database", _) => p["enum"].get(0).cloned().unwrap_or(json!("products")),
+                    ("database", _) => p["enum"].get(0).cloned().unwrap_or_else(|| json!(registry().entities.first().map(|e| e.key).unwrap_or_default())),
                     ("id", _) | ("product_id", _) | ("run_id", _) => json!(record.unwrap_or(1)),
                     (_, Some("integer")) | (_, Some("number")) => json!(1),
                     (_, Some("boolean")) => json!(false),
@@ -1101,7 +1109,7 @@ pub const CONCEPTS: &[Concept] = &[
     Concept {
         key: "platform:write-path", name: "Write path", icon: "✎", group: "Data", kinds: &["Platform", "Architecture"], adrs: &["0001", "0009"],
         stats: &[("Door","zwerk_core::write (the only one)"), ("Unit","Batch = transaction = one undo step"), ("Conflict","stale version → Conflict → HTTP 409")],
-        how: &[("Rule","Never change business data directly via SQL — always through zwerk_core::write (or sale.rs)")],
+        how: &[("Rule","Never change business data directly via SQL — always through zwerk_core::write (or a domain action built on it)")],
         chain: &[("UI","app.js saveField() → PATCH /api/rows/{entity}/{id} {version, changes}"), ("Route","api.rs patch_row (auth_mw: cookie zw + header x-csrf)"), ("Write door","zwerk_core::write::update → new_batch + update_in (check version, normalise values)"), ("Audit","audit_log: one row per changed field (old/new, actor, batch_id)"), ("SSE","emit → {kind:\"rows\", entity, ids, actor, batch} an /api/events (+ related_emit)"), ("Other tabs","app.js sse() → load(true) of the open view"), ("Undo","POST /api/undo {batch} → write::undo")],
         src: &[("crates/zwerk-core/src/write.rs","new_batch · update_in · create_in · set_trashed · undo"), ("crates/zwerk-server/src/api.rs","patch_row · create_row · trash · undo · emit")],
         refs: &["platform:sse", "platform:database", "ui:undo", "platform:mcp"],
@@ -1126,7 +1134,7 @@ pub const CONCEPTS: &[Concept] = &[
         key: "platform:mcp", name: "MCP server (zwerk-mcp)", icon: "🔌", group: "Access", kinds: &["Platform", "MCP"], adrs: &["0006"],
         stats: &[("Transport","stdio, JSON-RPC 2.0 (no network)"), ("Roles","reader (default) · writer"), ("Env","ZWERK_MCP_ROLE · ZWERK_MCP_ACTOR · ZWERK_DATA · ZWERK_DB")],
         how: &[("From Hermes","tools are named mcp__zwerk__<name>"), ("Read first","list_databases shows fields and options")],
-        chain: &[("Hermes","starts zwerk-mcp as a child process"), ("tools/list","core_tools() + mcp_tools() of the linked modules; writer tools only with role writer"), ("tools/call → Server::call","check the role, run the tool"), ("zwerk_core::write / sale","same version check, audit, batches as the UI"), ("no SSE","own process without broadcast — open tabs see MCP changes only after a reload")],
+        chain: &[("Hermes","starts zwerk-mcp as a child process"), ("tools/list","core_tools() + mcp_tools() of the linked modules; writer tools only with role writer"), ("tools/call → Server::call","check the role, run the tool"), ("zwerk_core::write","same version check, audit, batches as the UI"), ("no SSE","own process without broadcast — open tabs see MCP changes only after a reload")],
         src: &[("crates/zwerk-mcp/src/lib.rs","core_tools · all_tools · Server::handle"), ("crates/zwerk-mcp/src/main.rs","stdio loop")],
         refs: &["platform:write-path", "platform:sse"],
     },
@@ -1372,9 +1380,9 @@ impl Wiki {
                 let Some(t) = self.tool(rest) else { return v };
                 v.push(step(1, tr(self.lang, "Hermes"), format!("mcp__zwerk__{} → zwerk-mcp (stdio JSON-RPC tools/call)", t.name)));
                 v.push(step(2, tr(self.lang, "Role"), tr(self.lang, if t.writer { "Server::call: only with ZWERK_MCP_ROLE=writer" } else { "Server::call: reader is enough" }).into()));
-                v.push(step(3, tr(self.lang, "Handler"), if t.module == crate::CORE { format!("zwerk-mcp core_tools() → {}", t.name) } else { fill(tr(self.lang, "Module::mcp_tools() of {0}"), &[&t.module]) }));
+                v.push(step(3, tr(self.lang, "Handler"), if t.module == self.domain { format!("zwerk-mcp core_tools() → {}", t.name) } else { fill(tr(self.lang, "Module::mcp_tools() of {0}"), &[&t.module]) }));
                 if t.writer {
-                    v.push(step(4, tr(self.lang, "Write"), tr(self.lang, "zwerk_core::write / sale → audit_log under the MCP actor").into()));
+                    v.push(step(4, tr(self.lang, "Write"), tr(self.lang, "zwerk_core::write → audit_log under the MCP actor").into()));
                     v.push(step(5, tr(self.lang, "No SSE"), tr(self.lang, "own process without broadcast: open tabs see it on the next load").into()));
                 }
                 v.push(deep(slot("platform:mcp", tr(self.lang, "MCP server (zwerk-mcp)"), "🔌", None)));
@@ -1382,7 +1390,7 @@ impl Wiki {
             "module" => {
                 v.push(step(1, tr(self.lang, "Switch on"), tr(self.lang, "zwerk-server main.rs modules() (Cargo feature)").into()));
                 v.push(step(2, tr(self.lang, "Migrations"), format!("init_modules → _migrations(module = \"{rest}\")")));
-                v.push(step(3, tr(self.lang, "Routes"), if rest == crate::CORE { tr(self.lang, "Core REST /api/…").into() } else { fill(tr(self.lang, "/api/m/{0}/… (same auth/CSRF)"), &[&rest]) }));
+                v.push(step(3, tr(self.lang, "Routes"), if rest == self.domain { tr(self.lang, "Core REST /api/…").into() } else { fill(tr(self.lang, "/api/m/{0}/… (same auth/CSRF)"), &[&rest]) }));
                 v.push(step(4, tr(self.lang, "UI"), tr(self.lang, "/api/meta (actions, jobs) + /modules.js").into()));
                 v.push(deep(slot("platform:modules", tr(self.lang, "Modules"), "🧩", None)));
             }
@@ -1409,240 +1417,5 @@ pub fn key_for(entity: Option<&str>, field: Option<&str>, action: Option<(&str, 
     match field {
         Some(f) if e.field(f).is_some() => Some(format!("field:{}.{f}", e.key)),
         _ => Some(format!("entity:{}", e.key)),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::module::{CoreModule, ToolCtx};
-
-    struct Fake;
-    const ACTS: &[RowAction] = &[
-        RowAction { id: "go", module: "fake", entity: "products", scope: ActionScope::Row, icon: "🚀", label: "Go", title: "t", kind: ActionKind::Job, target: "go-job", permission: None, visible_if: Some("live"), group: false, hidden: false },
-        RowAction { id: "go", module: "fake", entity: "products", scope: ActionScope::Selection, icon: "🚀", label: "Go {n}", title: "t", kind: ActionKind::Job, target: "go-job", permission: None, visible_if: None, group: false, hidden: false },
-        RowAction { id: "ui", module: "fake", entity: "clients", scope: ActionScope::Row, icon: "", label: "Open…", title: "t", kind: ActionKind::Route, target: "/x", permission: None, visible_if: None, group: false, hidden: true },
-    ];
-    const JOBS: &[JobKind] = &[JobKind { kind: "go-job", label: "Go job" }];
-    fn def_t() -> Value {
-        json!({"name": "fake_go", "description": "d", "inputSchema": {"type": "object", "properties": {"database": {"type": "string", "enum": ["products"]}, "id": {"type": "integer"}, "x": {"anyOf": [{"type": "integer"}, {"type": "string"}]}}, "required": ["database", "id"]}})
-    }
-    fn call_t(_: &ToolCtx, _: &Value) -> Result<Value> {
-        Ok(Value::Null)
-    }
-    impl Module for Fake {
-        fn id(&self) -> &'static str {
-            "fake"
-        }
-        fn label(&self) -> &'static str {
-            "Fake"
-        }
-        fn row_actions(&self) -> &'static [RowAction] {
-            ACTS
-        }
-        fn job_kinds(&self) -> &'static [JobKind] {
-            JOBS
-        }
-        fn mcp_tools(&self) -> Vec<McpTool> {
-            vec![McpTool { name: "fake_go", writer: true, def: def_t, call: call_t }]
-        }
-        fn ui_js(&self) -> Option<&'static str> {
-            Some("")
-        }
-    }
-
-    fn wiki() -> Wiki {
-        let mods: Vec<Arc<dyn Module>> = vec![Arc::new(CoreModule), Arc::new(Fake)];
-        let core = [McpTool { name: "get", writer: false, def: || json!({"name": "get", "description": "g", "inputSchema": {"type": "object", "properties": {"database": {"type": "string", "enum": ["products", "clients"]}, "id": {"type": "integer"}}, "required": ["database", "id"]}}), call: call_t }];
-        Wiki::new(&mods, &core, "philip")
-    }
-
-    fn db() -> Connection {
-        let c = Connection::open_in_memory().unwrap();
-        crate::migrate(&c).unwrap();
-        c.execute("INSERT INTO products (created_at, updated_at, artikel_no, name, price) VALUES ('2026-01-01', '2026-01-01', 77, 'Stuhl', 120.5)", []).unwrap();
-        c
-    }
-
-    #[test]
-    fn every_key_builds_a_page() {
-        crate::schema::test_registry();
-        let w = wiki();
-        let c = db();
-        let keys = w.keys();
-        // every registry entity + field + relation is in the index
-        for e in &registry().entities {
-            assert!(keys.contains(&format!("entity:{}", e.key)));
-            for f in &e.fields {
-                assert!(keys.contains(&format!("field:{}.{}", e.key, f.key)), "{}.{}", e.key, f.key);
-                if f.rel.is_some() {
-                    assert!(keys.contains(&format!("rel:{}.{}", e.key, f.key)));
-                }
-            }
-        }
-        for k in &keys {
-            for rec in [None, Some(1)] {
-                let p = w.page(Some(&c), k, rec).unwrap().unwrap_or_else(|| panic!("no page for {k}"));
-                assert_eq!(p["key"], json!(k));
-                assert!(p["name"].as_str().is_some_and(|s| !s.is_empty()), "{k}");
-                // every ref on a page resolves to an existing page (no dead slot)
-                for s in p["sections"].as_array().unwrap() {
-                    assert!(!s["items"].as_array().unwrap().is_empty(), "empty section on {k}");
-                    for it in s["items"].as_array().unwrap() {
-                        if let Some(r) = it["ref"].as_str() {
-                            assert!(w.page(None, r, None).unwrap().is_some(), "dead ref {r} on {k}");
-                        }
-                    }
-                }
-            }
-            assert!(w.page(None, k, None).unwrap().is_some());
-        }
-        assert!(w.page(None, "entity:nope", None).unwrap().is_none());
-        assert!(w.page(None, "rel:products.name", None).unwrap().is_none());
-        assert!(w.page(None, "garbage", None).unwrap().is_none());
-    }
-
-    fn docs_dir() -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("zwwiki-{}-{:?}", std::process::id(), std::thread::current().id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        for d in ["modules", "platform", "decisions/archive", "guides"] {
-            std::fs::create_dir_all(dir.join(d)).unwrap();
-        }
-        std::fs::write(dir.join("modules/fake.md"), "# Module fake\n\nFake does things (ADR 0006).\n\n<!-- wiki:action:fake.go -->\n### Go\nStarts [[wiki:job:fake.go-job]].\n").unwrap();
-        std::fs::write(dir.join("platform/architecture.md"), "# A\n<!-- wiki:platform:sse -->\n## SSE\nRows <script>x</script>.\n").unwrap();
-        std::fs::write(dir.join("decisions/archive/0006-modules.md"), "# ADR 0006 — Modules\n\nStatus: accepted\n\nBricks.\n").unwrap();
-        std::fs::write(dir.join("decisions/0011-quickbar.md"), "# ADR 0011 — Quickbar\n\nStatus: proposed\n\nQ.\n").unwrap();
-        std::fs::write(dir.join("glossary.md"), "## Data\n\n| Term | Meaning |\n|---|---|\n| **entity** | One of the `products` tables. |\n").unwrap();
-        std::fs::write(dir.join("guides/01-start.md"), "---\ntitle: Start\nverified: 0.11.0\n---\n# Start\n\n## Erster Schritt\nÖffne [[wiki:entity:products]] und [[open:e=products]].\n\n> [!tip]\n> Alt tippen.\n").unwrap();
-        std::fs::write(dir.join("guides/02-mehr.md"), "# Mehr\n\n## Weiter\n[[wiki:platform:sse]]\n").unwrap();
-        dir
-    }
-
-    #[test]
-    fn prose_kinds_and_back_links() {
-        crate::schema::test_registry();
-        let dir = docs_dir();
-        let w = wiki().with_docs(Docs::load(&dir));
-        let c = db();
-        let keys = w.keys();
-        assert_eq!(&keys[..2], ["guide:start", "guide:mehr"], "guides lead, in order");
-        for k in ["adr:0006", "adr:0011", "term:entity", "ui:alt-view", "ui:pipette", "platform:write-path", "platform:sse"] {
-            assert!(keys.contains(&k.to_string()), "{k}");
-        }
-        // every key (incl. the new kinds) builds, no dead ref
-        for k in &keys {
-            let p = w.page(Some(&c), k, None).unwrap().unwrap_or_else(|| panic!("no page for {k}"));
-            for s in p["sections"].as_array().unwrap() {
-                for it in s["items"].as_array().unwrap() {
-                    if let Some(r) = it["ref"].as_str() {
-                        assert!(w.page(None, r, None).unwrap().is_some(), "dead ref {r} on {k}");
-                    }
-                }
-            }
-        }
-        let sec = |p: &Value, id: &str| p["sections"].as_array().unwrap().iter().find(|s| s["id"] == id).cloned();
-        // module lead → Hintergrund, its ADR mention → slot
-        let m = w.page(None, "module:fake", None).unwrap().unwrap();
-        let bg = sec(&m, "hintergrund").expect("hintergrund");
-        assert!(bg["items"][0]["html"].as_str().unwrap().contains("Fake does things"));
-        assert!(bg.to_string().contains("\"ref\":\"adr:0006\""));
-        // marker prose with a wiki link renders as a slot link; sanitised
-        let a = w.page(None, "action:fake.go", None).unwrap().unwrap();
-        assert!(sec(&a, "hintergrund").unwrap().to_string().contains("data-wiki=\\\"job:fake.go-job\\\""));
-        let sse = w.page(None, "platform:sse", None).unwrap().unwrap();
-        let h = sec(&sse, "hintergrund").unwrap()["items"][0]["html"].as_str().unwrap().to_string();
-        assert!(!h.contains("<script") && h.contains("&lt;script&gt;"), "{h}");
-        // Architektur = deep only, chain matches the concept table
-        let arch = sec(&sse, "architektur").unwrap();
-        assert!(arch["items"].as_array().unwrap().iter().all(|i| i["deep"] == true));
-        assert!(arch.to_string().contains("zwerk-mcp is a separate process without broadcast"));
-        let f = w.page(None, "field:products.price", None).unwrap().unwrap();
-        assert!(sec(&f, "architektur").unwrap().to_string().contains("PATCH /api/rows/products/<id>"));
-        // Erwähnt in: back-links from guide steps
-        let e = w.page(None, "entity:products", None).unwrap().unwrap();
-        let ein = sec(&e, "erwaehnt_in").expect("erwaehnt_in");
-        assert_eq!(ein["items"][0]["ref"], "guide:start");
-        assert_eq!(ein["items"][0]["note"], "Erster Schritt");
-        // guide page: rendered body, verified, neighbours
-        let g = w.page(None, "guide:start", None).unwrap().unwrap();
-        assert!(g["stats"].to_string().contains("zwerk 0.11.0"));
-        let body = sec(&g, "anleitung").unwrap()["items"][0]["html"].as_str().unwrap().to_string();
-        assert!(body.contains("data-wiki=\"entity:products\"") && body.contains("data-open=\"#e=products\"") && body.contains("markdown-alert-tip"), "{body}");
-        assert_eq!(sec(&g, "andere_wege").unwrap()["items"][0]["ref"], "guide:mehr");
-        // adr + term pages carry their prose
-        assert!(sec(&w.page(None, "adr:0006", None).unwrap().unwrap(), "hintergrund").unwrap().to_string().contains("Bricks"));
-        let t = w.page(None, "term:entity", None).unwrap().unwrap();
-        assert!(sec(&t, "hintergrund").is_some() && sec(&t, "verwendet_in").unwrap().to_string().contains("entity:products"));
-        // addresses for [[open:]]
-        assert!(w.address_ok("e=products&v=3") && w.address_ok("#start") && w.address_ok("wiki=entity:products"));
-        assert!(!w.address_ok("e=nope") && !w.address_ok("foo=1") && !w.address_ok("wiki=entity:nope"));
-        // no docs = facts only, never an error
-        assert!(w.page(None, "adr:9999", None).unwrap().is_none());
-        assert!(wiki().page(None, "platform:sse", None).unwrap().unwrap()["sections"].to_string().find("hintergrund").is_none());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn english_by_default_german_with_lang_de() {
-        crate::schema::test_registry();
-        let c = db();
-        let en = wiki().page(Some(&c), "entity:products", None).unwrap().unwrap();
-        assert_eq!(en["sections"][0]["title"], "Components");
-        let de = wiki().with_lang(Lang::De).page(Some(&c), "entity:products", None).unwrap().unwrap();
-        assert_eq!(de["sections"][0]["title"], "Bestandteile");
-        assert_eq!(categories(Lang::En)[0].label, "Guides");
-        assert_eq!(categories(Lang::De)[0].label, "Anleitungen");
-        // guides: de dir first, English fallback, same keys
-        let dir = docs_dir();
-        std::fs::create_dir_all(dir.join("guides/de")).unwrap();
-        std::fs::write(dir.join("guides/de/01-start.md"), "---\ntitle: Anfang\n---\n# Anfang\n\n## Schritt\n[[wiki:entity:products]]\n").unwrap();
-        let wd = wiki().with_lang(Lang::De).with_docs(Docs::load_lang(&dir, Lang::De));
-        assert_eq!(wd.docs.guide("start").unwrap().title, "Anfang");
-        assert_eq!(wd.docs.guide("mehr").unwrap().title, "Mehr", "fallback to English");
-        assert_eq!(wiki().with_docs(Docs::load(&dir)).docs.guide("start").unwrap().title, "Start");
-        assert!(wd.dead_links().is_empty());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn record_values_and_mcp_example() {
-        crate::schema::test_registry();
-        let w = wiki().with_lang(Lang::De);
-        let c = db();
-        let p = w.page(Some(&c), "field:products.price", Some(1)).unwrap().unwrap();
-        assert_eq!(p["stats"][0]["label"], "Wert (dieser Datensatz)");
-        assert_eq!(p["stats"][0]["value"], "120.5 €");
-        assert_eq!(p["record"]["id"], 1);
-        let mcp = p["sections"].as_array().unwrap().iter().find(|s| s["id"] == "mcp").unwrap();
-        assert_eq!(mcp["items"][0]["code"], r#"get {"database":"products","id":1}"#);
-        let e = w.page(Some(&c), "entity:products", Some(1)).unwrap().unwrap();
-        let b = &e["sections"][0];
-        assert_eq!(b["id"], "bestandteile");
-        assert!(b["items"].as_array().unwrap().iter().any(|i| i["ref"] == "field:products.artikel_no" && i["value"] == "AD-77"));
-    }
-
-    #[test]
-    fn modules_actions_tools_from_the_walk() {
-        crate::schema::test_registry();
-        let w = wiki().with_lang(Lang::De);
-        let keys = w.keys();
-        // row + selection of one id = one merged page
-        assert_eq!(keys.iter().filter(|k| *k == "action:fake.go").count(), 1);
-        assert!(keys.contains(&"job:fake.go-job".to_string()));
-        assert!(keys.contains(&"mcp:fake_go".to_string()) && keys.contains(&"mcp:get".to_string()));
-        let a = w.page(None, "action:fake.go", None).unwrap().unwrap();
-        let erg = a["sections"].as_array().unwrap().iter().find(|s| s["id"] == "ergebnis").unwrap();
-        assert_eq!(erg["items"][0]["ref"], "job:fake.go-job");
-        let t = w.page(None, "mcp:fake_go", None).unwrap().unwrap();
-        assert_eq!(t["kinds"][1], "Schreibend");
-        let ex = t["sections"].as_array().unwrap().iter().find(|s| s["id"] == "mcp").unwrap();
-        assert_eq!(ex["items"][0]["code"], r#"fake_go {"database":"products","id":1}"#);
-        // products page lists the fake action and both tools that take products
-        let e = w.page(None, "entity:products", None).unwrap().unwrap();
-        let used = e["sections"].as_array().unwrap().iter().find(|s| s["id"] == "verwendet_in").unwrap().to_string();
-        assert!(used.contains("action:fake.go") && used.contains("mcp:fake_go") && used.contains("rel:order_items.product"));
-        assert_eq!(key_for(Some("products"), Some("price"), None).as_deref(), Some("field:products.price"));
-        assert_eq!(key_for(Some("products"), Some("nope"), None).as_deref(), Some("entity:products"));
-        assert_eq!(key_for(None, None, Some(("lab", "lab"))).as_deref(), Some("action:lab.lab"));
     }
 }

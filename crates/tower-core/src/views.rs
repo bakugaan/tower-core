@@ -268,31 +268,31 @@ mod tests {
 
     #[test]
     fn create_reorder_delete_undo() {
-        crate::schema::test_registry();
+        crate::test_support::init();
         let mut c = Connection::open_in_memory().unwrap();
         crate::migrate(&c).unwrap();
         c.execute("DELETE FROM views", []).unwrap();
         let cfg = json!({"columns": []});
-        let (a, _) = create(&mut c, "t", "products", "A", "table", &cfg, None, None).unwrap();
-        let (b, _) = create(&mut c, "t", "products", "B", "table", &cfg, None, None).unwrap();
-        let (cc, _) = create(&mut c, "t", "products", "C", "gallery", &cfg, Some(0), None).unwrap();
-        assert_eq!(names(&c, "products"), ["C:0", "A:1", "B:2"]);
+        let (a, _) = create(&mut c, "t", "things", "A", "table", &cfg, None, None).unwrap();
+        let (b, _) = create(&mut c, "t", "things", "B", "table", &cfg, None, None).unwrap();
+        let (cc, _) = create(&mut c, "t", "things", "C", "gallery", &cfg, Some(0), None).unwrap();
+        assert_eq!(names(&c, "things"), ["C:0", "A:1", "B:2"]);
         assert!(create(&mut c, "t", "nope", "X", "table", &cfg, None, None).is_err());
 
         // partial list: named first, rest keep their order; foreign ids ignored
-        let ob = reorder(&mut c, "t", "products", &[b, 999]).unwrap();
-        assert_eq!(names(&c, "products"), ["B:0", "C:1", "A:2"]);
+        let ob = reorder(&mut c, "t", "things", &[b, 999]).unwrap();
+        assert_eq!(names(&c, "things"), ["B:0", "C:1", "A:2"]);
         undo(&mut c, "t", ob).unwrap();
-        assert_eq!(names(&c, "products"), ["C:0", "A:1", "B:2"]);
+        assert_eq!(names(&c, "things"), ["C:0", "A:1", "B:2"]);
 
         // delete in the middle, undo restores same id at the same place with its config
         c.execute("UPDATE views SET config = '{\"wrap\":true}' WHERE id = ?", [a]).unwrap();
         let (ent, db) = delete(&mut c, "t", a).unwrap();
-        assert_eq!(ent, "products");
-        assert_eq!(names(&c, "products"), ["C:0", "B:1"]);
+        assert_eq!(ent, "things");
+        assert_eq!(names(&c, "things"), ["C:0", "B:1"]);
         let touched = undo(&mut c, "t", db).unwrap();
         assert_eq!(touched, vec![(VIEWS.to_string(), a)]);
-        assert_eq!(names(&c, "products"), ["C:0", "A:1", "B:2"]);
+        assert_eq!(names(&c, "things"), ["C:0", "A:1", "B:2"]);
         let cfg_a: String = c.query_row("SELECT config FROM views WHERE id = ?", [a], |r| r.get(0)).unwrap();
         assert_eq!(cfg_a, "{\"wrap\":true}");
 
@@ -309,20 +309,20 @@ mod tests {
 
     #[test]
     fn private_views_scoped_per_owner() {
-        crate::schema::test_registry();
+        crate::test_support::init();
         let mut c = Connection::open_in_memory().unwrap();
         crate::migrate(&c).unwrap();
         c.execute("DELETE FROM views", []).unwrap();
         let cfg = json!({});
-        let (s1, _) = create(&mut c, "philip", "products", "S1", "table", &cfg, None, None).unwrap();
-        let (s2, _) = create(&mut c, "philip", "products", "S2", "table", &cfg, None, None).unwrap();
-        let (p1, _) = create(&mut c, "philip", "products", "P1", "table", &cfg, None, Some("philip")).unwrap();
-        let (p2, pb) = create(&mut c, "philip", "products", "P2", "table", &cfg, None, Some("philip")).unwrap();
-        let (a1, _) = create(&mut c, "artur", "products", "A1", "table", &cfg, None, Some("artur")).unwrap();
+        let (s1, _) = create(&mut c, "philip", "things", "S1", "table", &cfg, None, None).unwrap();
+        let (s2, _) = create(&mut c, "philip", "things", "S2", "table", &cfg, None, None).unwrap();
+        let (p1, _) = create(&mut c, "philip", "things", "P1", "table", &cfg, None, Some("philip")).unwrap();
+        let (p2, pb) = create(&mut c, "philip", "things", "P2", "table", &cfg, None, Some("philip")).unwrap();
+        let (a1, _) = create(&mut c, "artur", "things", "A1", "table", &cfg, None, Some("artur")).unwrap();
         // dense per scope; each viewer sees shared first, then only their own
-        assert_eq!(names(&c, "products"), ["S1:0", "S2:1"]);
-        assert_eq!(mine(&c, "products", "philip"), ["P1:0", "P2:1"]);
-        assert_eq!(mine(&c, "products", "artur"), ["A1:0"]);
+        assert_eq!(names(&c, "things"), ["S1:0", "S2:1"]);
+        assert_eq!(mine(&c, "things", "philip"), ["P1:0", "P2:1"]);
+        assert_eq!(mine(&c, "things", "artur"), ["A1:0"]);
         let seen: Vec<i64> = list(&c, Some("philip")).unwrap().iter().map(|v| v["id"].as_i64().unwrap()).collect();
         assert_eq!(seen, [s1, s2, p1, p2]);
         assert_eq!(list(&c, None).unwrap().len(), 5);
@@ -333,21 +333,21 @@ mod tests {
         update(&mut c, "philip", p1, Some("P1b"), None, None).unwrap();
 
         // reorder: both own scopes at once, artur's id ignored, no cross-scope move
-        let ob = reorder(&mut c, "philip", "products", &[p2, s2, a1, p1, s1]).unwrap();
-        assert_eq!(names(&c, "products"), ["S2:0", "S1:1"]);
-        assert_eq!(mine(&c, "products", "philip"), ["P2:0", "P1b:1"]);
-        assert_eq!(mine(&c, "products", "artur"), ["A1:0"]);
+        let ob = reorder(&mut c, "philip", "things", &[p2, s2, a1, p1, s1]).unwrap();
+        assert_eq!(names(&c, "things"), ["S2:0", "S1:1"]);
+        assert_eq!(mine(&c, "things", "philip"), ["P2:0", "P1b:1"]);
+        assert_eq!(mine(&c, "things", "artur"), ["A1:0"]);
         undo(&mut c, "artur", ob).unwrap();
-        assert_eq!(names(&c, "products"), ["S1:0", "S2:1"]);
-        assert_eq!(mine(&c, "products", "philip"), ["P1b:0", "P2:1"]);
+        assert_eq!(names(&c, "things"), ["S1:0", "S2:1"]);
+        assert_eq!(mine(&c, "things", "philip"), ["P1b:0", "P2:1"]);
 
         // delete + undo restores the private view in its own scope; undo of create removes it again
         let (_, db) = delete(&mut c, "philip", p1).unwrap();
-        assert_eq!(mine(&c, "products", "philip"), ["P2:0"]);
+        assert_eq!(mine(&c, "things", "philip"), ["P2:0"]);
         undo(&mut c, "philip", db).unwrap();
-        assert_eq!(mine(&c, "products", "philip"), ["P1b:0", "P2:1"]);
+        assert_eq!(mine(&c, "things", "philip"), ["P1b:0", "P2:1"]);
         undo(&mut c, "philip", pb).unwrap();
-        assert_eq!(mine(&c, "products", "philip"), ["P1b:0"]);
+        assert_eq!(mine(&c, "things", "philip"), ["P1b:0"]);
 
         // the last SHARED view stays; private views never count toward it
         delete(&mut c, "philip", s1).unwrap();
@@ -357,13 +357,13 @@ mod tests {
 
     #[test]
     fn undo_create_removes_view() {
-        crate::schema::test_registry();
+        crate::test_support::init();
         let mut c = Connection::open_in_memory().unwrap();
         crate::migrate(&c).unwrap();
-        let before = names(&c, "orders").len();
-        let (_, batch) = create(&mut c, "t", "orders", "Neu", "table", &json!({}), None, None).unwrap();
-        assert_eq!(names(&c, "orders").len(), before + 1);
+        let before = names(&c, "things").len();
+        let (_, batch) = create(&mut c, "t", "things", "Neu", "table", &json!({}), None, None).unwrap();
+        assert_eq!(names(&c, "things").len(), before + 1);
         undo(&mut c, "t", batch).unwrap();
-        assert_eq!(names(&c, "orders").len(), before);
+        assert_eq!(names(&c, "things").len(), before);
     }
 }

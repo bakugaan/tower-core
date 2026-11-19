@@ -1,10 +1,9 @@
-//! zwerk-core: SQLite schema + migrations, the typed entity registry, view queries, writes with
-//! version check, audit log, undo and trash.
+//! zwerk-core: the kernel — SQLite + migration runner, the typed entity registry (filled by the modules),
+//! view queries, writes with version check, audit log, undo and trash.
 
 pub mod module;
 pub mod prefs;
 pub mod query;
-pub mod sale;
 pub mod schema;
 pub mod views;
 pub mod wiki;
@@ -28,26 +27,18 @@ pub struct Migration {
     pub sql: &'static str,
 }
 
-/// Module id of zwerk-core's own migrations (001–009 predate namespacing and were renamed to it).
-pub const CORE: &str = "core";
+/// Module id of the kernel's own migrations (`_migrations.module`). Never a registered module's id.
+pub const TOWER: &str = "tower";
 
-/// zwerk-core's migrations (module `core`). Order matters; names never change once released.
-pub const MIGRATIONS: &[Migration] = &[
-    Migration { name: "001_init", sql: include_str!("../migrations/001_init.sql") },
-    Migration { name: "002_drop_upload_durations", sql: include_str!("../migrations/002_drop_upload_durations.sql") },
-    Migration { name: "003_drop_shipping_explainer_image", sql: include_str!("../migrations/003_drop_shipping_explainer_image.sql") },
-    Migration { name: "004_default_views_order", sql: include_str!("../migrations/004_default_views_order.sql") },
-    Migration { name: "005_drop_retired_product_props", sql: include_str!("../migrations/005_drop_retired_product_props.sql") },
-    Migration { name: "006_clients_gallery_default", sql: include_str!("../migrations/006_clients_gallery_default.sql") },
-    Migration { name: "007_documents", sql: include_str!("../migrations/007_documents.sql") },
-    Migration { name: "008_sale_model", sql: include_str!("../migrations/008_sale_model.sql") },
-    Migration { name: "009_mapping_fields", sql: include_str!("../migrations/009_mapping_fields.sql") },
-    Migration { name: "010_views_dense_positions", sql: include_str!("../migrations/010_views_dense_positions.sql") },
-    Migration { name: "011_user_scoped_state", sql: include_str!("../migrations/011_user_scoped_state.sql") },
-    Migration { name: "012_order_kind_multi", sql: include_str!("../migrations/012_order_kind_multi.sql") },
-    Migration { name: "013_row_images", sql: include_str!("../migrations/013_row_images.sql") },
-];
-const SEED_OPTIONS: &str = include_str!("seed_options.json");
+/// The kernel baseline: its tables in their final shape, `CREATE … IF NOT EXISTS`. Runs AFTER the modules'
+/// migrations, so on a DB whose domain migrations already created these tables it is a no-op.
+pub const MIGRATIONS: &[Migration] = &[Migration { name: "001_kernel", sql: include_str!("../migrations/tower/001_kernel.sql") }];
+
+/// The tables `tower/001_kernel` creates.
+pub const KERNEL_TABLES: &[&str] = &["meta", "users", "sessions", "login_failures", "files", "views", "batches", "audit_log", "user_prefs", "documents", "prop_options"];
+
+/// `_migrations.module` of the domain migrations before the domain left the kernel (until 0.11.17).
+const LEGACY_CORE: &str = "core";
 
 /// Local wall-clock timestamp, ISO without offset (the app is single-timezone: Europe/Berlin).
 pub fn now() -> String {
@@ -105,12 +96,34 @@ impl Db {
     }
 }
 
-/// Core schema: namespaced `_migrations`, core migrations, seed options. Modules run theirs afterwards
-/// with [`migrate_module`].
+/// The whole schema of this binary: namespaced `_migrations` → the legacy `core` rows renamed to the first
+/// module with migrations → every registered module's migrations (module order) → the kernel baseline
+/// (`tower/001_kernel`) → every module's `seed`. The modules come from `module::init_registry`; without
+/// registered modules (a bare kernel) only the baseline runs.
 pub fn migrate(c: &Connection) -> Result<()> {
+    let mods = module::registered_or_empty();
     ensure_migrations_table(c)?;
-    migrate_module(c, CORE, MIGRATIONS)?;
-    seed_options(c)?;
+    if let Some(first) = mods.iter().find(|m| !m.migrations().is_empty()) {
+        rename_legacy_core(c, first.id())?;
+    }
+    for m in mods {
+        migrate_module(c, m.id(), m.migrations())?;
+    }
+    migrate_module(c, TOWER, MIGRATIONS)?;
+    for m in mods {
+        m.seed(c).with_context(|| format!("seed of module {}", m.id()))?;
+    }
+    Ok(())
+}
+
+/// One-time rename (ADR 0016 step 2): the domain migrations recorded as module `core` belong to `module`
+/// now. Only when `module` has no rows yet — idempotent, and never touches a DB already renamed.
+pub fn rename_legacy_core(c: &Connection, module: &str) -> Result<()> {
+    c.execute(
+        "UPDATE _migrations SET module = ?1 WHERE module = ?2 AND NOT EXISTS (SELECT 1 FROM _migrations WHERE module = ?1)",
+        [module, LEGACY_CORE],
+    )
+    .with_context(|| format!("rename _migrations module '{LEGACY_CORE}' → '{module}'"))?;
     Ok(())
 }
 
@@ -132,7 +145,7 @@ pub fn ensure_migrations_table(c: &Connection) -> Result<()> {
         "BEGIN IMMEDIATE;
          ALTER TABLE _migrations RENAME TO _migrations_old;
          {create};
-         INSERT INTO _migrations (module, name, applied_at) SELECT '{CORE}', name, applied_at FROM _migrations_old;
+         INSERT INTO _migrations (module, name, applied_at) SELECT '{LEGACY_CORE}', name, applied_at FROM _migrations_old;
          DROP TABLE _migrations_old;
          COMMIT;"
     ))
@@ -149,41 +162,6 @@ pub fn migrate_module(c: &Connection, module: &str, list: &[Migration]) -> Resul
                 .with_context(|| format!("migration {module}/{}", m.name))?;
         }
     }
-    Ok(())
-}
-
-fn seed_options(c: &Connection) -> Result<()> {
-    let n: i64 = c.query_row("SELECT COUNT(*) FROM prop_options", [], |r| r.get(0))?;
-    if n > 0 {
-        return Ok(());
-    }
-    let seed: serde_json::Map<String, serde_json::Value> = serde_json::from_str(SEED_OPTIONS)?;
-    let extra: Vec<(&str, Vec<(&str, &str)>)> = vec![
-        ("orders.kind", vec![("Verkauf", "green"), ("Restaurierung", "orange"), ("Neubau", "purple"), ("Vermietung", "blue")]),
-        ("orders.channel", vec![("Online", "blue"), ("Direkt", "brown"), ("Shop", "green"), ("Pamono", "pink"), ("Selency", "yellow")]),
-        ("orders.payment_state", vec![("offen", "red"), ("teilweise", "yellow"), ("bezahlt", "green")]),
-        ("orders.origin", vec![("notion-split", "gray"), ("notion-legacy", "gray"), ("manuell", "default")]),
-    ];
-    let tx = c.unchecked_transaction()?;
-    for (key, opts) in &seed {
-        let (entity, field) = key.split_once('.').unwrap();
-        for (i, o) in opts.as_array().unwrap().iter().enumerate() {
-            tx.execute(
-                "INSERT OR IGNORE INTO prop_options (entity, field, name, color, grp, position) VALUES (?,?,?,?,?,?)",
-                rusqlite::params![entity, field, o["name"].as_str(), o["color"].as_str().unwrap_or("default"), o["group"].as_str(), i as i64],
-            )?;
-        }
-    }
-    for (key, opts) in extra {
-        let (entity, field) = key.split_once('.').unwrap();
-        for (i, (name, color)) in opts.iter().enumerate() {
-            tx.execute(
-                "INSERT OR IGNORE INTO prop_options (entity, field, name, color, position) VALUES (?,?,?,?,?)",
-                rusqlite::params![entity, field, name, color, i as i64],
-            )?;
-        }
-    }
-    tx.commit()?;
     Ok(())
 }
 
@@ -228,12 +206,63 @@ pub fn ensure_option(c: &Connection, entity: &str, field: &str, name: &str) -> R
 }
 
 #[cfg(test)]
+pub(crate) mod test_support {
+    //! A small generic entity for kernel tests (the real entities live in the domain crates).
+    use crate::module::{Module, init_registry};
+    use crate::schema::{Entity, Kind, col, formula};
+    use crate::Migration;
+    use std::sync::{Arc, OnceLock};
+
+    pub struct Things;
+    const MIG: &[Migration] = &[Migration {
+        name: "001_things",
+        sql: "CREATE TABLE things (id INTEGER PRIMARY KEY, version INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+              deleted_at TEXT, name TEXT NOT NULL DEFAULT '', price REAL, tags TEXT NOT NULL DEFAULT '[]', note_md TEXT NOT NULL DEFAULT '');",
+    }];
+    fn ents() -> &'static [Entity] {
+        static E: OnceLock<Vec<Entity>> = OnceLock::new();
+        E.get_or_init(|| {
+            vec![Entity {
+                key: "things", label: "Things", singular: "Thing", table: "things", title_tpl: "{a}.name", title_field: "name", icon: "",
+                fields: vec![col("name", "Name", Kind::Title), col("price", "Price", Kind::Money), col("tags", "Tags", Kind::Multi),
+                    formula("double", "Double", Kind::Money, "t.price * 2"), col("created", "Created", Kind::Created)],
+                has_images: false, image_table: None, searchable: true, tool_args: &[],
+            }]
+        })
+    }
+    impl Module for Things {
+        fn id(&self) -> &'static str {
+            "things"
+        }
+        fn label(&self) -> &'static str {
+            "Things"
+        }
+        fn entities(&self) -> &'static [Entity] {
+            ents()
+        }
+        fn migrations(&self) -> &'static [Migration] {
+            MIG
+        }
+    }
+    /// Register the test module (idempotent, any thread).
+    pub fn init() {
+        let mods: Vec<Arc<dyn Module>> = vec![Arc::new(Things)];
+        init_registry(&mods).unwrap();
+    }
+}
+
+#[cfg(test)]
 mod migration_tests {
     use super::*;
 
+    fn rows(c: &Connection) -> Vec<(String, String)> {
+        c.prepare("SELECT module, name FROM _migrations ORDER BY module, name").unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap()
+            .collect::<rusqlite::Result<_>>().unwrap()
+    }
+
     #[test]
     fn legacy_migrations_table_is_renamed_to_core_idempotently() {
-        crate::schema::test_registry();
         let c = Connection::open_in_memory().unwrap();
         c.execute_batch("CREATE TABLE _migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL);
             INSERT INTO _migrations VALUES ('001_init', '2026-11-04T13:40:41'), ('002_x', '2026-11-04T13:40:42');").unwrap();
@@ -253,8 +282,27 @@ mod migration_tests {
     }
 
     #[test]
+    fn legacy_core_rows_move_to_the_domain_module_once() {
+        let c = Connection::open_in_memory().unwrap();
+        ensure_migrations_table(&c).unwrap();
+        c.execute_batch("INSERT INTO _migrations VALUES ('core', '001_init', 'x'), ('core', '002_y', 'x'), ('lab', '001_lab', 'x');").unwrap();
+        for _ in 0..2 {
+            rename_legacy_core(&c, "dom").unwrap();
+        }
+        assert_eq!(rows(&c), vec![("dom".into(), "001_init".into()), ("dom".into(), "002_y".into()), ("lab".into(), "001_lab".into())]);
+        // already renamed: a stray 'core' row is never merged into an existing namespace
+        c.execute("INSERT INTO _migrations VALUES ('core', '009_z', 'x')", []).unwrap();
+        rename_legacy_core(&c, "dom").unwrap();
+        assert!(rows(&c).contains(&("core".into(), "009_z".into())));
+        // the renamed rows count as done: a module listing the same names runs nothing again
+        let m = [Migration { name: "001_init", sql: "CREATE TABLE must_not_run (x);" }];
+        migrate_module(&c, "dom", &m).unwrap();
+        let ran: i64 = c.query_row("SELECT COUNT(*) FROM sqlite_master WHERE name = 'must_not_run'", [], |r| r.get(0)).unwrap();
+        assert_eq!(ran, 0);
+    }
+
+    #[test]
     fn same_name_in_two_modules_runs_twice() {
-        crate::schema::test_registry();
         let c = Connection::open_in_memory().unwrap();
         ensure_migrations_table(&c).unwrap();
         let m = [Migration { name: "001_t", sql: "CREATE TABLE IF NOT EXISTS t (x);" }];
@@ -263,5 +311,19 @@ mod migration_tests {
         migrate_module(&c, "a", &m).unwrap();
         let n: i64 = c.query_row("SELECT COUNT(*) FROM _migrations", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 2);
+    }
+
+    /// The kernel baseline alone (no module) creates every kernel table — `tests/kernel_schema.rs` in
+    /// zwerk-domain compares their `pragma table_info` with the domain-built tables.
+    #[test]
+    fn kernel_baseline_alone_and_twice() {
+        let c = Connection::open_in_memory().unwrap();
+        ensure_migrations_table(&c).unwrap();
+        migrate_module(&c, TOWER, MIGRATIONS).unwrap();
+        c.execute_batch(MIGRATIONS[0].sql).unwrap(); // IF NOT EXISTS: a second run is a no-op
+        for t in KERNEL_TABLES {
+            let n: i64 = c.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?", [t], |r| r.get(0)).unwrap();
+            assert_eq!(n, 1, "{t}");
+        }
     }
 }

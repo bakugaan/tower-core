@@ -107,7 +107,6 @@ const DE: &[(&str, &str)] = &[
     ("Image", "Bild"),
     ("Yes", "Ja"),
     ("No", "Nein"),
-    ("Zeitwerk (core)", "Zeitwerk (Kern)"),
     // section titles
     ("Guide", "Anleitung"),
     ("Components", "Bestandteile"),
@@ -290,7 +289,7 @@ const DE: &[(&str, &str)] = &[
     ("Server::call: only with ZWERK_MCP_ROLE=writer", "Server::call: nur mit ZWERK_MCP_ROLE=writer"),
     ("Server::call: reader is enough", "Server::call: reader genügt"),
     ("Module::mcp_tools() of {0}", "Module::mcp_tools() von {0}"),
-    ("zwerk_core::write / sale → audit_log under the MCP actor", "zwerk_core::write / sale → audit_log unter dem MCP-Actor"),
+    ("zwerk_core::write → audit_log under the MCP actor", "zwerk_core::write → audit_log unter dem MCP-Actor"),
     ("No SSE", "Kein SSE"),
     ("own process without broadcast: open tabs see it on the next load", "eigener Prozess ohne Broadcast: offene Tabs sehen es beim nächsten Laden"),
     ("MCP server (zwerk-mcp)", "MCP-Server (zwerk-mcp)"),
@@ -447,7 +446,7 @@ const DE: &[(&str, &str)] = &[
     ("Conflict", "Konflikt"),
     ("stale version → Conflict → HTTP 409", "veraltete version → Conflict → HTTP 409"),
     ("Rule", "Regel"),
-    ("Never change business data directly via SQL — always through zwerk_core::write (or sale.rs)", "Geschäftsdaten nie direkt per SQL ändern — immer über zwerk_core::write (oder sale.rs)"),
+    ("Never change business data directly via SQL — always through zwerk_core::write (or a domain action built on it)", "Geschäftsdaten nie direkt per SQL ändern — immer über zwerk_core::write (oder eine Domänen-Aktion darauf)"),
     ("api.rs patch_row (auth_mw: cookie zw + header x-csrf)", "api.rs patch_row (auth_mw: Cookie zw + Header x-csrf)"),
     ("zwerk_core::write::update → new_batch + update_in (check version, normalise values)", "zwerk_core::write::update → new_batch + update_in (Version prüfen, Werte normalisieren)"),
     ("audit_log: one row per changed field (old/new, actor, batch_id)", "audit_log: eine Zeile je geändertem Feld (old/new, actor, batch_id)"),
@@ -557,7 +556,6 @@ mod tests {
 
     #[test]
     fn catalog_has_no_conflicting_duplicates() {
-        crate::schema::test_registry();
         let mut seen: HashMap<&str, &str> = HashMap::new();
         for (en, de) in DE {
             if let Some(prev) = seen.insert(en, de) {

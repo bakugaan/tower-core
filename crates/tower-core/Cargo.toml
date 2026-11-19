@@ -18,7 +18,3 @@ tokio.workspace = true
 # zwerk-mcp does not, so it never links axum.
 web = ["dep:axum"]
 i18n_scan = []
-
-[[example]]
-name = "wiki_i18n_scan"
-required-features = ["i18n_scan"]

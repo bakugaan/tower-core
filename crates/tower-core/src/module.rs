@@ -4,7 +4,8 @@
 //! script) or as one narrow code hook (its axum routes under `/api/m/<id>/…`, the sale event).
 //!
 //! Dependency rule: a module crate depends on `zwerk-core` + helper crates (`zwerk-files`, `zwerk-print`)
-//! only — never on another module crate and never on `zwerk-server`.
+//! only — never on another module crate and never on `zwerk-server`. Exception: the app's domain module
+//! (`zwerk-domain`: entities, sale, stock) may be a dependency of the feature modules that build on it.
 //!
 //! The server keeps a `Vec<Arc<dyn Module>>` (assembled from Cargo features in its `main.rs`), runs each
 //! module's migrations at start, nests its routes under `/api/m/<id>`, serves its UI script in
@@ -12,10 +13,12 @@
 //! same way without linking the server.
 
 use crate::{Db, Entity, Migration};
+use rusqlite::{Connection, Transaction};
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
+use std::any::Any;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use tokio::sync::broadcast;
 
 /// A background job kind a module runs (`POST /api/m/<id>/jobs {kind, ids}`).
@@ -135,6 +138,7 @@ impl Mark {
 }
 
 /// A zwerk module. Every method but `id`/`label` has an empty default, so a module declares only what it has.
+/// The FIRST module of a binary is its domain module: the entities the core REST API serves.
 pub trait Module: Send + Sync {
     /// Stable id: URL segment (`/api/m/<id>`), `_migrations.module`, UI module id.
     fn id(&self) -> &'static str;
@@ -179,38 +183,90 @@ pub trait Module: Send + Sync {
     }
     /// Event: a sale committed for these products (after commit, detached from the request).
     fn on_sale(&self, _host: &Arc<Host>, _product_ids: &[i64]) {}
-}
-
-/// zwerk-core as a module: the six Zeitwerk entities and migrations 001–009. Its routes are the core
-/// REST API of `zwerk-server` (`/api/rows`, `/api/query`, …), not nested ones.
-pub struct CoreModule;
-
-impl Module for CoreModule {
-    fn id(&self) -> &'static str {
-        crate::CORE
+    /// Seed data, run by `Db::open` after every module's migrations (idempotent: check before inserting).
+    fn seed(&self, _c: &Connection) -> anyhow::Result<()> {
+        Ok(())
     }
-    fn label(&self) -> &'static str {
-        "Zeitwerk"
-    }
-    fn entities(&self) -> &'static [Entity] {
-        crate::schema::core_entities()
-    }
-    fn migrations(&self) -> &'static [Migration] {
-        crate::MIGRATIONS
+    /// Rules the write door (`zwerk_core::write`) runs for this module's entities.
+    fn write_hooks(&self) -> Vec<Arc<dyn WriteHook>> {
+        vec![]
     }
 }
 
-/// Assemble the registry from the modules' entities (in module order) and fill it — once, at startup,
-/// before anything reads `registry()`. Errors on a duplicate entity key across modules.
-pub fn init_registry<'a>(mods: impl IntoIterator<Item = &'a dyn Module>) -> anyhow::Result<()> {
+/// State a [`WriteHook`] captures before a write and compares after it (opaque to the kernel).
+pub type Snapshot = Box<dyn Any>;
+
+/// A domain rule inside the write door. Every method has a no-op default. `write::undo` never runs
+/// `affects`/`snapshot`/`settle` (it replays the audited follow-up writes itself); `field_changed` runs
+/// wherever a cell changes (`write::update_cells`), undo included.
+pub trait WriteHook: Send + Sync {
+    /// Does this field-level change to a row of `ekey` concern the hook (an update; trash/restore and
+    /// creates always ask for a [`snapshot`](WriteHook::snapshot))?
+    fn affects(&self, _ekey: &str, _changes: &Map<String, Value>) -> bool {
+        false
+    }
+    /// State of row `ekey #id` before the write (None = nothing to watch).
+    fn snapshot(&self, _tx: &Transaction, _ekey: &str, _id: i64) -> anyhow::Result<Option<Snapshot>> {
+        Ok(None)
+    }
+    /// After the write, in the same transaction and batch: compare with `before` and write follow-ups.
+    fn settle(&self, _tx: &Transaction, _batch: i64, _actor: &str, _before: Snapshot) -> anyhow::Result<()> {
+        Ok(())
+    }
+    /// A row of `ekey` was just inserted (empty, before its values are written): set column defaults the
+    /// caller did not give (`values` = the caller's values).
+    fn after_insert(&self, _tx: &Transaction, _ekey: &str, _id: i64, _values: &Map<String, Value>) -> anyhow::Result<()> {
+        Ok(())
+    }
+    /// Field defaults of a new row of `ekey`: add entries the caller did not give (audited with the create).
+    fn new_row_defaults(&self, _ekey: &str, _values: &mut Map<String, Value>) {}
+    /// Field `field` of `ekey #id` changed from `old` to `new` (audited already).
+    #[allow(clippy::too_many_arguments)]
+    fn field_changed(&self, _tx: &Connection, _actor: &str, _ekey: &str, _id: i64, _field: &str, _old: &Value, _new: &Value) -> anyhow::Result<()> {
+        Ok(())
+    }
+}
+
+static MODS: OnceLock<Vec<Arc<dyn Module>>> = OnceLock::new();
+static HOOKS: OnceLock<Vec<Arc<dyn WriteHook>>> = OnceLock::new();
+
+/// Register the binary's modules — once, at startup, before anything reads `registry()` or opens a `Db`:
+/// fills the entity registry from their entities (in module order), keeps their migrations + seeds for
+/// `Db::open` and their write hooks for `zwerk_core::write`. Errors on a duplicate module id or entity key.
+/// Idempotent for the same module list.
+pub fn init_registry(mods: &[Arc<dyn Module>]) -> anyhow::Result<()> {
+    let mut ids = std::collections::HashSet::new();
     let mut all: Vec<Entity> = Vec::new();
     for m in mods {
+        anyhow::ensure!(ids.insert(m.id()), "duplicate module id {}", m.id());
         for e in m.entities() {
             anyhow::ensure!(all.iter().all(|x| x.key != e.key), "module {}: entity {} is already registered", m.id(), e.key);
             all.push(e.clone());
         }
     }
-    crate::schema::init(all)
+    crate::schema::init(all)?;
+    let have = MODS.get_or_init(|| mods.to_vec());
+    let a: Vec<&str> = have.iter().map(|m| m.id()).collect();
+    let b: Vec<&str> = mods.iter().map(|m| m.id()).collect();
+    anyhow::ensure!(a == b, "modules already registered as {a:?}, not {b:?}");
+    HOOKS.get_or_init(|| mods.iter().flat_map(|m| m.write_hooks()).collect());
+    Ok(())
+}
+
+/// The registered modules (in order). Panics before [`init_registry`].
+pub fn registered() -> &'static [Arc<dyn Module>] {
+    MODS.get().expect("modules not registered — call module::init_registry at startup")
+}
+
+/// The registered modules, or none when [`init_registry`] has not run (a bare kernel: `Db::open` then
+/// builds only the kernel baseline).
+pub fn registered_or_empty() -> &'static [Arc<dyn Module>] {
+    MODS.get().map(Vec::as_slice).unwrap_or(&[])
+}
+
+/// The write hooks of every registered module. Panics before [`init_registry`].
+pub fn write_hooks() -> &'static [Arc<dyn WriteHook>] {
+    HOOKS.get().expect("write hooks not registered — call module::init_registry at startup")
 }
 
 /// Permission check. Roles are not modelled yet (philip / artur hold `*`), so every logged-in user
@@ -257,24 +313,36 @@ pub mod web {
 #[cfg(test)]
 mod registry_tests {
     use super::*;
+    use crate::schema::{Kind, col};
 
-    struct Dup;
-    impl Module for Dup {
+    fn things() -> &'static [Entity] {
+        static E: OnceLock<Vec<Entity>> = OnceLock::new();
+        E.get_or_init(|| {
+            vec![Entity {
+                key: "things", label: "Things", singular: "Thing", table: "things", title_tpl: "{a}.name", title_field: "name",
+                icon: "", fields: vec![col("name", "Name", Kind::Title)], has_images: false, image_table: None, searchable: true, tool_args: &[],
+            }]
+        })
+    }
+    struct A(&'static str);
+    impl Module for A {
         fn id(&self) -> &'static str {
-            "dup"
+            self.0
         }
         fn label(&self) -> &'static str {
-            "Dup"
+            "A"
         }
         fn entities(&self) -> &'static [Entity] {
-            &crate::schema::core_entities()[..1]
+            things()
         }
     }
 
     #[test]
-    fn duplicate_entity_key_across_modules_is_refused() {
-        let mods: [&dyn Module; 2] = [&CoreModule, &Dup];
-        let e = init_registry(mods).unwrap_err().to_string();
-        assert!(e.contains("module dup: entity products is already registered"), "{e}");
+    fn duplicate_entity_key_or_module_id_is_refused() {
+        let mods: Vec<Arc<dyn Module>> = vec![Arc::new(A("a")), Arc::new(A("dup"))];
+        let e = init_registry(&mods).unwrap_err().to_string();
+        assert!(e.contains("module dup: entity things is already registered"), "{e}");
+        let mods: Vec<Arc<dyn Module>> = vec![Arc::new(A("a")), Arc::new(A("a"))];
+        assert!(init_registry(&mods).unwrap_err().to_string().contains("duplicate module id a"));
     }
 }
