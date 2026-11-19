@@ -1,0 +1,27 @@
+[package]
+name = "tower-queue"
+edition.workspace = true
+version.workspace = true
+description = "Machine-wide admission queue: wire types, HTTP caller (blocking + async) and the tower-queued daemon"
+
+[features]
+default = ["blocking", "async", "daemon"]
+# std-only HTTP caller (CLI, scripts, sync apps)
+blocking = []
+# tokio HTTP caller (async apps)
+async = ["dep:tokio"]
+# the tower-queued binary: axum server, SQLite store, GPU poller
+daemon = ["blocking", "async", "dep:axum", "dep:rusqlite", "dep:toml"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, optional = true }
+axum = { workspace = true, optional = true }
+rusqlite = { workspace = true, optional = true }
+toml = { workspace = true, optional = true }
+
+[[bin]]
+name = "tower-queued"
+path = "src/main.rs"
+required-features = ["daemon"]

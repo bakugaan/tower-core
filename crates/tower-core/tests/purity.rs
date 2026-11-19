@@ -14,11 +14,11 @@ use regex::Regex;
 use std::path::{Path, PathBuf};
 
 /// Kernel crates, as directory names under `crates/`: this crate (`<prefix>-core`) and its `-files` / `-auth` /
-/// `-web` / `-mcp` siblings — derived from the package name, so a crate rename needs no edit here.
+/// `-web` / `-mcp` / `-queue` siblings — derived from the package name, so a crate rename needs no edit here.
 fn kernel() -> Vec<String> {
     let me = env!("CARGO_PKG_NAME");
     let prefix = me.strip_suffix("-core").expect("kernel package is named <prefix>-core");
-    vec![me.to_string(), format!("{prefix}-files"), format!("{prefix}-auth"), format!("{prefix}-web"), format!("{prefix}-mcp")]
+    vec![me.to_string(), format!("{prefix}-files"), format!("{prefix}-auth"), format!("{prefix}-web"), format!("{prefix}-mcp"), format!("{prefix}-queue")]
 }
 
 /// Narrow exceptions: (file name, exact substring that makes the line OK, why).
@@ -202,4 +202,32 @@ fn test_items_are_skipped() {
     let src = "fn a() {}\n#[cfg(test)]\nmod tests {\n    fn b() { let x = \"{}\"; }\n}\nfn c() {}\n";
     let kept: Vec<_> = without_tests(src).into_iter().map(|(n, _)| n).collect();
     assert_eq!(kept, vec![1, 6]);
+}
+
+/// Programs that hold machine resources (model servers, image pipelines, agents) — assembled from parts like
+/// `app_names`, so this file passes its own scan.
+fn holder_names() -> Regex {
+    Regex::new(&format!("(?i)({})", [["str", "ata"], ["com", "fy"], ["her", "mes"]].map(|p| p.concat()).join("|"))).unwrap()
+}
+
+/// The queue crate admits work for any program: holder, device and lane names are data (`resources.toml`,
+/// request bodies), never code. Every file of `<prefix>-queue` — code, comments, tests, manifest.
+#[test]
+fn queue_crate_names_no_holder() {
+    let me = env!("CARGO_PKG_NAME");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join(format!("{}-queue", me.strip_suffix("-core").unwrap()));
+    let (names, apps) = (holder_names(), app_names());
+    let mut fs = Vec::new();
+    all_files(&dir, &mut fs);
+    assert!(fs.len() >= 5, "scanned only {} files in {} — wrong path?", fs.len(), dir.display());
+    let mut hits = Vec::new();
+    for f in fs {
+        let Ok(src) = std::fs::read_to_string(&f) else { continue };
+        for (n, l) in src.lines().enumerate() {
+            if names.is_match(l) || apps.is_match(l) {
+                hits.push(format!("{}:{}: {}", f.display(), n + 1, l.trim()));
+            }
+        }
+    }
+    assert!(hits.is_empty(), "program names in the queue crate (make them data):\n{}", hits.join("\n"));
 }

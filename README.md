@@ -1,7 +1,7 @@
 # tower-core
 
 The shared kernel for Philip's local data apps: one Rust workspace of five crates that every app on the
-platform compiles against.
+platform compiles against, plus `tower-queue`, the machine-wide admission daemon.
 
 | Crate | What it is |
 |---|---|
@@ -10,6 +10,7 @@ platform compiles against.
 | `tower-auth` | users, argon2 passwords, sessions, CSRF tokens |
 | `tower-web` | the HTTP shell (axum): auth, REST over the registry, SSE, wiki, `/api/m/<id>` module nesting, the embedded UI frame (`ui/`) |
 | `tower-mcp` | the stdio MCP server (JSON-RPC 2.0) with the kernel's tools |
+| `tower-queue` | admission queue (ADR 0016 §5): lib = wire types, pure scheduler, HTTP caller (`blocking` / `async` features); bin `tower-queued` = daemon (axum `127.0.0.1:8799`, SQLite `~/.local/share/tower-queue/queue.db`, `nvidia-smi` reality check, lease release hooks) + CLI (`run --needs … -- <cmd>`, `lease …`). Resources: `~/.config/tower-queue/resources.toml`. Contract: `zwerk-doc/platform/queue-contract.md`. Deployed as user unit `tower-queue.service` from `data/bin/tower-queued` (gitignored) |
 
 An app is its own repo: a server binary, an MCP binary and its module crates. It hands the kernel its
 identity (`tower_core::app::App` + `tower_web::AppSpec`: name, env prefix, binary prefix, port, DB file, doc
