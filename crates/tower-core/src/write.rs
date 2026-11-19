@@ -512,10 +512,10 @@ pub fn reorder_options(c: &mut Connection, ekey: &str, fkey: &str, names: &[Stri
     if cur.is_empty() {
         bail!("{ekey}.{fkey} has no options");
     }
-    let mut order: Vec<&String> = names.iter().filter(|n| cur.contains(n)).collect();
-    order.dedup();
-    order.extend(cur.iter().filter(|n| !names.contains(n)));
-    for (i, n) in order.iter().enumerate() {
+    let mut seq: Vec<&String> = names.iter().filter(|n| cur.contains(n)).collect();
+    seq.dedup();
+    seq.extend(cur.iter().filter(|n| !names.contains(n)));
+    for (i, n) in seq.iter().enumerate() {
         tx.execute("UPDATE prop_options SET position = ? WHERE entity = ? AND field = ? AND name = ?", params![i as i64, ekey, fkey, n])?;
     }
     tx.commit()?;
@@ -730,17 +730,17 @@ pub fn row_image_first(tx: &rusqlite::Transaction, batch: i64, actor: &str, ekey
     Ok(pid)
 }
 
-/// Put row `ekey #pid`'s images in the order `order` (image row ids; drag & drop, 0.9.7). Ids missing from
-/// `order` keep their relative order behind the listed ones. Undoable like `row_image_first`. Returns `pid`.
-pub fn row_image_reorder(tx: &rusqlite::Transaction, batch: i64, actor: &str, ekey: &str, pid: i64, order: &[i64]) -> Result<i64> {
+/// Put row `ekey #pid`'s images in the order `ids` (image row ids; drag & drop, 0.9.7). Ids missing from
+/// `ids` keep their relative order behind the listed ones. Undoable like `row_image_first`. Returns `pid`.
+pub fn row_image_reorder(tx: &rusqlite::Transaction, batch: i64, actor: &str, ekey: &str, pid: i64, ids: &[i64]) -> Result<i64> {
     let (t, _) = img_t(ekey)?;
     let before = image_order(tx, ekey, pid)?;
     let current: Vec<i64> = before["order"].as_array().map(|a| a.iter().filter_map(|p| p[0].as_i64()).collect()).unwrap_or_default();
-    if let Some(bad) = order.iter().find(|i| !current.contains(i)) {
+    if let Some(bad) = ids.iter().find(|i| !current.contains(i)) {
         anyhow::bail!("image {bad} does not belong to {ekey} {pid}");
     }
     let mut seq: Vec<i64> = Vec::with_capacity(current.len());
-    for i in order.iter().chain(current.iter()) {
+    for i in ids.iter().chain(current.iter()) {
         if !seq.contains(i) {
             seq.push(*i);
         }
@@ -757,9 +757,9 @@ pub fn row_image_reorder(tx: &rusqlite::Transaction, batch: i64, actor: &str, ek
 /// Revert one `_image_link` audit entry of `ekey`. `false` = nothing to do (already changed meanwhile).
 fn undo_image_link(tx: &Connection, ekey: &str, old: &Value, new: &Value) -> Result<bool> {
     let (t, o) = img_t(ekey)?;
-    if let Some(order) = old["order"].as_array() {
+    if let Some(prev) = old["order"].as_array() {
         // a reorder: put every row that still exists back on its old position
-        for p in order {
+        for p in prev {
             if let (Some(id), Some(pos)) = (p[0].as_i64(), p[1].as_i64()) {
                 tx.execute(&format!("UPDATE {t} SET position = ? WHERE id = ?"), params![pos, id])?;
             }

@@ -127,14 +127,14 @@ fn row_json(tx: &Connection, id: i64) -> Result<Option<Value>> {
 
 /// Insert a view at `at` (None = last) of its owner scope; later views shift down. Returns the new id.
 fn insert_at(tx: &Connection, entity: &str, name: &str, vtype: &str, config: &str, at: Option<usize>, owner: Option<&str>) -> Result<i64> {
-    let mut order = ids_of(tx, entity, owner)?;
+    let mut seq = ids_of(tx, entity, owner)?;
     tx.execute(
         "INSERT INTO views (entity, name, type, position, config, created_at, updated_at, owner) VALUES (?,?,?,?,?,?,?,?)",
-        params![entity, name, vtype, order.len() as i64, config, now(), now(), owner],
+        params![entity, name, vtype, seq.len() as i64, config, now(), now(), owner],
     )?;
     let id = tx.last_insert_rowid();
-    order.insert(at.unwrap_or(order.len()).min(order.len()), id);
-    renumber(tx, &order)?;
+    seq.insert(at.unwrap_or(seq.len()).min(seq.len()), id);
+    renumber(tx, &seq)?;
     Ok(id)
 }
 
@@ -181,14 +181,14 @@ pub fn delete(c: &mut Connection, actor: &str, id: i64) -> Result<(String, i64)>
     let tx = c.transaction()?;
     let (entity, owner) = check_owner(&tx, id, actor)?;
     let row = row_json(&tx, id)?.ok_or_else(|| anyhow!("view {id} not found"))?;
-    let mut order = ids_of(&tx, &entity, owner.as_deref())?;
-    if owner.is_none() && order.len() <= 1 {
+    let mut seq = ids_of(&tx, &entity, owner.as_deref())?;
+    if owner.is_none() && seq.len() <= 1 {
         bail!("Die letzte Ansicht einer Datenbank kann nicht gelöscht werden");
     }
     let batch = new_batch(&tx, actor, &format!("Ansicht „{}“ gelöscht", row["name"].as_str().unwrap_or_default()))?;
     tx.execute("DELETE FROM views WHERE id = ?", [id])?;
-    order.retain(|x| *x != id);
-    renumber(&tx, &order)?;
+    seq.retain(|x| *x != id);
+    renumber(&tx, &seq)?;
     audit_pub(&tx, batch, actor, VIEWS, id, "delete", Some(&entity), &row, &Value::Null)?;
     tx.commit()?;
     Ok((entity, batch))
@@ -221,7 +221,7 @@ pub(crate) fn undo_entry(tx: &Transaction, batch: i64, actor: &str, id: i64, act
             // restore under the old id when it is still free (links `#v=<id>` keep working), at its old place
             let free = tx.query_row("SELECT 1 FROM views WHERE id = ?", [id], |_| Ok(())).optional()?.is_none();
             let owner = old["owner"].as_str();
-            let mut order = ids_of(tx, entity, owner)?;
+            let mut seq = ids_of(tx, entity, owner)?;
             tx.execute(
                 "INSERT INTO views (id, entity, name, type, position, config, notion_view_id, import_note, created_at, updated_at, owner) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 params![
@@ -229,7 +229,7 @@ pub(crate) fn undo_entry(tx: &Transaction, batch: i64, actor: &str, id: i64, act
                     entity,
                     old["name"].as_str().unwrap_or("Ansicht"),
                     old["type"].as_str().unwrap_or("table"),
-                    order.len() as i64,
+                    seq.len() as i64,
                     old["config"].as_str().unwrap_or("{}"),
                     old["notion_view_id"].as_str(),
                     old["import_note"].as_str(),
@@ -239,9 +239,9 @@ pub(crate) fn undo_entry(tx: &Transaction, batch: i64, actor: &str, id: i64, act
                 ],
             )?;
             let nid = tx.last_insert_rowid();
-            let at = old["position"].as_i64().unwrap_or(order.len() as i64).clamp(0, order.len() as i64) as usize;
-            order.insert(at, nid);
-            renumber(tx, &order)?;
+            let at = old["position"].as_i64().unwrap_or(seq.len() as i64).clamp(0, seq.len() as i64) as usize;
+            seq.insert(at, nid);
+            renumber(tx, &seq)?;
             audit_pub(tx, batch, actor, VIEWS, nid, "create", Some(entity), &Value::Null, old)?;
             Ok(true)
         }

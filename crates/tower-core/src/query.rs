@@ -206,21 +206,21 @@ fn cond_sql(e: &Entity, field: &str, cmp: &str, value: &Value, p: &mut Vec<SqlVa
         if s.is_empty() {
             return Ok("1".into());
         }
-        let mut parts = vec![format!("lower({}) LIKE ?", e.title_expr("t"))];
+        let mut pieces = vec![format!("lower({}) LIKE ?", e.title_expr("t"))];
         p.push(SqlValue::Text(format!("%{s}%")));
         for f in &e.fields {
             if matches!(f.kind, Kind::Text | Kind::Email | Kind::Phone | Kind::Url) || (f.kind == Kind::Title && f.col.is_some()) {
-                parts.push(format!("lower({}) LIKE ?", f.expr));
+                pieces.push(format!("lower({}) LIKE ?", f.expr));
                 p.push(SqlValue::Text(format!("%{s}%")));
             }
             if f.kind == Kind::AutoId {
-                parts.push(format!("lower('{}' || {}) LIKE ?", f.prefix.unwrap_or("").to_lowercase(), f.expr));
+                pieces.push(format!("lower('{}' || {}) LIKE ?", f.prefix.unwrap_or("").to_lowercase(), f.expr));
                 p.push(SqlValue::Text(format!("%{s}%")));
             }
         }
-        parts.push("lower(t.note_md) LIKE ?".into());
+        pieces.push("lower(t.note_md) LIKE ?".into());
         p.push(SqlValue::Text(format!("%{s}%")));
-        return Ok(format!("({})", parts.join(" OR ")));
+        return Ok(format!("({})", pieces.join(" OR ")));
     }
     let f = e.field(field).ok_or_else(|| anyhow!("unknown field {field}"))?;
     let x = &f.expr;
@@ -333,8 +333,8 @@ fn node_sql(e: &Entity, n: &FilterNode, p: &mut Vec<SqlValue>, depth: usize) -> 
                 return Ok("1".into());
             }
             let j = if op.eq_ignore_ascii_case("or") { " OR " } else { " AND " };
-            let parts: Result<Vec<String>> = items.iter().map(|i| node_sql(e, i, p, depth + 1)).collect();
-            Ok(format!("({})", parts?.join(j)))
+            let pieces: Result<Vec<String>> = items.iter().map(|i| node_sql(e, i, p, depth + 1)).collect();
+            Ok(format!("({})", pieces?.join(j)))
         }
     }
 }
@@ -412,7 +412,7 @@ impl<'a> Query<'a> {
         for f in &self.fields {
             sel.push(f.expr.clone());
         }
-        let mut order = Vec::new();
+        let mut order_by = Vec::new();
         // fixed extra columns after the fields: _gkey, _skey, _color, _content (always present
         // so `run` can read them by position; NULL when unused)
         for g in [&self.cfg.group, &self.cfg.sub_group] {
@@ -422,7 +422,7 @@ impl<'a> Query<'a> {
                 let dir = if g.dir.as_deref() == Some("desc") { "DESC" } else { "ASC" };
                 sel.push(group_key(f, by));
                 let k = if matches!(f.kind, Kind::Select | Kind::Status) { opt_pos(e.key, f) } else { group_key(f, by) };
-                order.push(format!("({k}) IS NULL, ({k}) {dir}"));
+                order_by.push(format!("({k}) IS NULL, ({k}) {dir}"));
             } else {
                 sel.push("NULL".into());
             }
@@ -450,16 +450,16 @@ impl<'a> Query<'a> {
             if let Some(f) = e.field(&s.field) {
                 let k = sort_key(e, f);
                 let dir = if s.dir == "desc" { "DESC" } else { "ASC" };
-                order.push(format!("({k}) IS NULL, ({k}) {dir}"));
+                order_by.push(format!("({k}) IS NULL, ({k}) {dir}"));
             }
         }
-        order.push("t.id DESC".into());
+        order_by.push("t.id DESC".into());
         let sql = format!(
             "SELECT {} FROM {} t WHERE {} ORDER BY {} LIMIT 20000",
             sel.join(", "),
             e.table,
             wheres.join(" AND "),
-            order.join(", ")
+            order_by.join(", ")
         );
         Ok(Built { sql, params: p })
     }
