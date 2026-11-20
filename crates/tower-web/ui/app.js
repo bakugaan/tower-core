@@ -725,24 +725,36 @@ function renderSide() {
   const pins = sideSlots().map(sl => [sl, slotTarget(sl)]).filter(x => x[1]);
   pins.forEach(([sl, t]) => side.append(h('div', { class: `nav pin ${S.start ? '' : sl.kind === 'view' && S.viewId === sl.id && !S.review ? 'on' : ''}`, 'data-href': t.href, 'data-title': t.title, title: t.sub, onclick: () => { S.start = false; t.go(); $('#side').classList.remove('open'); } }, h('span', {}, t.icon), h('span', { class: 'pnm' }, t.title))));
   if (pins.length) side.append(h('div', { class: 'sep' }));
-  const main = (M.app?.nav || []).filter(k => ENT(k));
+  const header = M.app?.layout === 'header';
+  // nav = entity keys; in an app's nav list a module page id (zw.pages, e.g. '#queue') is a page link
+  const main = (M.app?.nav || []).filter(k => ENT(k) || zw.pages[k]);
   const rest = M.entities.map(e => e.key).filter(k => !main.includes(k));
-  const nav = k => { const e = ENT(k); return h('div', { class: `nav ${S.entity === k && !S.review ? 'on' : ''}`, 'data-href': `#e=${k}`, 'data-title': e.label, onclick: () => { S.review = false; selectEntity(k); $('#side').classList.remove('open'); } }, h('span', {}, e.icon), e.label); };
+  const close = () => $('#side').classList.remove('open');
+  const nav = k => {
+    const pg = !ENT(k) && zw.pages[k];
+    if (pg) return h('div', { class: `nav ${S.review && S.page === k && !S.start && !S.hist && !S.doc ? 'on' : ''}`, 'data-href': `#${k}`, 'data-title': pg.title, onclick: () => { pg.show(); close(); } }, h('span', {}, pg.icon || ''), pg.title);
+    const e = ENT(k); return h('div', { class: `nav ${S.entity === k && !S.review ? 'on' : ''}`, 'data-href': `#e=${k}`, 'data-title': e.label, onclick: () => { S.review = false; selectEntity(k); close(); } }, h('span', {}, e.icon), e.label);
+  };
   main.forEach(k => side.append(nav(k)));
   side.append(h('div', { class: 'sep' }));
-  rest.forEach(k => side.append(nav(k)));
-  side.append(h('div', { class: 'sep' }));
+  if (rest.length) { rest.forEach(k => side.append(nav(k))); side.append(h('div', { class: 'sep' })); }
+  if (header) side.append(h('div', { class: 'grow' }));   // header bar: tools + menu sit at the right edge
   zwHook('side').forEach(el => side.append(el));
-  side.append(h('div', { class: `nav xr-only ${S.hist ? 'on' : ''}`, 'data-href': '#history', 'data-title': t('history'), onclick: () => { showHistory(); $('#side').classList.remove('open'); } }, '↺', t('history')));
+  side.append(h('div', { class: `nav xr-only ${S.hist ? 'on' : ''}`, 'data-href': '#history', 'data-title': t('history'), onclick: () => { showHistory(); close(); } }, '↺', t('history')));
   side.append(h('div', { class: 'nav', onclick: () => openQS() }, '⌕', t('search'), h('span', { class: 'n' }, `${MOD} O`)));
-  side.append(h('div', { class: 'foot' },
+  const foot = () => h('div', { class: 'foot' },
     h('div', {}, t('side.signed_in', { user: M.user })),
     ...zwHook('foot'),
     h('div', { class: 'fsz', title: t('side.font_size') }, t('side.font'),
       ...['s', 'm', 'l'].map(k => h('button', { class: `btn sm${(localStorage.getItem('zw-fs') || 'l') === k ? ' on' : ''}`, 'data-fs': k, title: FS[k], onclick: () => setFontSize(k) }, k.toUpperCase()))),
     h('div', { style: 'display:flex;gap:6px' },
       h('button', { class: 'btn sm', onclick: () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; localStorage.setItem('zw-theme', t); } }, t('side.theme_toggle')),
-      h('button', { class: 'btn sm', onclick: async () => { await api('/api/logout', { body: {} }); location.href = '/login'; } }, t('side.logout')))));
+      h('button', { class: 'btn sm', onclick: async () => { await api('/api/logout', { body: {} }); location.href = '/login'; } }, t('side.logout'))));
+  if (!header) { side.append(foot()); return; }
+  // header bar: the footer (user, font size, theme, sign out, module foot lines) behind one menu button
+  const mb = h('button', { class: 'btn hmenu', title: t('menu'), 'aria-label': t('menu') }, '☰');
+  mb.addEventListener('click', e => { e.stopPropagation(); if (openPop?._anchor === mb) { closePop(); return; } const p = pop(mb, p => p.append(foot())); p.classList.add('hfoot'); const r = mb.getBoundingClientRect(); p.style.left = Math.max(4, r.right - p.offsetWidth) + 'px'; });
+  side.append(mb);
 }
 
 /* ── views ───────────────────────────────────────────────────────────── */

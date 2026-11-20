@@ -702,3 +702,27 @@ body.record-window #detail .modes { display: none !important; }
   .docs .doc .dx { display: block; }
   .props .pv > .pcopy { opacity: .7; }
 }
+
+/* ── Header layout (AppSpec.layout = Header, <body data-layout="header">): the sidebar's entries as one bar above
+   the page — same #side element and hooks, laid out as a row; the footer sits behind the ☰ button at the right. */
+body[data-layout="header"] #app { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+body[data-layout="header"] #side { flex-direction: row; align-items: center; gap: 2px; padding: 5px 10px; border-right: 0; border-bottom: 1px solid var(--line); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+body[data-layout="header"] #side::-webkit-scrollbar { display: none; }
+body[data-layout="header"] #side .brand { flex: none; padding: 0 14px 0 4px; font-size: var(--fs-2xl); }
+body[data-layout="header"] #side .brand .pull { display: none; }
+body[data-layout="header"] #side .nav { flex: none; white-space: nowrap; padding: 5px 10px; }
+body[data-layout="header"] #side .nav.home { margin-bottom: 0; }
+body[data-layout="header"] #side .nav > span:first-child { flex: none; }
+body[data-layout="header"] #side .nav.pin .pnm { max-width: 160px; }
+body[data-layout="header"] #side .sep { flex: none; width: 1px; height: 18px; margin: 0 6px; }
+body[data-layout="header"] #side .grow { flex: 1 1 0; min-width: 8px; }
+body[data-layout="header"] #side .hmenu { flex: none; margin-left: 4px; }
+body[data-layout="header"] #detail[data-mode="full"] { left: 0; }
+.pop.hfoot .foot { display: flex; flex-direction: column; gap: 8px; font-size: var(--fs-sm); color: var(--muted); }
+.pop.hfoot { min-width: 220px; }
+@media (max-width: 820px) {
+  body[data-layout="header"] #side { position: static; width: auto; transform: none; box-shadow: none; background: none; padding: 4px 6px; }
+  body[data-layout="header"] #menu { display: none; }
+  body[data-layout="header"] #side .nav .n, body[data-layout="header"] #side .brand .ver { display: none; }
+  body[data-layout="header"] #side .brand { font-size: var(--fs-xl); padding-right: 8px; }
+}

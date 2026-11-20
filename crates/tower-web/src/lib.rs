@@ -56,6 +56,26 @@ pub struct AppSpec {
     pub lang: &'static str,
     /// The app's theme additions, appended to the kernel's `/app.css` (domain colours, its own pages' rules).
     pub css: &'static str,
+    /// Frame layout: the classic left sidebar, or the same entries as one bar above the page (`<body
+    /// data-layout>` + `/api/meta.app.layout`; module `side()`/`foot()` hooks render into whichever is used).
+    pub layout: Layout,
+}
+
+/// Where the navigation sits (`AppSpec.layout`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Layout {
+    #[default]
+    Sidebar,
+    Header,
+}
+
+impl Layout {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Layout::Sidebar => "sidebar",
+            Layout::Header => "header",
+        }
+    }
 }
 
 /// The app's domain extras inside the generic routes. Every method has a no-op default.
@@ -227,7 +247,7 @@ fn leak(s: String) -> &'static str {
 }
 
 fn texts(spec: &AppSpec) -> Texts {
-    let page = |t: &str| leak(t.replace("{{APP}}", spec.app.name).replace("{{THEME}}", spec.theme_color).replace("{{LANG}}", spec.lang));
+    let page = |t: &str| leak(t.replace("{{APP}}", spec.app.name).replace("{{THEME}}", spec.theme_color).replace("{{LANG}}", spec.lang).replace("{{LAYOUT}}", spec.layout.as_str()));
     let (n, c) = (spec.app.name, spec.theme_color);
     Texts {
         css: if spec.css.is_empty() { APP_CSS } else { leak(format!("{APP_CSS}\n{}", spec.css)) },
@@ -258,7 +278,7 @@ async fn meta(State(st): S, axum::Extension(u): axum::Extension<User>) -> R<Json
         "options": options,
         "views": views_json(&st.db, Some(&u.name))?,
         "me": {"name": u.name, "prefs": st.db.read(|c| tower_core::prefs::all(c, &u.name))?},
-        "app": {"name": st.spec.app.name, "home": st.spec.home, "nav": st.spec.nav, "lang": st.spec.lang},
+        "app": {"name": st.spec.app.name, "home": st.spec.home, "nav": st.spec.nav, "lang": st.spec.lang, "layout": st.spec.layout.as_str()},
         "lang": st.spec.lang,
         "app_version": st.spec.app.version,
         "modules": modules_json(&st, &u.name),
