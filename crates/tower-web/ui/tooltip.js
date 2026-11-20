@@ -3,7 +3,9 @@
    rewritten (app code re-sets .title at runtime, so the hijack repeats on every hover). Spec shape:
    {kind:'action'|'object', head, kbd?, src?, body?, sections?: [{icon?, head, rows: [[label, value], …]}]}.
    Resolution order (ADR 0020 §3): explicit spec (el.__tip via h(…, {tip: {…}}), or data-tip-head/-kbd/-src/
-   -body/-kind/-sections attributes) → module provider hook zw.registerModule({…, tip: el => spec | Promise}) →
+   -body/-kind/-sections attributes) → nav route (§3a: an element whose data-q is {k:'module', id} asks
+   zw.pages[id].tip, then zw.modules[id].tip, as tip(el, {id, token}); tipTtl on the same object = cache ms,
+   0 = refetch on every show) → module provider hook zw.registerModule({…, tip: el => spec | Promise}) →
    kernel providers keyed on the element's data-q token (behind the KERNEL_TIPS_ON flag, off in v1) → the
    hijacked legacy title string. Kernel vocabulary only: entity / wiki / token. Plain ES, no deps, CSP-safe
    (no inline handlers). Loaded after /keys.js (uses zw.keys.display) and before /app.js. */
@@ -17,7 +19,7 @@
                                 // knowledge) lands later, one provider at a time (ADR 0020 §3).
 
   let tip = null, anchor = null, pending = null, timer = 0, lastShown = 0, seq = 0, ariaSet = false;
-  const cache = new Map();     // resolved async provider specs, keyed by the element's data-q token
+  const cache = new Map();     // resolved provider specs {v, exp}, keyed by the element's data-q token
   const get = (el, a) => el.getAttribute(a);
 
   function ensure() {          // the ONE singleton, created lazily on first show
@@ -37,8 +39,13 @@
     if (tt != null) { el.dataset.tip = tt; el.removeAttribute('title'); }
     return el;
   }
+  // A nav item carries no title, only its data-q token: it becomes an anchor when its module has a tip
+  // provider (§3a) — items without one stay exactly as before (no anchor, no tooltip).
   const anchorOf = e => {
-    const el = e.target && e.target.closest ? e.target.closest('[title],[data-tip]') : null;
+    if (!e.target || !e.target.closest) return null;
+    const el = e.target.closest('[title],[data-tip]');
+    const q = e.target.closest('[data-q]');
+    if (q && (!el || el.contains(q)) && navProvider(q)) { if (el === q) hijack(q); return q; }
     return el ? hijack(el) : null;
   };
 
@@ -74,10 +81,23 @@
     const ms = (window.zw && window.zw.modules) || {};
     for (const m of Object.values(ms)) {
       if (typeof m.tip !== 'function') continue;
-      const s = m.tip(el);
+      let s; try { s = m.tip(el); } catch { continue; }   // a throwing hook falls through, never breaks hover
       if (s != null && s !== false) return s;
     }
     return null;
+  }
+  function tokenOf(el) {   // the ONE data-q parser of this file → token object | null
+    const raw = get(el, 'data-q');
+    if (raw == null) return null;
+    try { return JSON.parse(raw) || null; } catch { return null; }
+  }
+  // §3a nav route: {k:'module', id} → the page or module object that owns a tip provider, or null
+  function navProvider(el) {
+    const tok = tokenOf(el);
+    if (!tok || tok.k !== 'module' || tok.id == null) return null;
+    const z = window.zw || {};
+    const o = [z.pages && z.pages[tok.id], z.modules && z.modules[tok.id]].find(o => o && typeof o.tip === 'function');
+    return o ? { o, tok } : null;
   }
   // Kernel providers, keyed on the element's data-q token (ADR 0020 §3): one for the entity card (the token
   // names an entity and an id → detail rows), one for the wiki (knowledge about the thing). v1: the flag is
@@ -86,27 +106,44 @@
   function wikiTip(tok) { return null; }
   function kernelTip(el) {
     if (!KERNEL_TIPS_ON) return null;
-    const raw = get(el, 'data-q');
-    if (raw == null) return null;
-    let tok; try { tok = JSON.parse(raw); } catch { return null; }
+    const tok = tokenOf(el);
     if (!tok) return null;
     return tok.k === 'wiki' ? wikiTip(tok) : entityTip(tok);
   }
-  function cacheProvider(s, key) {   // a resolved provider spec is cached: a second hover is instant
-    if (s && typeof s.then === 'function') s.then(v => cache.set(key, v), () => {});
-    else cache.set(key, s);
+  // a resolved provider spec is cached (a second hover is instant) for ttl ms — unset = for the page's life,
+  // 0 = never (the caller skips this); an empty answer is not cached
+  function cacheProvider(s, key, ttl) {
+    const put = v => { if (!emptySpec(v)) cache.set(key, { v, exp: ttl > 0 ? Date.now() + ttl : Infinity }); };
+    if (s && typeof s.then === 'function') s.then(put, () => {});
+    else put(s);
+  }
+  // what shows when no provider answers (or one throws / rejects / answers empty): the hijacked title, else
+  // a heading from data-title — never an empty box
+  function fallbackSpec(el) {
+    const legacy = el.dataset.tip;
+    if (legacy != null && String(legacy) !== '') return legacySpec(legacy);
+    const t = navProvider(el) && get(el, 'data-title');   // nav items only: elsewhere v0.5.0 behaviour is kept
+    return t ? { kind: 'action', head: t } : null;
   }
   function resolve(el) {   // → spec | Promise<spec> | null, in the ADR 0020 order
     if (el.__tip) return el.__tip;
     const a = attrSpec(el); if (a) return a;
     const key = get(el, 'data-q');
-    if (key != null && cache.has(key)) return cache.get(key);
-    let s = moduleTip(el);
+    if (key != null && cache.has(key)) {
+      const c = cache.get(key);
+      if (c.exp > Date.now()) return c.v;
+      cache.delete(key);
+    }
+    let s = null, ttl;
+    const np = navProvider(el);
+    if (np) {
+      ttl = np.o.tipTtl;
+      try { s = np.o.tip(el, { id: np.tok.id, token: np.tok }); } catch { s = null; }
+    }
+    if (s == null || s === false) { ttl = undefined; s = moduleTip(el); }
     if (s == null || s === false) s = kernelTip(el);
-    if (s != null && s !== false) { if (key != null) cacheProvider(s, key); return s; }
-    const legacy = el.dataset.tip;
-    if (legacy != null && String(legacy) !== '') return legacySpec(legacy);
-    return null;
+    if (s != null && s !== false) { if (key != null && ttl !== 0) cacheProvider(s, key, ttl); return s; }
+    return fallbackSpec(el);
   }
 
   /* ── renderer ─────────────────────────────────────────────────────────────────────────────────────── */
@@ -171,20 +208,21 @@
     const raw = resolve(el);
     if (raw != null && typeof raw.then === 'function') {   // async: head now, body when it resolves
       const s = ++seq;
-      const prov = (el.dataset.tip != null && String(el.dataset.tip) !== '') ? legacySpec(el.dataset.tip)
-        : { kind: 'action', head: (el.textContent || '').trim().slice(0, 120) };
+      const prov = fallbackSpec(el) || { kind: 'action', head: (el.textContent || '').trim().slice(0, 120) };
       if (!prov.head) return;
       anchor = el; render(prov); paint();
+      const fall = () => { const f = fallbackSpec(el); if (f) { render(f); paint(); } else hide(); };
       raw.then(v => {
         if (s !== seq || anchor !== el) return;   // stale: the pointer left, or a new anchor took its place
-        if (emptySpec(v)) { hide(); return; }
+        if (emptySpec(v)) { fall(); return; }
         render(v); paint();
-      }, () => { if (s === seq && anchor === el) hide(); });
+      }, () => { if (s === seq && anchor === el) fall(); });
       return;
     }
-    if (raw == null || emptySpec(raw)) return;   // nothing renders for an empty spec — no empty box
-    const s = ++seq;
-    anchor = el; render(raw); paint();
+    const spec = raw == null || emptySpec(raw) ? fallbackSpec(el) : raw;
+    if (spec == null || emptySpec(spec)) return;   // nothing renders for an empty spec — no empty box
+    ++seq;
+    anchor = el; render(spec); paint();
   }
   function hide() {
     if (ariaSet && anchor) { anchor.removeAttribute('aria-describedby'); ariaSet = false; }
