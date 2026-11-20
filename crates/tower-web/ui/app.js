@@ -24,7 +24,7 @@ const theme = localStorage.getItem('zw-theme') || 'dark';
 document.documentElement.dataset.theme = theme;
 /* Schriftgröße (per device, like the theme): 'l' = 14px base (the original), 'm' = 13px, 's' = 12px.
    Only html[data-fs] changes; every font size is rem off --fs-base in app.css. */
-const FS = { l: 'Groß', m: 'Mittel', s: 'Klein' };
+const FS = { l: t('size.large'), m: t('size.medium'), s: t('size.small') };
 function setFontSize(k) {
   if (!FS[k]) k = 'l';
   if (k === 'l') delete document.documentElement.dataset.fs; else document.documentElement.dataset.fs = k;
@@ -40,7 +40,7 @@ const PAGE = document.currentScript?.dataset.page;
 
 /* ── state ───────────────────────────────────────────────────────────── */
 let M = null;             // meta: entities, options, views, csrf
-const S = {
+let S = {
   entity: null,              // home page: the app's home entity (/api/meta.app.home; a #e= hash overrides)
   viewId: null, cfg: null, data: null, sel: new Set(), search: '', trash: false,
   collapsed: new Set(), undo: [], detail: null, review: false,
@@ -92,21 +92,21 @@ function gearPath(n, ro, ri, hole) {
 }
 const GEARS_SVG = `<svg viewBox="0 0 26 18" width="26" height="18" aria-hidden="true"><g transform="translate(8 10)"><path class="g1" fill-rule="evenodd" d="${gearPath(8, 7, 5.3, 2.1)}"/></g><g transform="translate(18.2 5.6)"><path class="g2" fill-rule="evenodd" d="${gearPath(6, 4.9, 3.5, 1.5)}"/></g></svg>`;
 function busyText() {
-  const ago = t => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'gerade gestartet' : `seit ${m} Min.`; };
+  const ago = ts => { const m = Math.round((Date.now() - ts) / 60000); return m < 1 ? t('time.just_started') : t('time.since_min', { n: m }); };
   return [...BUSY.values()].map(b => `${b.label} · ${ago(b.since)}`);
 }
 function paintBusy() {
   const brand = $('#side .brand'); if (!brand) return;
   brand.querySelector('.zw-gears')?.remove();
   if (!BUSY.size) return;
-  const g = h('span', { class: 'zw-gears', html: GEARS_SVG, role: 'button', tabindex: '0', 'aria-label': 'Laufende Aufträge' });
-  g.addEventListener('mouseenter', () => { g.title = `Läuft im Hintergrund:\n${busyText().join('\n')}\n(Klicken für Details)`; });
+  const g = h('span', { class: 'zw-gears', html: GEARS_SVG, role: 'button', tabindex: '0', 'aria-label': t('busy.title') });
+  g.addEventListener('mouseenter', () => { g.title = t('busy.running', { lines: busyText().join('\n') }); });
   g.addEventListener('click', e => {
     e.stopPropagation();
     pop(g, p => {
-      p.append(h('div', { class: 'h' }, '⚙ Läuft im Hintergrund'));
+      p.append(h('div', { class: 'h' }, t('busy.pill')));
       const txt = busyText();
-      [...BUSY.values()].forEach((b, i) => p.append(h('div', { class: `colrow ${b.open ? 'vlink' : ''}`, title: b.open ? 'Bericht öffnen' : '', onclick: () => { if (b.open) { closePop(); b.open(g); } } }, txt[i])));
+      [...BUSY.values()].forEach((b, i) => p.append(h('div', { class: `colrow ${b.open ? 'vlink' : ''}`, title: b.open ? t('busy.open_report') : '', onclick: () => { if (b.open) { closePop(); b.open(g); } } }, txt[i])));
     });
   });
   brand.insertBefore(g, brand.querySelector('.pull'));   // gears stay next to the version, ⤓ keeps the right edge
@@ -140,7 +140,7 @@ function celebrate(title, lines = []) {
   document.querySelector('.zw-cele')?.remove();
   const sparks = Array.from({ length: 22 }, (_, i) => { const a = i / 22 * Math.PI * 2 + Math.random() * .3, r = 60 + Math.random() * 70;
     return h('i', { style: `--dx:${(Math.cos(a) * r).toFixed(0)}px;--dy:${(Math.sin(a) * r * .7).toFixed(0)}px;--d:${(Math.random() * .15).toFixed(2)}s` }); });
-  const card = h('div', { class: 'zw-cele', title: 'Klicken zum Schließen', onclick: () => card.remove() },
+  const card = h('div', { class: 'zw-cele', title: t('click_to_close'), onclick: () => card.remove() },
     h('div', { class: 'zw-cele-sp' }, sparks), h('div', { class: 'zw-cele-h' }, title), ...lines.map(l => h('div', { class: 'zw-cele-l' }, l)));
   document.body.append(card);
   setTimeout(() => card.classList.add('out'), 4500); setTimeout(() => card.remove(), 5100);
@@ -153,7 +153,7 @@ function actionButtons(ek, scope, ctx) {
   const plain = [], grouped = [];
   for (const a of acts) (a.group ? grouped : plain).push(a);
   if (grouped.length > 1) {
-    plain.push(h('button', { class: scope === 'row' ? 'btn sm' : 'btn', title: grouped.map(a => a.label).join(' · '), onclick: ev => actionsPop(ev.currentTarget, ek, ctx, grouped) }, '⚡ Aktionen ▾'));
+    plain.push(h('button', { class: scope === 'row' ? 'btn sm' : 'btn', title: grouped.map(a => a.label).join(' · '), onclick: ev => actionsPop(ev.currentTarget, ek, ctx, grouped) }, t('actions.menu')));
   } else {
     plain.push(...grouped);
   }
@@ -173,7 +173,7 @@ function actionButtons(ek, scope, ctx) {
 function actionsPop(anchor, ek, ctx, grouped) {
   if (openPop?.dataset.kind === 'actions') { closePop(); return; }
   const p = pop(anchor, p => {
-    p.append(h('div', { class: 'h' }, 'Aktionen'));
+    p.append(h('div', { class: 'h' }, t('actions')));
     for (const a of grouped) {
       const m = zw.modules[a.module];
       if (m?.render?.[a.id]) { const w = m.render[a.id](ctx); if (w?.dataset) w.dataset.act = `${a.module}.${a.id}`; p.append(w); continue; }
@@ -228,10 +228,10 @@ async function sysNotify(title, body, onClick) {
   } catch (e) { /* notifications are best effort */ }
 }
 function toast(msg, kind = '', action) {
-  const t = h('div', { class: `t ${kind}`, title: 'Klicken zum Schließen', onclick: () => t.remove() }, msg);
-  if (action) t.append(h('button', { class: 'btn sm', onclick: e => { e.stopPropagation(); action[1](); t.remove(); } }, action[0]));
-  $('#toast').append(t);
-  setTimeout(() => t.remove(), action ? 7000 : 3500);
+  const el = h('div', { class: `t ${kind}`, title: t('click_to_close'), onclick: () => el.remove() }, msg);
+  if (action) el.append(h('button', { class: 'btn sm', onclick: e => { e.stopPropagation(); action[1](); el.remove(); } }, action[0]));
+  $('#toast').append(el);
+  setTimeout(() => el.remove(), action ? 7000 : 3500);
 }
 /** In-app confirm (Promise<boolean>). Replaces window.confirm(): once the user ticks the browser's
  *  "don't show more dialogs" box, confirm() returns false forever and every guarded button silently
@@ -244,7 +244,7 @@ function ask(msg, ok = 'OK', danger = true) {
     const bg = h('div', { class: 'ask-bg', onclick: e => { if (e.target === bg) done(false); } },
       h('div', { class: 'ask', role: 'alertdialog', 'aria-modal': 'true' },
         h('div', { class: 'ask-msg' }, msg),
-        h('div', { class: 'ask-btns' }, h('button', { class: 'btn', onclick: () => done(false) }, 'Abbrechen'), okB)));
+        h('div', { class: 'ask-btns' }, h('button', { class: 'btn', onclick: () => done(false) }, t('cancel')), okB)));
     const k = e => {
       if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); done(false); }
       else if (e.key === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); done(true); }
@@ -253,7 +253,7 @@ function ask(msg, ok = 'OK', danger = true) {
     document.body.append(bg); okB.focus();
   });
 }
-const fail = e => toast(e.status === 409 ? `Konflikt: ${e.message}. Zeile wurde neu geladen.` : e.message, e.status === 409 ? 'warn' : 'err');
+const fail = e => toast(e.status === 409 ? t('conflict.reload', { msg: e.message }) : e.message, e.status === 409 ? 'warn' : 'err');
 
 /* ── formatting ──────────────────────────────────────────────────────── */
 const eur = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 2 });
@@ -272,7 +272,7 @@ function chip(ek, fk, name) {
   return h('span', { class: `chip o-${o?.color || 'default'}` }, name);
 }
 /** The hermes loader (braille dot spinner, copied from hermes theme/loader.css): the app's one waiting indicator. */
-function loader(size = '') { return h('span', { class: `ql-loader${size ? ' ql-loader--' + size : ''}`, role: 'status', 'aria-label': 'Lädt' }, ...Array.from({ length: 6 }, () => h('i'))); }
+function loader(size = '') { return h('span', { class: `ql-loader${size ? ' ql-loader--' + size : ''}`, role: 'status', 'aria-label': t('aria.loading') }, ...Array.from({ length: 6 }, () => h('i'))); }
 const waitBox = () => h('div', { class: 'zw-wait' }, loader('lg'));
 function thumb(name, w = 160) { return name ? `/f/${name}?w=${w}&v=2` : null; }
 
@@ -309,14 +309,14 @@ function copyText(f, v) {
     default: return String(v);
   }
 }
-function copyToClipboard(text, label = 'Kopiert') {
-  const fallback = () => { const ta = h('textarea', { style: 'position:fixed;opacity:0' }); ta.value = text; document.body.append(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove(); ok ? toast(label) : prompt('Kopieren:', text); };
+function copyToClipboard(text, label = t('toast.copied')) {
+  const fallback = () => { const ta = h('textarea', { style: 'position:fixed;opacity:0' }); ta.value = text; document.body.append(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove(); ok ? toast(label) : prompt(t('copy.prompt'), text); };
   if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(() => toast(label), fallback); else fallback();
 }
 /* Side bar Start icon (0.10.49): line house, currentColor, same box as the emoji icons. */
 const HOME_SVG = '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 7.2 8 2l6 5.2"/><path d="M3.5 6v7.5h9V6"/><path d="M6.6 13.5V9.6h2.8v3.9"/></svg>';
 const COPY_SVG = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5v-.5a1.5 1.5 0 0 0-1.5-1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.5"/></svg>';
-const copyBtn = text => h('button', { class: 'pcopy', type: 'button', title: 'Wert kopieren', html: COPY_SVG, onclick: ev => { ev.stopPropagation(); copyToClipboard(text); } });
+const copyBtn = text => h('button', { class: 'pcopy', type: 'button', title: t('copy.value'), html: COPY_SVG, onclick: ev => { ev.stopPropagation(); copyToClipboard(text); } });
 /* ── windows + work tabs (0.10.19, ADR 0012) ─────────────────────────────
    openIn(href, target) is the ONE place that decides how "open elsewhere" happens; every element that can be
    opened carries its address in data-href (rows, cards, linked records, relation chips, search hits, documents).
@@ -362,13 +362,13 @@ async function openSystem(path, did) {
   const name = DOCS.get(String(did))?.doc.name || decodeURIComponent(path.split('/').pop() || 'Dokument');
   if (!TAURI) { const a = h('a', { href: path, download: name, hidden: true }); document.body.append(a); a.click(); a.remove(); return; }
   // a desktop binary older than 0.10.48 has no open_system: keep the old behaviour (window → download)
-  if (!(await desktopHas('0.10.48'))) { toast('„Mit Programm öffnen“ braucht die neue Desktop-App', 'warn'); window.open(path, '_blank'); return; }
+  if (!(await desktopHas('0.10.48'))) { toast(t('doc.needs_desktop_app'), 'warn'); window.open(path, '_blank'); return; }
   try {
     const r = await fetch(path, { credentials: 'same-origin' }); if (!r.ok) throw new Error(`HTTP ${r.status}`);
     const b = await r.arrayBuffer();
     await TAURI.invoke('open_system', new Uint8Array(b), { headers: { 'x-zw-key': String(did), 'x-zw-name': encodeURIComponent(name) } });
-    if (!openSystem.told) { openSystem.told = true; toast('Kopie geöffnet — Änderungen bitte neu hochladen'); }
-  } catch (e) { fail(new Error('Öffnen fehlgeschlagen: ' + String(e?.message || e))); }
+    if (!openSystem.told) { openSystem.told = true; toast(t('doc.copy_opened')); }
+  } catch (e) { fail(new Error(t('doc.open_failed') + String(e?.message || e))); }
 }
 /** Desktop app version ≥ `min`? (Tauri `plugin:app|version`, allowed by core:default; = the workspace version.) */
 async function desktopHas(min) {
@@ -419,17 +419,17 @@ const sameRec = (ek, id) => x => x && x.ek === ek && x.id === id;
 /** items: [{t, href, go, cur, fold}] → <nav class="crumbs">; lead = a „›“ before the first item (after a header). */
 function crumbsEl(items, lead = false) {
   if (!items.length) return null;
-  const n = items.length, nav = h('nav', { class: 'crumbs', 'aria-label': 'Pfad' });
+  const n = items.length, nav = h('nav', { class: 'crumbs', 'aria-label': t('nav.path') });
   const segs = items.map((it, i) => {
     const el = it.cur || !it.href ? h('span', { class: 'cr cur', 'aria-current': 'page', title: it.t }, it.t)
-      : h('a', { class: 'cr', href: it.href, 'data-href': it.href, 'data-title': it.t, title: `Zurück zu ${it.t}`, onclick: ev => { ev.preventDefault(); it.go(); } }, it.t);
+      : h('a', { class: 'cr', href: it.href, 'data-href': it.href, 'data-title': it.t, title: t('crumb.back_to', { title: it.t }), onclick: ev => { ev.preventDefault(); it.go(); } }, it.t);
     el._go = it.go;
     return h('span', { class: `ci${it.fold ? ' fold' : ''}${i > 0 && i < n - 1 ? ' mid' : ''}` }, lead || i > 0 ? h('span', { class: 'sep', 'aria-hidden': 'true' }, '›') : null, el);
   });
   const folded = items.some(it => it.fold), firstShown = items.findIndex((it, i) => !it.fold && i > 0 && items[i - 1].fold);
   const at = folded && firstShown > 0 ? firstShown : 1;   // „…“ stands where the hidden crumbs are
   const more = h('span', { class: `ci cm${folded ? ' on' : ''}` }, lead || items.slice(0, at).some(it => !it.fold) ? h('span', { class: 'sep', 'aria-hidden': 'true' }, '›') : null,
-    h('button', { class: 'cmore', type: 'button', title: 'Weitere Stufen', 'aria-label': 'Weitere Stufen', onclick: ev => { ev.stopPropagation(); crumbsMore(ev.currentTarget, nav); } }, '…'));
+    h('button', { class: 'cmore', type: 'button', title: t('crumbs.more'), 'aria-label': t('crumbs.more'), onclick: ev => { ev.stopPropagation(); crumbsMore(ev.currentTarget, nav); } }, '…'));
   if (at < n) segs.splice(at, 0, more);
   nav.append(...segs);
   return nav;
@@ -504,19 +504,19 @@ const absLink = href => href.startsWith('/') ? location.origin + href : `${locat
 function ctxHints() {
   // Mac app: ⌘-click = tab, ⌘⇧-click = window (0.10.27). Mac browser: Ctrl-click is the context menu, so only the
   // middle click opens a tab; ⌘-click = window as everywhere else.
-  if (TAURI && MAC) return { tab: 'Mittelklick', win: 'Doppelklick · ⌘+Klick' };
-  return { tab: MAC ? 'Mittelklick' : 'Strg+Klick · Mittelklick', win: 'Doppelklick · ⌘+Klick' };
+  if (TAURI && MAC) return { tab: t('hint.middle_click'), win: t('hint.double_cmd') };
+  return { tab: MAC ? t('hint.middle_click') : t('hint.ctrl_middle'), win: t('hint.double_cmd') };
 }
 function ctxMenu(el, x, y) {
   const href = el.dataset.href, title = wtLabel(el), k = ctxHints();
   const did = docIdOf(href), info = did && DOCS.get(did);
   const items = [];
-  if (did) items.push(['Öffnen', '', () => info ? openDoc(info.doc, href) : openIn(href, 'tab', title, { activate: true })]);
-  items.push(['In neuem Tab öffnen', k.tab, () => openIn(href, 'tab', title)], ['In neuem Fenster öffnen', k.win, () => openIn(href, 'window', title)]);
-  if (did) items.push(null, [TAURI ? 'Mit Programm öffnen' : 'Herunterladen', '', () => openIn(href, 'system')]);
-  items.push(null, ['Link kopieren', '', () => copyToClipboard(absLink(href), 'Link kopiert')]);
+  if (did) items.push([t('ctx.open'), '', () => info ? openDoc(info.doc, href) : openIn(href, 'tab', title, { activate: true })]);
+  items.push([t('ctx.new_tab'), k.tab, () => openIn(href, 'tab', title)], [t('ctx.new_window'), k.win, () => openIn(href, 'window', title)]);
+  if (did) items.push(null, [TAURI ? t('ctx.open_with') : t('ctx.download'), '', () => openIn(href, 'system')]);
+  items.push(null, [t('ctx.copy_link'), '', () => copyToClipboard(absLink(href), t('toast.copied_link'))]);
   const wr = zw.wiki?.ref(el);   // ADR 0014: the same resolver as MOD + middle click
-  if (wr) items.push(['Im Wiki erklären', `${MOD}+Mittelklick`, () => zw.wiki.open(wr.key, wr.rec)]);
+  if (wr) items.push([t('ctx.wiki_explain'), `${MOD}+Mittelklick`, () => zw.wiki.open(wr.key, wr.rec)]);
   const p = pop(el, p => {
     p.classList.add('ctx'); p.dataset.kind = 'ctx'; p.setAttribute('role', 'menu');
     for (const it of items) {
@@ -566,8 +566,8 @@ function wtSoon() { clearTimeout(wtT); wtT = setTimeout(wtSync, 30); }
 function wtDescribe() {
   if (/(^#|&)wiki=/.test(location.hash) && typeof WK !== 'undefined' && WK.page) return { title: `Wiki · ${WK.page.name}`, icon: '📖' };
   if (S.detail) { const e = ENT(S.detail.entity); return { title: S.detail.row?.title || `${e.singular} #${S.detail.id}`, icon: e.icon }; }
-  if (S.start) return { title: 'Start', icon: '⌂' };
-  if (S.hist) return { title: 'History', icon: '↺' };
+  if (S.start) return { title: t('start'), icon: '⌂' };
+  if (S.hist) return { title: t('history'), icon: '↺' };
   if (S.doc) return { title: S.doc.name, icon: '📄' };
   if (S.review) { const p = zw.pages[S.page]; return { title: p?.title || '', icon: p?.icon || '' }; }
   const e = ENT(S.entity), v = curView();
@@ -603,10 +603,10 @@ function wtActivate(id) {
   if (t.top) [250, 600, 1200].forEach(ms => setTimeout(() => { const el = WT.active === id && wtScrollEl(); if (el && el.scrollTop < t.top - 2) el.scrollTop = t.top; }, ms));
 }
 function wtAdd(href, title = '', activate = false) {
-  if (WT.tabs.length >= WT_MAX) { toast(`Höchstens ${WT_MAX} Tabs pro Fenster`, 'warn'); return; }
+  if (WT.tabs.length >= WT_MAX) { toast(window.t('tabs.max', { n: WT_MAX }), 'warn'); return; }
   const q = new URLSearchParams(href.slice(1)), e = ENT(q.get('re') || q.get('e'));
   const start = href === '#start', doc = q.has('doc'), wiki = q.has('wiki');
-  const t = { id: ++WT.seq, href, title: title || (start ? 'Start' : doc ? 'Dokument' : wiki ? 'Wiki' : e?.label || 'Tab'), icon: start ? '⌂' : doc ? '📄' : wiki ? '📖' : e?.icon || '', top: 0 };
+  const t = { id: ++WT.seq, href, title: title || (start ? window.t('start') : doc ? window.t('doc.default_name') : wiki ? 'Wiki' : e?.label || window.t('tab')), icon: start ? '⌂' : doc ? '📄' : wiki ? '📖' : e?.icon || '', top: 0 };
   let at = WT.tabs.findIndex(x => x.id === WT.active) + 1;   // after the opener; repeated opens keep their order
   if (WT.insFrom === WT.active) { const j = WT.tabs.findIndex(x => x.id === WT.insAfter); if (j >= 0) at = j + 1; }
   WT.tabs.splice(at, 0, t); WT.insFrom = WT.active; WT.insAfter = t.id;
@@ -637,7 +637,7 @@ function wtRender() {
       onclick: ev => { if (!ev.target.closest('.x')) wtActivate(t.id); },
       onauxclick: ev => { if (ev.button === 1) { ev.preventDefault(); wtClose(t.id); } } },
       h('span', { class: 'ic' }, t.icon || ''), h('span', { class: 'nm' }, t.title || '…'),
-      h('button', { class: 'x', title: 'Tab schließen' + (TAURI ? ` (${MOD}+W)` : ''), onclick: ev => { ev.stopPropagation(); wtClose(t.id); } }, '✕'));
+      h('button', { class: 'x', title: window.t('tabs.close') + (TAURI ? ` (${MOD}+W)` : ''), onclick: ev => { ev.stopPropagation(); wtClose(t.id); } }, '✕'));
     labelDrag(el, () => { wtDrag = t.id; });
     el.addEventListener('dragend', () => { wtDrag = null; $$('#wtabs .dropat').forEach(x => x.classList.remove('dropat')); });
     el.addEventListener('dragenter', e => { if (wtDrag != null) e.preventDefault(); });
@@ -646,7 +646,7 @@ function wtRender() {
     el.addEventListener('drop', e => { e.preventDefault(); el.classList.remove('dropat'); const from = wtDrag; wtDrag = null; if (from != null) wtMove(from, t.id); });
     s.append(el);
   }
-  s.append(h('div', { class: 'wplus', title: 'Neuer Tab' + (TAURI ? ` (${MOD}+T)` : ''), onclick: wtNew }, '+'));
+  s.append(h('div', { class: 'wplus', title: t('tabs.new') + (TAURI ? ` (${MOD}+T)` : ''), onclick: wtNew }, '+'));
 }
 
 document.addEventListener('click', e => {
@@ -659,6 +659,13 @@ async function boot() {
   const bootHash = location.hash;   // the page dispatch below may rewrite it (#wiki= opens on top, ADR 0014)
   const bootTrail = history.state?.trail;   // reload: the record chain (ADR 0015) — renderTabs may push a fresh entry before the detail opens
   M = await api('/api/meta');
+  S.lang = M.lang || window.LANG || 'de';
+  // static chrome of index.html that was rendered before /api/meta (data-t elements, ADR 0018)
+  for (const el of document.querySelectorAll('[data-t]')) {
+    const vars = el.dataset.tVars ? JSON.parse(el.dataset.tVars) : undefined;
+    const s = t(el.dataset.t, vars);
+    if (el.dataset.tAttr) el.setAttribute(el.dataset.tAttr, s); else el.textContent = s;
+  }
   // module scripts (/modules.js) come after this file: wait until every script ran before the first render
   if (document.readyState === 'loading') await new Promise(r => document.addEventListener('DOMContentLoaded', r, { once: true }));
   if (!ENT(S.entity)) S.entity = ENT(M.app?.home) ? M.app.home : M.entities[0].key;
@@ -712,9 +719,9 @@ function renderSide() {
   const side = $('#side');
   side.innerHTML = '';
   side.append(h('div', { class: 'brand' }, `${M.app?.name || ''}`, h('span', { class: 'ver' }, `v${M.app_version || ''}`),
-    h('button', { class: 'btn sm pull', title: `Neu laden – neue Version holen (${MOD}+R)`, 'aria-label': 'Neu laden', onclick: () => location.reload() }, '⤓')));
+    h('button', { class: 'btn sm pull', title: t('side.reload_title', { kb: `${MOD}+R` }), 'aria-label': t('side.reload_aria'), onclick: () => location.reload() }, '⤓')));
   paintBusy();
-  if (startSlots().length) side.append(h('div', { class: `nav home ${S.start ? 'on' : ''}`, 'data-href': '#start', 'data-title': 'Start', onclick: () => { showStart(); $('#side').classList.remove('open'); } }, h('span', { class: 'ico', html: HOME_SVG }), 'Start'));
+  if (startSlots().length) side.append(h('div', { class: `nav home ${S.start ? 'on' : ''}`, 'data-href': '#start', 'data-title': 'Start', onclick: () => { showStart(); $('#side').classList.remove('open'); } }, h('span', { class: 'ico', html: HOME_SVG }), t('start')));
   const pins = sideSlots().map(sl => [sl, slotTarget(sl)]).filter(x => x[1]);
   pins.forEach(([sl, t]) => side.append(h('div', { class: `nav pin ${S.start ? '' : sl.kind === 'view' && S.viewId === sl.id && !S.review ? 'on' : ''}`, 'data-href': t.href, 'data-title': t.title, title: t.sub, onclick: () => { S.start = false; t.go(); $('#side').classList.remove('open'); } }, h('span', {}, t.icon), h('span', { class: 'pnm' }, t.title))));
   if (pins.length) side.append(h('div', { class: 'sep' }));
@@ -726,16 +733,16 @@ function renderSide() {
   rest.forEach(k => side.append(nav(k)));
   side.append(h('div', { class: 'sep' }));
   zwHook('side').forEach(el => side.append(el));
-  side.append(h('div', { class: `nav xr-only ${S.hist ? 'on' : ''}`, 'data-href': '#history', 'data-title': 'History', onclick: () => { showHistory(); $('#side').classList.remove('open'); } }, '↺', 'History'));
-  side.append(h('div', { class: 'nav', onclick: () => openQS() }, '⌕', 'Suchen', h('span', { class: 'n' }, `${MOD} O`)));
+  side.append(h('div', { class: `nav xr-only ${S.hist ? 'on' : ''}`, 'data-href': '#history', 'data-title': t('history'), onclick: () => { showHistory(); $('#side').classList.remove('open'); } }, '↺', t('history')));
+  side.append(h('div', { class: 'nav', onclick: () => openQS() }, '⌕', t('search'), h('span', { class: 'n' }, `${MOD} O`)));
   side.append(h('div', { class: 'foot' },
-    h('div', {}, `Angemeldet: ${M.user}`),
+    h('div', {}, t('side.signed_in', { user: M.user })),
     ...zwHook('foot'),
-    h('div', { class: 'fsz', title: 'Schriftgröße' }, 'Schrift',
+    h('div', { class: 'fsz', title: t('side.font_size') }, t('side.font'),
       ...['s', 'm', 'l'].map(k => h('button', { class: `btn sm${(localStorage.getItem('zw-fs') || 'l') === k ? ' on' : ''}`, 'data-fs': k, title: FS[k], onclick: () => setFontSize(k) }, k.toUpperCase()))),
     h('div', { style: 'display:flex;gap:6px' },
-      h('button', { class: 'btn sm', onclick: () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; localStorage.setItem('zw-theme', t); } }, 'Hell/Dunkel'),
-      h('button', { class: 'btn sm', onclick: async () => { await api('/api/logout', { body: {} }); location.href = '/login'; } }, 'Abmelden'))));
+      h('button', { class: 'btn sm', onclick: () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; localStorage.setItem('zw-theme', t); } }, t('side.theme_toggle')),
+      h('button', { class: 'btn sm', onclick: async () => { await api('/api/logout', { body: {} }); location.href = '/login'; } }, t('side.logout')))));
 }
 
 /* ── views ───────────────────────────────────────────────────────────── */
@@ -744,7 +751,7 @@ function renderSide() {
    The shared order is the same for every user. */
 const viewsOf = ek => M.views.filter(v => v.entity === ek).sort((a, b) => !!b.owner - !!a.owner || a.position - b.position || a.id - b.id);
 /** Alt-View marker of a view's scope (tabs, N weitere ▾, ⚙ → Alle Ansichten). */
-const scopeTag = v => h('span', { class: `xr-only xr-key xr-scope ${v.owner ? 'priv' : ''}` }, v.owner ? 'nur für mich' : 'geteilt');
+const scopeTag = v => h('span', { class: `xr-only xr-key xr-scope ${v.owner ? 'priv' : ''}` }, v.owner ? t('scope.private') : t('scope.shared'));
 const sameScope = (a, b) => !!a?.owner === !!b?.owner;
 const sharedCount = ek => viewsOf(ek).filter(v => !v.owner).length;
 function selectEntity(ek, viewId) {
@@ -769,7 +776,7 @@ function renderTabs() {
   $('#gear').hidden = false;
   const tabs = $('#tabs'); tabs.innerHTML = '';
   for (const v of viewsOf(S.entity)) {
-    const t = h('div', { class: `tab ${v.id === S.viewId ? 'on' : ''} ${v.owner ? 'priv' : ''}`, 'data-id': v.id, 'data-href': `#e=${S.entity}&v=${v.id}`, 'data-title': `${ENT(S.entity).label} · ${v.name}`, draggable: 'true', title: (v.note || v.name) + (v.owner ? ' · Nur für mich' : ''), onclick: () => selectEntity(S.entity, v.id), ondblclick: () => editView(v), oncontextmenu: e => { e.preventDefault(); editView(v); } },
+    const t = h('div', { class: `tab ${v.id === S.viewId ? 'on' : ''} ${v.owner ? 'priv' : ''}`, 'data-id': v.id, 'data-href': `#e=${S.entity}&v=${v.id}`, 'data-title': `${ENT(S.entity).label} · ${v.name}`, draggable: 'true', title: (v.note || v.name) + (v.owner ? ' · ' + window.t('view.only_mine') : ''), onclick: () => selectEntity(S.entity, v.id), ondblclick: () => editView(v), oncontextmenu: e => { e.preventDefault(); editView(v); } },
       h('span', { class: 'ty' }, VICON[v.type] || '▦'), h('span', { class: 'nm' }, v.name), scopeTag(v));
     // drag a tab onto another to move it there (index in a JS variable — WebKitGTK ignores custom dataTransfer types)
     labelDrag(t, () => { dragView = v.id; });
@@ -780,8 +787,8 @@ function renderTabs() {
     t.addEventListener('drop', e => { e.preventDefault(); t.classList.remove('dropat'); const from = dragView; dragView = null; if (from != null) moveView(from, v.id); });
     tabs.append(t);
   }
-  tabs.append(h('div', { class: 'tab more', title: 'Weitere Ansichten', onclick: e => moreTabsPop(e.currentTarget) }));
-  tabs.append(h('div', { class: 'tab plus', title: 'Neue Ansicht', onclick: newView }, '+'));
+  tabs.append(h('div', { class: 'tab more', title: window.t('view.more'), onclick: e => moreTabsPop(e.currentTarget) }));
+  tabs.append(h('div', { class: 'tab plus', title: window.t('view.new'), onclick: newView }, '+'));
   fitTabs();
   const want = `e=${S.entity}&v=${S.viewId ?? ''}`;
   if (location.hash.slice(1) !== want) location.hash = want;
@@ -792,7 +799,7 @@ function fitTabs() {
   if (!more || S.review) return;
   const all = $$('.tab[data-id]', tabs);
   all.forEach(t => { t.hidden = false; t.style.maxWidth = ''; });
-  more.hidden = false; more.textContent = `${all.length} weitere ▾`;
+  more.hidden = false; more.textContent = t('view.more_tabs', { n: all.length });
   const avail = tabs.clientWidth, GAP = 2;
   const w = all.map(t => t.offsetWidth + GAP);
   const on = all.findIndex(t => t.classList.contains('on'));
@@ -800,15 +807,15 @@ function fitTabs() {
   if (w.reduce((a, b) => a + b, 0) + plus.offsetWidth > avail) {
     let room = avail - plus.offsetWidth - more.offsetWidth - 2 * GAP;
     // phone width: "N weitere ▾" leaves too little for the active tab → short label "+N ▾"
-    if (room < 120) { compact = true; more.textContent = `+${all.length} ▾`; room = avail - plus.offsetWidth - more.offsetWidth - 2 * GAP; }
+    if (room < 120) { compact = true; more.textContent = t('view.more_compact', { n: all.length }); room = avail - plus.offsetWidth - more.offsetWidth - 2 * GAP; }
     shown = new Set(); let used = 0;
     if (on >= 0) { shown.add(on); used += w[on]; if (w[on] > room) { all[on].style.maxWidth = Math.max(40, room - GAP) + 'px'; used = room; } }
     for (let i = 0; i < all.length; i++) { if (i === on) continue; if (used + w[i] > room) break; shown.add(i); used += w[i]; }
   }
   all.forEach((t, i) => { t.hidden = !shown.has(i); });
   const n = all.length - shown.size;
-  more.hidden = n === 0; more.textContent = compact ? `+${n} ▾` : `${n} weitere ▾`;
-  more.title = `${n} weitere Ansichten`;
+  more.hidden = n === 0; more.textContent = compact ? t('view.more_compact', { n }) : t('view.more_tabs', { n });
+  more.title = t('view.more_n', { n });
 }
 /** The views behind "N weitere ▾": click opens; drag (⋮⋮) onto another row or onto a visible tab moves it
  *  (same scope only); ✕ deletes (one undo step). */
@@ -817,12 +824,12 @@ function moreTabsPop(anchor) {
   const build = p => {
     p.innerHTML = '';
     const hiddenIds = new Set($$('#tabs .tab[data-id][hidden]').map(t => +t.dataset.id));
-    p.append(h('div', { class: 'h' }, 'Weitere Ansichten'));
+    p.append(h('div', { class: 'h' }, t('view.more')));
     for (const v of viewsOf(S.entity).filter(v => hiddenIds.has(v.id))) {
-      const row = h('div', { class: `colrow vrow ${v.owner ? 'priv' : ''}`, draggable: 'true', 'data-id': v.id, oncontextmenu: e => { e.preventDefault(); closePop(); editView(v); }, title: (v.note || v.name) + (v.owner ? ' · Nur für mich' : '') },
+      const row = h('div', { class: `colrow vrow ${v.owner ? 'priv' : ''}`, draggable: 'true', 'data-id': v.id, oncontextmenu: e => { e.preventDefault(); closePop(); editView(v); }, title: (v.note || v.name) + (v.owner ? ' · ' + window.t('view.only_mine') : '') },
         h('span', { class: 'grip muted' }, '⋮⋮'), h('span', { class: 'muted' }, VICON[v.type] || '▦'),
         h('span', { class: 'grow vlink', onclick: () => { closePop(); selectEntity(S.entity, v.id); } }, v.name), scopeTag(v),
-        v.owner || sharedCount(S.entity) > 1 ? h('button', { class: 'btn sm danger', title: 'Ansicht löschen', onclick: ev => { ev.stopPropagation(); closePop(); deleteView(v); } }, '✕') : null);
+        v.owner || sharedCount(S.entity) > 1 ? h('button', { class: 'btn sm danger', title: window.t('view.delete_title'), onclick: ev => { ev.stopPropagation(); closePop(); deleteView(v); } }, '✕') : null);
       labelDrag(row, () => { dragView = v.id; });
       row.addEventListener('dragend', () => { dragView = null; $$('.dropat').forEach(x => x.classList.remove('dropat')); });
       row.addEventListener('dragenter', e => { if (dragView != null) e.preventDefault(); });
@@ -880,7 +887,7 @@ async function orderViews(ids) {
   ids.forEach((id, i) => { const v = vs.find(x => x.id === id); if (v) v.position = i; });   // optimistic
   renderTabs(); if (openPop?.dataset.kind === 'vs' && vsPage === 'views') drawVS(openPop); openPop?._redraw?.();
   const r = await api('/api/views/order', { method: 'PUT', body: { entity: S.entity, ids } }).catch(fail);
-  if (r?.batch) pushUndo(r.batch, 'Ansichten umsortiert');
+  if (r?.batch) pushUndo(r.batch, t('view.reordered'));
 }
 /** Move view `from` to the place of view `to`. */
 function moveView(from, to) {
@@ -892,7 +899,7 @@ function moveView(from, to) {
 function openMode() { const m = S.cfg?.open_in; return ['side', 'center', 'full'].includes(m) ? m : 'full'; }   // 0.11.13: default full page
 /** In-app text prompt (Promise<string|null>). Replaces window.prompt(): suppressed browser dialogs and the
  *  desktop WebView return null at once, so "+ Neues Produkt" / "+ Neuer Kunde" silently did nothing (0.10.39). */
-function askText(title, value = '', ok = 'Anlegen') {
+function askText(title, value = '', ok = t('view.new_ok')) {
   return new Promise(res => {
     const prev = document.activeElement;
     const inp = h('input', { class: 'inp', value, style: 'width:100%' });
@@ -901,7 +908,7 @@ function askText(title, value = '', ok = 'Anlegen') {
     const bg = h('div', { class: 'ask-bg', onclick: e => { if (e.target === bg) done(null); } },
       h('div', { class: 'ask', role: 'dialog', 'aria-modal': 'true' },
         h('div', { class: 'ask-msg' }, title), inp,
-        h('div', { class: 'ask-btns' }, h('button', { class: 'btn', onclick: () => done(null) }, 'Abbrechen'), h('button', { class: 'btn primary', onclick: go }, ok))));
+        h('div', { class: 'ask-btns' }, h('button', { class: 'btn', onclick: () => done(null) }, t('cancel')), h('button', { class: 'btn primary', onclick: go }, ok))));
     const k = e => {
       if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); done(null); }
       else if (e.key === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); go(); }
@@ -921,8 +928,8 @@ function askView(title, name, priv = false) {
     const bg = h('div', { class: 'ask-bg', onclick: e => { if (e.target === bg) done(null); } },
       h('div', { class: 'ask', role: 'dialog', 'aria-modal': 'true' },
         h('div', { class: 'ask-msg' }, title), inp,
-        h('label', { class: 'ask-ck', title: 'Nur du siehst diese Ansicht als Tab; ohne Haken sehen sie alle.' }, ck, 'Nur für mich'),
-        h('div', { class: 'ask-btns' }, h('button', { class: 'btn', onclick: () => done(null) }, 'Abbrechen'), h('button', { class: 'btn primary', onclick: ok }, 'Anlegen'))));
+        h('label', { class: 'ask-ck', title: t('view.private_hint') }, ck, t('view.only_mine')),
+        h('div', { class: 'ask-btns' }, h('button', { class: 'btn', onclick: () => done(null) }, t('cancel')), h('button', { class: 'btn primary', onclick: ok }, ok))));
     const k = e => {
       if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); done(null); }
       else if (e.key === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); ok(); }
@@ -932,7 +939,7 @@ function askView(title, name, priv = false) {
   });
 }
 async function newView() {
-  const a = await askView('Neue Ansicht', 'Neue Ansicht'); if (!a) return;
+  const a = await askView(t('view.new'), t('view.new')); if (!a) return;
   const r = await api('/api/views', { body: { entity: S.entity, name: a.name, private: a.private, type: S.vtype, config: S.cfg } }).catch(fail);
   if (!r) return;
   M = await api('/api/meta'); selectEntity(S.entity, r.id);
@@ -952,11 +959,11 @@ function editView(v) {
   const canDel = v.owner || sharedCount(S.entity) > 1;
   const bg = h('div', { class: 'ask-bg', onclick: e => { if (e.target === bg) done(); } },
     h('div', { class: 'ask', role: 'dialog', 'aria-modal': 'true' },
-      h('div', { class: 'ask-msg' }, 'Ansicht bearbeiten'), inp,
+      h('div', { class: 'ask-msg' }, t('view.edit')), inp,
       h('div', { class: 'ask-btns', style: 'margin-top:14px' },
-        canDel ? h('button', { class: 'btn danger', style: 'margin-right:auto', title: 'Ansicht löschen', onclick: () => { done(); deleteView(v); } }, 'Löschen') : null,
-        h('button', { class: 'btn', onclick: done }, 'Abbrechen'),
-        h('button', { class: 'btn primary', onclick: save }, 'Speichern'))));
+        canDel ? h('button', { class: 'btn danger', style: 'margin-right:auto', title: t('view.delete_title'), onclick: () => { done(); deleteView(v); } }, t('delete')) : null,
+        h('button', { class: 'btn', onclick: done }, t('cancel')),
+        h('button', { class: 'btn primary', onclick: save }, t('save')))));
   const k = e => {
     if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); done(); }
     else if (e.key === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); save(); }
@@ -975,24 +982,24 @@ function autoSave(msg) {
 function changed() { renderBar(); load(); autoSave(); }
 async function saveView() {
   const v = curView(); if (!v) return;
-  await api(`/api/views/${v.id}`, { method: 'PUT', body: { config: S.cfg, type: S.vtype } }).then(() => { v.config = structuredClone(S.cfg); v.type = S.vtype; dirty = false; renderBar(); renderTabs(); toast('Ansicht gespeichert'); }).catch(fail);
+  await api(`/api/views/${v.id}`, { method: 'PUT', body: { config: S.cfg, type: S.vtype } }).then(() => { v.config = structuredClone(S.cfg); v.type = S.vtype; dirty = false; renderBar(); renderTabs(); toast(t('view.saved')); }).catch(fail);
 }
 
 function renderBar() {
   const bar = $('#bar'); bar.innerHTML = '';
   const cfg = S.cfg;
   const nF = countFilters(cfg.filter);
-  const si = h('input', { class: 'inp', placeholder: 'Suche', value: S.search, style: 'width:170px', oninput: e => { S.search = e.target.value; clearTimeout(si.t); si.t = setTimeout(load, 120); } });
+  const si = h('input', { class: 'inp', placeholder: t('bar.search_placeholder'), value: S.search, style: 'width:170px', oninput: e => { S.search = e.target.value; clearTimeout(si.t); si.t = setTimeout(load, 120); } });
   bar.append(...nn([
     si,
-    h('button', { class: `btn ${nF ? 'on' : ''}`, onclick: e => filterPop(e.currentTarget) }, `Filter${nF ? ' · ' + nF : ''}`),
-    h('button', { class: `btn ${cfg.sorts?.length ? 'on' : ''}`, onclick: e => sortPop(e.currentTarget) }, `Sortierung${cfg.sorts?.length ? ' · ' + cfg.sorts.length : ''}`),
-    dirty ? h('button', { class: 'btn primary', onclick: saveView }, 'Ansicht speichern') : null,
-    dirty ? h('button', { class: 'btn', onclick: () => { dirty = false; selectEntity(S.entity, S.viewId); } }, 'Verwerfen') : null,
+    h('button', { class: `btn ${nF ? 'on' : ''}`, onclick: e => filterPop(e.currentTarget) }, `${t('filter.where')}${nF ? ' · ' + nF : ''}`),
+    h('button', { class: `btn ${cfg.sorts?.length ? 'on' : ''}`, onclick: e => sortPop(e.currentTarget) }, `${t('sort')}${cfg.sorts?.length ? ' · ' + cfg.sorts.length : ''}`),
+    dirty ? h('button', { class: 'btn primary', onclick: saveView }, t('view.save')) : null,
+    dirty ? h('button', { class: 'btn', onclick: () => { dirty = false; selectEntity(S.entity, S.viewId); } }, t('view.discard')) : null,
     h('div', { class: 'grow' }),
     h('span', { class: 'info', id: 'info' }),
-    h('button', { class: `btn ${S.trash ? 'on' : ''}`, title: 'Papierkorb', onclick: () => { S.trash = !S.trash; S.sel.clear(); load(); renderBar(); } }, '🗑'),
-    h('button', { class: 'btn primary', onclick: newRow }, `+ ${NEW_LABEL[S.entity] || 'Neu'}`),
+    h('button', { class: `btn ${S.trash ? 'on' : ''}`, title: t('bar.trash_title'), onclick: () => { S.trash = !S.trash; S.sel.clear(); load(); renderBar(); } }, '🗑'),
+    h('button', { class: 'btn primary', onclick: newRow }, `+ ${NEW_LABEL[S.entity] || t('new')}`),
   ]));
   if (curView()?.note) bar.append(h('span', { class: 'info', title: curView().note }, 'ⓘ Import'));
 }
@@ -1027,12 +1034,12 @@ async function load(keepScroll = false) {
   render();
   if (st) { const s2 = $('#view .tbl, #view .scroll'); if (s2) { s2.scrollTop = st[0]; s2.scrollLeft = st[1]; s2.dispatchEvent(new Event('scroll')); } }
   const ms = performance.now() - t0;
-  $('#info') && ($('#info').textContent = `${d.rows.length} Zeilen · ${d.ms.toFixed(1)} ms Server · ${ms.toFixed(0)} ms gesamt${S.trash ? ' · Papierkorb' : ''}`);
+  $('#info') && ($('#info').textContent = t('info.stats', { rows: d.rows.length, server: d.ms.toFixed(1), total: ms.toFixed(0) }) + (S.trash ? t('info.trash') : ''));
   renderSel();
 }
 function render() {
   const v = $('#view'); v.innerHTML = '';
-  if (!S.data.rows.length) { v.append(h('div', { class: 'empty-state' }, S.trash ? 'Papierkorb ist leer.' : 'Keine Einträge.')); return; }
+  if (!S.data.rows.length) { v.append(h('div', { class: 'empty-state' }, S.trash ? t('table.trash_empty') : t('table.no_rows_dot'))); return; }
   renderLayout(v, S);
 }
 /** Draw view context V ({entity, cfg, vtype, data, sel, collapsed, search, trash, ro?}) into host in its own layout.
@@ -1051,7 +1058,7 @@ function visibleCols(V = S) {
 function width(f, V = S) { const c = V.cfg.columns?.find(c => c.field === f.key); return c?.width || ({ title: 280, text: 200, money: 135, number: 90, auto_id: 90, checkbox: 70, date: 110, created: 120, edited: 120, multi: 190, relation: 200, select: 140, status: 150 }[f.kind] || 160); }
 function aggLabel(f, val, V = S) {
   const a = V.cfg.aggs?.[f.key]; if (val == null || !a) return '';
-  const n = { sum: 'Summe', count: 'Anzahl', avg: 'Ø', min: 'Min', max: 'Max', count_empty: 'Leer', count_not_empty: 'Gefüllt', percent_empty: '% leer', percent_not_empty: '% gefüllt', checked: 'Angehakt', percent_checked: '% angehakt', date_range: 'Zeitraum' }[a] || a;
+  const n = { sum: t('agg.sum'), count: t('agg.count'), avg: 'Ø', min: t('agg.min'), max: t('agg.max'), count_empty: t('agg.empty'), count_not_empty: t('agg.filled'), percent_empty: t('agg.percent_empty'), percent_not_empty: t('agg.percent_filled'), checked: t('agg.checked'), percent_checked: t('agg.percent_checked'), date_range: t('agg.date_range') }[a] || a;
   let v = val;
   if (a === 'date_range') v = `${fmtDate(val[0])} – ${fmtDate(val[1])}`;
   else if (a.startsWith('percent')) v = nf.format(val) + ' %';
@@ -1061,7 +1068,7 @@ function aggLabel(f, val, V = S) {
 }
 function groupLabel(key, sub = false, V = S) {
   const g = sub ? V.cfg.sub_group : V.cfg.group; const f = FLD(V.entity, g.field);
-  if (key == null || key === '') return h('span', { class: 'muted' }, `Ohne ${f.label}`);
+  if (key == null || key === '') return h('span', { class: 'muted' }, t('group.none', { name: f.label }));
   if (['date', 'created', 'edited'].includes(f.kind)) {
     const [y, m] = String(key).split('-');
     if (g.by === 'year') return y;
@@ -1099,7 +1106,7 @@ function renderTable(host, V = S) {
   if (hasThumb) hd.append(h('div', { class: 'c th frozen', style: `left:34px;width:${TH_W}px` }));
   cols.forEach((f, i) => {
     const s = V.cfg.sorts?.find(s => s.field === f.key);
-    const c = h('div', { class: `c ${NUMK.has(f.kind) ? 'num' : ''} ${i < frozenN ? 'frozen' : ''}`, draggable: V.ro ? null : 'true', 'data-f': f.key, style: `width:${width(f, V)}px;${i < frozenN ? `left:${lefts[i]}px` : ''}`, title: V.ro ? null : 'Klick: sortieren · Ziehen: Spalte verschieben', onclick: ev => { if (V.ro || ev.target.classList.contains('rs')) return; headerSort(f.key); } },
+    const c = h('div', { class: `c ${NUMK.has(f.kind) ? 'num' : ''} ${i < frozenN ? 'frozen' : ''}`, draggable: V.ro ? null : 'true', 'data-f': f.key, style: `width:${width(f, V)}px;${i < frozenN ? `left:${lefts[i]}px` : ''}`, title: V.ro ? null : t('col.hint'), onclick: ev => { if (V.ro || ev.target.classList.contains('rs')) return; headerSort(f.key); } },
       h('span', { class: 'nm' }, FL(f)), s ? (s.dir === 'desc' ? ' ↓' : ' ↑') : '', h('span', { class: 'xr-only xr-key' }, f.key), V.ro ? null : h('div', { class: 'rs', onmousedown: ev => resizeCol(ev, f) }));
     if (V.ro) { hd.append(c); return; }
     // drag a header onto another column to move it there (saved automatically, like a resize)
@@ -1115,7 +1122,7 @@ function renderTable(host, V = S) {
   const ft = h('div', { class: 'ft', style: `width:${totalW}px` });
   ft.append(h('div', { class: 'c ck frozen', style: 'left:0' }));
   if (hasThumb) ft.append(h('div', { class: 'c th frozen', style: `left:34px;width:${TH_W}px` }));
-  cols.forEach((f, i) => ft.append(h('div', { class: `c ${NUMK.has(f.kind) ? 'num' : ''} ${i < frozenN ? 'frozen' : ''}`, style: `width:${width(f, V)}px;cursor:pointer;${i < frozenN ? `left:${lefts[i]}px` : ''}`, title: V.ro ? null : 'Summe/Anzahl wählen', onclick: ev => { if (!V.ro) aggPop(ev.currentTarget, f); } }, aggLabel(f, V.data.aggs[f.key], V) || h('span', { style: 'opacity:.35' }, 'Σ'))));
+  cols.forEach((f, i) => ft.append(h('div', { class: `c ${NUMK.has(f.kind) ? 'num' : ''} ${i < frozenN ? 'frozen' : ''}`, style: `width:${width(f, V)}px;cursor:pointer;${i < frozenN ? `left:${lefts[i]}px` : ''}`, title: V.ro ? null : t('agg.sum_count_pick'), onclick: ev => { if (!V.ro) aggPop(ev.currentTarget, f); } }, aggLabel(f, V.data.aggs[f.key], V) || h('span', { style: 'opacity:.35' }, 'Σ'))));
   // flatten rows + group headers
   const items = [];
   if (V.cfg.group) {
@@ -1142,7 +1149,7 @@ function renderTable(host, V = S) {
     const r = it.r;
     const el = h('div', { class: `r ${V.sel.has(r.id) ? 'sel' : ''} ${S.detail?.entity === ek && S.detail?.id === r.id ? 'act' : ''} ${r.col ? 'o-' + r.col + ' tint' : ''}`, style: `${wrap ? '' : `top:${idx * RH}px;`}width:${totalW}px`, 'data-id': r.id });
     el.append(V.ro ? h('div', { class: 'c ck frozen', style: 'left:0' }) : h('div', { class: 'c ck frozen', style: 'left:0', onclick: ev => { if (ev.target === ev.currentTarget) toggleSel(r.id, ev.shiftKey); } }, h('input', { type: 'checkbox', class: 'check', checked: V.sel.has(r.id), onclick: ev => { ev.stopPropagation(); toggleSel(r.id, ev.shiftKey); } })));
-    if (hasThumb) { const tv = valOf(r, 'cover', V); el.append(h('div', { class: 'c th frozen', 'data-f': 'cover', style: `left:34px;width:${TH_W}px` }, tv ? h('img', { src: thumb(tv), loading: 'lazy', alt: '', title: 'Bild ansehen', onclick: ev => { ev.stopPropagation(); thumbLightbox(ek, r.id, tv); } }) : null)); }
+    if (hasThumb) { const tv = valOf(r, 'cover', V); el.append(h('div', { class: 'c th frozen', 'data-f': 'cover', style: `left:34px;width:${TH_W}px` }, tv ? h('img', { src: thumb(tv), loading: 'lazy', alt: '', title: t('table.image_view'), onclick: ev => { ev.stopPropagation(); thumbLightbox(ek, r.id, tv); } }) : null)); }
     cols.forEach((f, i) => {
       const v = valOf(r, f.key, V);
       const isTitle = f.key === e.title_field;
@@ -1150,7 +1157,7 @@ function renderTable(host, V = S) {
       const cls = `c ${NUMK.has(f.kind) ? 'num' : ''} ${i < frozenN ? 'frozen' : ''} ${isTitle ? 'title' : ''} ${opens && !isTitle ? 'open' : ''} ${f.editable && !isTitle ? 'ed' : ''} ${wrapCol(f) ? 'w' : ''}`;
       const c = h('div', { class: cls, 'data-f': f.key, 'data-href': opens ? addrOf(ek, r.id) : null, style: `width:${width(f, V)}px;${i < frozenN ? `left:${lefts[i]}px` : ''}` });
       if (FLASH.size && flashed(ek, r.id, f.key)) c.classList.add('zw-flash');
-      const node = isTitle ? (v || r.t || h('span', { class: 'muted' }, 'Ohne Titel')) : renderVal(ek, f, v);
+      const node = isTitle ? (v || r.t || h('span', { class: 'muted' }, t('table.no_title'))) : renderVal(ek, f, v);
       if (node != null) c.append(...[node].flat());
       if (opens) c.addEventListener('click', ev => { if (ev.target.closest('.chip.rel')) return; openDetail(ek, r.id); });
       else if (f.editable && !V.trash && !V.ro) c.addEventListener('click', ev => { if (ev.target.closest('.chip.rel,a')) return; editCell(c, ek, r, f); });
@@ -1189,13 +1196,13 @@ function moveCol(from, to) {
   const cs = S.cfg.columns; const i = cs.findIndex(c => c.field === from), j = cs.findIndex(c => c.field === to);
   if (i < 0 || j < 0 || i === j) return;
   cs.splice(j, 0, ...cs.splice(i, 1));
-  render(); autoSave('Spaltenreihenfolge gespeichert'); renderBar();
+  render(); autoSave(t('col.order_saved')); renderBar();
 }
 function resizeCol(ev, f) {
   ev.preventDefault(); ev.stopPropagation(); colResizing = true;
   const x0 = ev.clientX, w0 = width(f, V);
   const move = e => { setW(f, Math.max(50, w0 + e.clientX - x0)); };
-  const up = () => { colResizing = false; dragEndAt = Date.now(); document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up); render(); autoSave('Spaltenbreite gespeichert'); renderBar(); };
+  const up = () => { colResizing = false; dragEndAt = Date.now(); document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up); render(); autoSave(t('col.width_saved')); renderBar(); };
   document.addEventListener('mousemove', move); document.addEventListener('mouseup', up);
 }
 function setW(f, w) {
@@ -1217,7 +1224,7 @@ function cardEl(ek, r, cols, opts = {}, V = S) {
     const txt = (r.x || '').replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/[#>*_`]/g, '').trim();
     c.append(h('div', { class: `cov ${V.cfg.fit_image !== false ? 'fit' : ''} ${img ? '' : 'txt'}` }, img ? h('img', { src: thumb(img, w), loading: 'lazy', alt: '' }) : txt ? h('div', { class: 'ctext' }, txt.slice(0, 300)) : ''));
   }
-  const bd = h('div', { class: 'bd' }, h('div', { class: 'tt' }, r.t || 'Ohne Titel'));
+  const bd = h('div', { class: 'bd' }, h('div', { class: 'tt' }, r.t || t('table.no_title')));
   for (const f of cols) {
     if (f.key === ENT(ek).title_field) continue;
     const node = renderVal(ek, f, valOf(r, f.key, V)); if (node == null) continue;
@@ -1280,7 +1287,7 @@ function renderGallery(host, V = S) {
   eachBlock(sc, rows => {
     const gal = h('div', { class: `gal ${V.cfg.card_size || 'medium'}` });
     let n = 0; const LIMIT = 300;
-    const more = () => { const frag = document.createDocumentFragment(); rows.slice(n, n + LIMIT).forEach(r => frag.append(cardEl(V.entity, r, cols, {}, V))); gal.append(frag); n += LIMIT; if (n < rows.length) gal.append(h('button', { class: 'btn', onclick: e => { e.target.remove(); more(); } }, `Weitere ${rows.length - n} laden`)); };
+    const more = () => { const frag = document.createDocumentFragment(); rows.slice(n, n + LIMIT).forEach(r => frag.append(cardEl(V.entity, r, cols, {}, V))); gal.append(frag); n += LIMIT; if (n < rows.length) gal.append(h('button', { class: 'btn', onclick: e => { e.target.remove(); more(); } }, t('gallery.load_more', { n: rows.length - n }))); };
     more(); sc.append(gal);
   }, rerender, V);
   host.append(sc);
@@ -1292,7 +1299,7 @@ function renderList(host, V = S) {
     for (const r of rows) {
       const cov = valOf(r, 'cover', V);
       const pv = h('div', { class: 'pv' }); cols.forEach(f => { if (f.key === ENT(V.entity).title_field) return; const n = renderVal(V.entity, f, valOf(r, f.key, V)); if (n != null) pv.append(...[n].flat()); });
-      sc.append(h('div', { class: `li ${r.col ? 'o-' + r.col + ' tint' : ''}`, 'data-id': r.id, 'data-href': addrOf(V.entity, r.id), 'data-title': r.t || '', onclick: () => openDetail(V.entity, r.id) }, colIdx('cover', V) >= 0 ? (cov ? h('img', { src: thumb(cov), loading: 'lazy', alt: '' }) : h('div', { class: 'ph' })) : null, h('div', { class: 'tt' }, r.t || 'Ohne Titel'), pv));
+      sc.append(h('div', { class: `li ${r.col ? 'o-' + r.col + ' tint' : ''}`, 'data-id': r.id, 'data-href': addrOf(V.entity, r.id), 'data-title': r.t || '', onclick: () => openDetail(V.entity, r.id) }, colIdx('cover', V) >= 0 ? (cov ? h('img', { src: thumb(cov), loading: 'lazy', alt: '' }) : h('div', { class: 'ph' })) : null, h('div', { class: 'tt' }, r.t || t('table.no_title')), pv));
     }
   }, rerender, V);
   host.append(sc);
@@ -1306,11 +1313,11 @@ function moveBoardCol(names, from, to) {
   if (i < 0 || j < 0 || i === j) return;
   all.splice(j, 0, ...all.splice(i, 1));
   S.cfg.board_order = all;
-  render(); autoSave('Spaltenreihenfolge gespeichert'); renderBar();
+  render(); autoSave(t('col.order_saved')); renderBar();
 }
 function renderBoard(host, V = S) {
   const ek = V.entity; const by = V.cfg.board_by; const f = FLD(ek, by);
-  if (!f) { host.append(h('div', { class: 'empty-state' }, 'Board braucht ein Auswahl- oder Status-Feld.')); return; }
+  if (!f) { host.append(h('div', { class: 'empty-state' }, t('board.needs_field'))); return; }
   const sc = h('div', { class: 'scroll' }); const cols = visibleCols(V);
   const opts = OPTS(ek, by).map(o => o.name);
   const hid = new Set((V.cfg.hidden_groups || []).map(gkey));
@@ -1339,8 +1346,8 @@ function renderBoard(host, V = S) {
       const rows = b.get(name) || [];
       const list = h('div', { class: 'cards' });
       rows.slice(0, 200).forEach(r => list.append(cardEl(ek, r, cols, { drag: f.editable && !V.ro }, V)));
-      if (rows.length > 200) list.append(h('div', { class: 'muted' }, `+ ${rows.length - 200} weitere`));
-      const ch = h('div', { class: 'ch', draggable: V.ro ? null : 'true', title: V.ro ? null : 'Ziehen: Spalte verschieben' }, h('span', { class: 'nm' }, name ? chip(ek, by, name) : h('span', { class: 'muted' }, `Ohne ${f.label}`)), h('span', { class: 'n' }, rows.length));
+      if (rows.length > 200) list.append(h('div', { class: 'muted' }, t('more.n', { n: rows.length - 200 })));
+      const ch = h('div', { class: 'ch', draggable: V.ro ? null : 'true', title: V.ro ? null : t('board.drag_hint') }, h('span', { class: 'nm' }, name ? chip(ek, by, name) : h('span', { class: 'muted' }, t('group.none', { name: f.label }))), h('span', { class: 'n' }, rows.length));
       const col = h('div', { class: `col ${V.cfg.color_groups && name ? 'o-' + colorOf(name) + ' tint' : ''}`, 'data-v': name ?? '' }, ch, list);
       // drag a column header onto another column to move it there (saved in the view, like the table's column drag)
       const me = gkey(name);
@@ -1381,45 +1388,45 @@ function toggleSel(id, shift) {
 function renderSel() {
   const bar = $('#selbar'); const n = S.sel.size; bar.classList.toggle('on', n > 0); bar.innerHTML = ''; if (!n) return;
   const ek = S.entity; const editable = ENT(ek).fields.filter(f => f.editable);
-  const fs = h('select', { class: 'inp' }, h('option', { value: '' }, 'Eigenschaft setzen…'), editable.map(f => h('option', { value: f.key }, FL(f))));
+  const fs = h('select', { class: 'inp' }, h('option', { value: '' }, t('sel.set_property')), editable.map(f => h('option', { value: f.key }, FL(f))));
   fs.addEventListener('change', () => { const f = FLD(ek, fs.value); if (f) bulkEdit(fs, f); fs.value = ''; });
-  bar.append(h('b', {}, `${n} ausgewählt`), fs,
+  bar.append(h('b', {}, t('sel.n_selected', { n })), fs,
     ...actionButtons(ek, 'selection', { get ids() { return [...S.sel]; }, n, live: !S.trash, after: () => load(true) }),
-    S.trash ? h('button', { class: 'btn', onclick: () => trash(true) }, 'Wiederherstellen') : h('button', { class: 'btn danger', onclick: () => trash(false) }, 'In den Papierkorb'),
-    h('button', { class: 'btn', onclick: () => { S.sel.clear(); render(); renderSel(); } }, 'Auswahl aufheben'));
+    S.trash ? h('button', { class: 'btn', onclick: () => trash(true) }, t('sel.restore')) : h('button', { class: 'btn danger', onclick: () => trash(false) }, t('sel.to_trash')),
+    h('button', { class: 'btn', onclick: () => { S.sel.clear(); render(); renderSel(); } }, t('sel.clear')));
 }
 function bulkEdit(anchor, f) {
   const fake = { id: 0, v: null, c: [] };
   editor(anchor, S.entity, f, undefined, async val => {
     const r = await api(`/api/bulk/${S.entity}`, { body: { ids: [...S.sel], changes: { [f.key]: val } } }).catch(fail);
-    if (r) { syncNewOptions(S.entity, f.key, val); pushUndo(r.batch, `${S.sel.size} × ${f.label} gesetzt`); load(true); }
+    if (r) { syncNewOptions(S.entity, f.key, val); pushUndo(r.batch, t('sel.set_n', { n: S.sel.size, field: f.label })); load(true); }
   }, fake);
 }
 async function trash(restore) {
   const ids = [...S.sel];
-  if (!restore && !await ask(`${ids.length} Einträge in den Papierkorb?`, 'In den Papierkorb')) return;
+  if (!restore && !await ask(t('sel.to_trash_confirm', { n: ids.length }), t('sel.to_trash'))) return;
   const r = await api(`/api/trash/${S.entity}`, { body: { ids, restore } }).catch(fail);
-  if (r) { S.sel.clear(); pushUndo(r.batch, restore ? `${ids.length} wiederhergestellt` : `${ids.length} gelöscht`); load(true); }
+  if (r) { S.sel.clear(); pushUndo(r.batch, restore ? t('sel.restored', { n: ids.length }) : t('sel.deleted_n', { n: ids.length })); load(true); }
 }
 
 /* ── editing ─────────────────────────────────────────────────────────── */
 function pushUndo(batch, label) {
   if (!batch) return;
   S.undo.push(batch); if (S.undo.length > 50) S.undo.shift();
-  toast(label, '', ['Rückgängig', () => doUndo(batch)]);
+  toast(label, '', [t('undo.action'), () => doUndo(batch)]);
 }
 // An undo entry is a server batch id (core undo) or an async function (module-own undo, e.g. a Lab run delete).
 // After every undo 'zw:undone' fires, so open overlays (Image Lab) can repaint.
 async function doUndo(batch) {
-  batch = batch ?? S.undo.pop(); if (!batch) { toast('Nichts rückgängig zu machen'); return; }
+  batch = batch ?? S.undo.pop(); if (!batch) { toast(t('undo.nothing')); return; }
   S.undo = S.undo.filter(b => b !== batch);
   if (typeof batch === 'function') {
     try { await batch(); } catch (e) { fail(e); return; }
-    toast('Rückgängig gemacht');
+    toast(t('undo.done'));
   } else {
     const r = await api('/api/undo', { body: { batch } }).catch(fail);
     if (!r) return;
-    toast(`Rückgängig gemacht (${r.undone})`); api('/api/meta').then(m2 => { M.options = m2.options; });
+    toast(t('undo.done_n', { n: r.undone })); api('/api/meta').then(m2 => { M.options = m2.options; });
   }
   load(true); if (S.detail) openDetail(S.detail.entity, S.detail.id, true);
   document.dispatchEvent(new CustomEvent('zw:undone'));
@@ -1435,7 +1442,7 @@ function syncNewOptions(ek, key, val) {
 async function saveField(ek, row, key, val) {
   try {
     const r = await api(`/api/rows/${ek}/${row.id}`, { method: 'PATCH', body: { version: row.v, changes: { [key]: val } } });
-    row.v = r.version; syncNewOptions(ek, key, val); pushUndo(r.batch, `${FLD(ek, key)?.label || 'Notiz'} gespeichert`);
+    row.v = r.version; syncNewOptions(ek, key, val); pushUndo(r.batch, t('field.saved', { field: FLD(ek, key)?.label || t('view.note') }));
     if (ek === S.entity) load(true);
     if (S.detail && S.detail.entity === ek && S.detail.id === row.id) openDetail(ek, row.id, true);
     return true;
@@ -1472,14 +1479,14 @@ function editor(anchor, ek, f, cur, commit, row) {
       if (e.key === 'Escape') closeEditor();
       if (e.key === 'Enter' && (!multiline || e.ctrlKey || e.metaKey)) { e.preventDefault(); done(inp.value); }
     });
-    box.append(inp, h('div', { class: 'row' }, h('button', { class: 'btn sm primary', onclick: () => done(inp.value) }, 'Speichern'), h('button', { class: 'btn sm', onclick: () => done(k === 'title' ? '' : null) }, 'Leeren'), multiline ? h('span', { class: 'muted', style: 'font-size:var(--fs-xs)' }, `${MOD}+Enter`) : null));
+    box.append(inp, h('div', { class: 'row' }, h('button', { class: 'btn sm primary', onclick: () => done(inp.value) }, t('save')), h('button', { class: 'btn sm', onclick: () => done(k === 'title' ? '' : null) }, t('ms.clear')), multiline ? h('span', { class: 'muted', style: 'font-size:var(--fs-xs)' }, `${MOD}+Enter`) : null));
     document.body.append(box); openEditor = box; inp.focus(); inp.select?.();
     return;
   }
   if (['select', 'status', 'multi'].includes(k)) {
     const multi = k === 'multi';
     let sel = new Set(multi ? (cur || []) : (cur ? [cur] : []));
-    const inp = h('input', { class: 'inp', placeholder: k === 'status' ? 'Suchen…' : 'Suchen oder neu…' });
+    const inp = h('input', { class: 'inp', placeholder: k === 'status' ? t('ms.search') : t('ms.search_or_new') });
     const list = h('div', { class: 'opts' });
     let hl = 0;
     // Multi: the current values as chips with ✕, so one can be removed without hunting for it in the list.
@@ -1487,11 +1494,11 @@ function editor(anchor, ek, f, cur, commit, row) {
     const draw = () => {
       if (chosen) {
         chosen.innerHTML = '';
-        if (!sel.size) chosen.append(h('span', { class: 'muted', style: 'font-size:var(--fs-sm)' }, 'Nichts ausgewählt'));
+        if (!sel.size) chosen.append(h('span', { class: 'muted', style: 'font-size:var(--fs-sm)' }, t('ms.none_chosen')));
         [...sel].forEach(name => {
           const c = chip(ek, f.key, name);
           c.classList.add('ms-chip');
-          c.append(h('button', { class: 'ms-x', type: 'button', title: 'Entfernen', 'aria-label': `${name} entfernen`, onmousedown: e => e.preventDefault(), onclick: e => { e.stopPropagation(); sel.delete(name); draw(); inp.focus(); } }, '✕'));
+          c.append(h('button', { class: 'ms-x', type: 'button', title: t('ms.remove'), 'aria-label': t('ms.remove_aria', { name }), onmousedown: e => e.preventDefault(), onclick: e => { e.stopPropagation(); sel.delete(name); draw(); inp.focus(); } }, '✕'));
           chosen.append(c);
         });
       }
@@ -1499,25 +1506,25 @@ function editor(anchor, ek, f, cur, commit, row) {
       const opts = OPTS(ek, f.key).filter(o => !q || o.name.toLowerCase().includes(q));
       list.innerHTML = '';
       if (q && k !== 'status' && !OPTS(ek, f.key).some(o => o.name.toLowerCase() === q)) opts.push({ name: inp.value.trim(), color: 'default', isNew: true });
-      opts.forEach((o, i) => list.append(h('div', { class: `opt ${i === hl ? 'hl' : ''}`, onclick: () => pick(o.name) }, multi ? h('input', { type: 'checkbox', class: 'check', checked: sel.has(o.name) }) : null, o.isNew ? `+ „${o.name}“ anlegen` : chip(ek, f.key, o.name),
+      opts.forEach((o, i) => list.append(h('div', { class: `opt ${i === hl ? 'hl' : ''}`, onclick: () => pick(o.name) }, multi ? h('input', { type: 'checkbox', class: 'check', checked: sel.has(o.name) }) : null, o.isNew ? t('ms.create_option', { name: o.name }) : chip(ek, f.key, o.name),
         // ✕ on every option = retire it (delete from the option list, strip it from all rows). Status options are
         // workflow states, so they get none. Removing a value from this field only: the chips above / click the row.
         // ⋯ = Notion's option menu: rename + colour (status: colour only).
-        !o.isNew ? h('button', { class: 'ms-x opt-x opt-edit', type: 'button', title: 'Option bearbeiten', 'aria-label': `Option ${o.name} bearbeiten`, onmousedown: e => e.preventDefault(), onclick: e => { e.stopPropagation(); editOpt(o, e.currentTarget); } }, '⋯') : null,
-        !o.isNew && k !== 'status' ? h('button', { class: 'ms-x opt-x', type: 'button', title: 'Option löschen', 'aria-label': `Option ${o.name} löschen`, onmousedown: e => e.preventDefault(), onclick: e => { e.stopPropagation(); retire(o.name); } }, '✕') : null)));
+        !o.isNew ? h('button', { class: 'ms-x opt-x opt-edit', type: 'button', title: t('ms.edit_option'), 'aria-label': t('ms.edit_option_aria', { name: o.name }), onmousedown: e => e.preventDefault(), onclick: e => { e.stopPropagation(); editOpt(o, e.currentTarget); } }, '⋯') : null,
+        !o.isNew && k !== 'status' ? h('button', { class: 'ms-x opt-x', type: 'button', title: t('ms.delete_option'), 'aria-label': t('ms.delete_option_aria', { name: o.name }), onmousedown: e => e.preventDefault(), onclick: e => { e.stopPropagation(); retire(o.name); } }, '✕') : null)));
       list._opts = opts;
     };
     const retire = async name => {
       const url = `/api/options/${ek}/${f.key}/delete`;
       const d = await api(url, { body: { name, dry: true } }).catch(fail); if (!d) return;
-      const where = d.rows ? `Sie wird aus ${d.rows} ${d.rows === 1 ? ENT(ek).singular : ENT(ek).label} entfernt.` : 'Sie wird nirgends verwendet.';
-      if (!await ask(`Option „${name}“ aus „${f.label}“ löschen?\n${where}`, 'Löschen')) { inp.focus(); return; }
+      const where = d.rows ? t('opt.used_in', { n: d.rows, noun: d.rows === 1 ? ENT(ek).singular : ENT(ek).label }) : t('opt.unused');
+      if (!await ask(t('ms.delete_option_confirm', { name, field: f.label, where }), t('delete'))) { inp.focus(); return; }
       const r = await api(url, { body: { name } }).catch(fail); if (!r) return;
       const key = `${ek}.${f.key}`; M.options[key] = (M.options[key] || []).filter(o => o.name !== name);
       // The open row carried it -> the server already stripped it and bumped the row version: close (saving now
       // would conflict) and reload the detail. Otherwise keep editing.
       if (sel.has(name)) { box._commit = null; closeEditor(); if (S.detail) openDetail(S.detail.entity, S.detail.id, true); } else { draw(); inp.focus(); }
-      if (r.batch) pushUndo(r.batch, `Option „${name}“ gelöscht (${r.rows})`); else toast(`Option „${name}“ gelöscht`);
+      if (r.batch) pushUndo(r.batch, t('ms.option_deleted', { name, n: r.rows })); else toast(t('ms.option_deleted_0', { name }));
       if (ek === S.entity) load(true);
     };
     // Option menu (like Notion): name field + colour list. Rename rewrites every row carrying it and the saved
@@ -1533,7 +1540,7 @@ function editor(anchor, ek, f, cur, commit, row) {
         if (body.new_name) {
           const nn = body.new_name;
           if (sel.has(o.name)) { sel.delete(o.name); sel.add(nn); }
-          if (r.batch) pushUndo(r.batch, `Option „${o.name}“ → „${nn}“ (${r.rows})`); else toast(`Option umbenannt: „${nn}“`);
+          if (r.batch) pushUndo(r.batch, t('ms.option_renamed_n', { old: o.name, new: nn, n: r.rows })); else toast(t('ms.option_renamed', { name: nn }));
           o = { ...o, name: nn };
           // the open row carried it -> its version moved on the server: close and reload instead of saving stale
           if (r.rows && S.detail) { box._commit = null; closeEditor(); openDetail(S.detail.entity, S.detail.id, true); if ((src[0]) === S.entity) load(true); return true; }
@@ -1548,11 +1555,11 @@ function editor(anchor, ek, f, cur, commit, row) {
       const drawColors = () => { colors.innerHTML = ''; NCOLORS.forEach(([c, l]) => colors.append(h('div', { class: `opt ${c === color ? 'hl' : ''}`, onclick: async () => { if (await save({ color: c })) { color = c; drawColors(); } } }, h('span', { class: `chip o-${c}`, style: 'width:14px;height:14px;padding:0' }), l, c === color ? h('span', { style: 'margin-left:auto' }, '✓') : null))); };
       drawColors();
       const menu = h('div', { class: 'opt-menu' },
-        h('div', { class: 'rowf' }, h('button', { class: 'btn sm', onclick: () => back() }, '←'), h('b', {}, 'Option bearbeiten')),
-        name, k === 'status' ? h('div', { class: 'muted small' }, 'Status-Optionen: nur Farbe') : null,
-        h('div', { class: 'muted small', style: 'margin-top:6px' }, 'Farbe'), colors,
-        h('div', { class: 'row' }, k !== 'status' && !f.options_from ? h('button', { class: 'btn sm primary', onclick: rename }, 'Umbenennen') : null,
-          k !== 'status' ? h('button', { class: 'btn sm', onclick: () => { back(); retire(o.name); } }, 'Löschen') : null));
+        h('div', { class: 'rowf' }, h('button', { class: 'btn sm', onclick: () => back() }, '←'), h('b', {}, t('ms.edit_option'))),
+        name, k === 'status' ? h('div', { class: 'muted small' }, t('ms.status_color_only')) : null,
+        h('div', { class: 'muted small', style: 'margin-top:6px' }, t('ms.color')), colors,
+        h('div', { class: 'row' }, k !== 'status' && !f.options_from ? h('button', { class: 'btn sm primary', onclick: rename }, t('view.rename')) : null,
+          k !== 'status' ? h('button', { class: 'btn sm', onclick: () => { back(); retire(o.name); } }, t('delete')) : null));
       const back = () => { menu.remove(); [...box.children].forEach(c => c.style.display = ''); draw(); inp.focus(); };
       [...box.children].forEach(c => c.style.display = 'none');
       box.append(menu); name.focus(); name.select();
@@ -1566,7 +1573,7 @@ function editor(anchor, ek, f, cur, commit, row) {
       if (e.key === 'Enter') { const o = list._opts[hl]; if (o) pick(o.name); else if (multi) done([...sel]); e.preventDefault(); }
     });
     if (chosen) box.append(chosen);
-    box.append(inp, list, h('div', { class: 'row' }, h('button', { class: 'btn sm', onclick: () => done(multi ? [] : null) }, 'Leeren')));
+    box.append(inp, list, h('div', { class: 'row' }, h('button', { class: 'btn sm', onclick: () => done(multi ? [] : null) }, t('ms.clear'))));
     // Multi: no „Übernehmen“ button — clicking outside (or Esc/Enter) saves; unchanged picks save nothing.
     const orig = JSON.stringify([...sel].sort());
     if (multi) box._commit = () => { if (JSON.stringify([...sel].sort()) !== orig) commit([...sel]); };
@@ -1577,9 +1584,9 @@ function editor(anchor, ek, f, cur, commit, row) {
     const many = f.rel.many;
     let cur2 = (cur || []).map(r => ({ id: r.id, t: r.t }));
     const chosen = h('div', {});
-    const inp = h('input', { class: 'inp', placeholder: `${ENT(f.rel.target).singular} suchen…` });
+    const inp = h('input', { class: 'inp', placeholder: t('rel.search', { noun: ENT(f.rel.target).singular }) });
     const list = h('div', { class: 'opts' });
-    const drawChosen = () => { chosen.innerHTML = ''; cur2.forEach(r => chosen.append(h('span', { class: 'chip', style: 'cursor:pointer', title: 'Entfernen', onclick: () => { if (!many) return done(null); cur2 = cur2.filter(x => x.id !== r.id); drawChosen(); } }, r.t || '#' + r.id, ' ✕'))); };   // single: ✕ = remove + save (no Übernehmen there)
+    const drawChosen = () => { chosen.innerHTML = ''; cur2.forEach(r => chosen.append(h('span', { class: 'chip', style: 'cursor:pointer', title: t('ms.remove'), onclick: () => { if (!many) return done(null); cur2 = cur2.filter(x => x.id !== r.id); drawChosen(); } }, r.t || '#' + r.id, ' ✕'))); };   // single: ✕ = remove + save (no Übernehmen there)
     let tmr;
     const search = async () => {
       const res = await api(`/api/candidates/${f.rel.target}?q=${encodeURIComponent(inp.value)}`);
@@ -1589,14 +1596,14 @@ function editor(anchor, ek, f, cur, commit, row) {
       // "+ Neuer Kunde „…"": create the target row on the fly (title = the typed text) and link it
       const te = ENT(f.rel.target), name = inp.value.trim();
       if (FLD(f.rel.target, te.title_field)?.editable) list.append(h('div', { class: 'opt opt-new', onclick: async () => {
-        const nm = name || await askText(`${te.singular} – Name`); if (!nm) return;
+        const nm = name || await askText(t('name.prompt', { singular: te.singular })); if (!nm) return;
         const c = await api(`/api/rows/${f.rel.target}`, { body: { values: { [te.title_field]: nm } } }).catch(fail); if (!c) return;
-        pushUndo(c.batch, `${te.singular} angelegt`); take({ id: c.id, t: nm });
-      } }, `+ ${NEW_LABEL[f.rel.target] || 'Neu'}${name ? ` „${name}“` : ''}`));
+        pushUndo(c.batch, t('row.created', { singular: te.singular })); take({ id: c.id, t: nm });
+      } }, `+ ${NEW_LABEL[f.rel.target] || t('new')}${name ? ` „${name}“` : ''}`));
     };
     inp.addEventListener('input', () => { clearTimeout(tmr); tmr = setTimeout(search, 150); });
     inp.addEventListener('keydown', e => { if (e.key === 'Escape') closeEditor(); });
-    box.append(chosen, inp, list, h('div', { class: 'row' }, many ? h('button', { class: 'btn sm primary', onclick: () => done(cur2.map(r => r.id)) }, 'Übernehmen') : null, h('button', { class: 'btn sm', onclick: () => done(many ? [] : null) }, 'Leeren')));
+    box.append(chosen, inp, list, h('div', { class: 'row' }, many ? h('button', { class: 'btn sm primary', onclick: () => done(cur2.map(r => r.id)) }, t('ms.apply')) : null, h('button', { class: 'btn sm', onclick: () => done(many ? [] : null) }, t('ms.clear'))));
     document.body.append(box); openEditor = box; drawChosen(); search(); inp.focus();
   }
 }
@@ -1605,10 +1612,10 @@ async function newRow() {
   const e = ENT(S.entity);
   const values = {};
   if (e.title_field && FLD(S.entity, e.title_field)?.editable) {
-    const name = await askText(`${e.singular} – Name`); if (name == null) return; values[e.title_field] = name;
+    const name = await askText(t('name.prompt', { singular: e.singular })); if (name == null) return; values[e.title_field] = name;
   }
   const r = await api(`/api/rows/${S.entity}`, { body: { values } }).catch(fail);
-  if (r) { pushUndo(r.batch, `${e.singular} angelegt`); await load(true); openDetail(S.entity, r.id, false, ''); }   // plain click-open → desktop window; '' title = fresh row, no label yet
+  if (r) { pushUndo(r.batch, t('row.created', { singular: e.singular })); await load(true); openDetail(S.entity, r.id, false, ''); }   // plain click-open → desktop window; '' title = fresh row, no label yet
 }
 
 /* ── popovers: filter / sort / group / columns / aggs ────────────────── */
@@ -1634,15 +1641,15 @@ function pop(anchor, build, sticky = false, at = null) {
   return p;
 }
 const CMPS = {
-  text: [['contains', 'enthält'], ['not_contains', 'enthält nicht'], ['eq', 'ist'], ['starts', 'beginnt mit'], ['empty', 'ist leer'], ['not_empty', 'ist nicht leer']],
-  num: [['eq', '='], ['neq', '≠'], ['gt', '>'], ['gte', '≥'], ['lt', '<'], ['lte', '≤'], ['empty', 'ist leer'], ['not_empty', 'ist nicht leer']],
-  sel: [['is_any', 'ist'], ['is_none', 'ist nicht'], ['group_is', 'Gruppe ist'], ['empty', 'ist leer'], ['not_empty', 'ist nicht leer']],
-  multi: [['has_any', 'enthält'], ['has_none', 'enthält nicht'], ['has_all', 'enthält alle'], ['empty', 'ist leer'], ['not_empty', 'ist nicht leer']],
-  date: [['relative', 'Zeitraum'], ['on', 'am'], ['before', 'vor'], ['after', 'nach'], ['on_or_after', 'ab'], ['on_or_before', 'bis'], ['empty', 'ist leer'], ['not_empty', 'ist nicht leer']],
-  check: [['eq', 'ist']],
-  rel: [['contains', 'enthält Text'], ['rel_has', 'ist verknüpft mit'], ['empty', 'ist leer'], ['not_empty', 'ist nicht leer']],
+  text: [['contains', t('op.contains')], ['not_contains', t('op.not_contains')], ['eq', t('op.is')], ['starts', t('op.starts_with')], ['empty', t('op.is_empty')], ['not_empty', t('op.is_not_empty')]],
+  num: [['eq', '='], ['neq', '≠'], ['gt', '>'], ['gte', '≥'], ['lt', '<'], ['lte', '≤'], ['empty', t('op.is_empty')], ['not_empty', t('op.is_not_empty')]],
+  sel: [['is_any', t('op.is')], ['is_none', t('op.is_not')], ['group_is', t('op.group_is')], ['empty', t('op.is_empty')], ['not_empty', t('op.is_not_empty')]],
+  multi: [['has_any', t('op.contains')], ['has_none', t('op.not_contains')], ['has_all', t('op.has_all')], ['empty', t('op.is_empty')], ['not_empty', t('op.is_not_empty')]],
+  date: [['relative', t('op.period')], ['on', t('op.on')], ['before', t('op.before')], ['after', t('op.after')], ['on_or_after', t('op.from')], ['on_or_before', t('op.to')], ['empty', t('op.is_empty')], ['not_empty', t('op.is_not_empty')]],
+  check: [['eq', t('op.is')]],
+  rel: [['contains', t('op.contains_text')], ['rel_has', t('op.linked_to')], ['empty', t('op.is_empty')], ['not_empty', t('op.is_not_empty')]],
 };
-const REL_DATES = [['today', 'heute'], ['yesterday', 'gestern'], ['this_week', 'diese Woche'], ['last_week', 'letzte Woche'], ['this_month', 'dieser Monat'], ['last_month', 'letzter Monat'], ['this_year', 'dieses Jahr'], ['last_year', 'letztes Jahr'], ['past_7_days', 'letzte 7 Tage'], ['past_30_days', 'letzte 30 Tage'], ['past_year', 'letzte 365 Tage'], ['next_7_days', 'nächste 7 Tage'], ['next_30_days', 'nächste 30 Tage']];
+const REL_DATES = [['today', t('date.today')], ['yesterday', t('date.yesterday')], ['this_week', t('date.this_week')], ['last_week', t('date.last_week')], ['this_month', t('date.this_month')], ['last_month', t('date.last_month')], ['this_year', t('date.this_year')], ['last_year', t('date.last_year')], ['past_7_days', t('date.past_7_days')], ['past_30_days', t('date.past_30_days')], ['past_year', t('date.past_year')], ['next_7_days', t('date.next_7_days')], ['next_30_days', t('date.next_30_days')]];
 function cmpsFor(f) {
   const k = f?.kind;
   if (TEXTK.has(k)) return CMPS.text; if (NUMK.has(k)) return CMPS.num;
@@ -1659,50 +1666,19 @@ function filterEditor(root, apply) {
   const drawGroup = (g, depth) => {
     const wrap = h('div', { class: depth ? 'fgroup' : '' });
     g.items.forEach((it, i) => {
-      const conj = i === 0 ? h('span', { class: 'muted', style: 'width:42px' }, 'Wo') : i === 1 ? h('select', { class: 'inp', style: 'width:60px', onchange: e => { g.op = e.target.value; apply(); } }, h('option', { value: 'and', selected: g.op !== 'or' }, 'und'), h('option', { value: 'or', selected: g.op === 'or' }, 'oder')) : h('span', { class: 'muted', style: 'width:42px' }, g.op === 'or' ? 'oder' : 'und');
-      if (it.items) { wrap.append(h('div', { class: 'rowf' }, conj, h('span', { class: 'muted' }, `Gruppe (${depth + 1}. Ebene)`), h('button', { class: 'btn sm', title: 'Gruppe entfernen', onclick: () => { g.items.splice(i, 1); apply(); } }, '✕')), drawGroup(it, depth + 1)); return; }
+      const conj = i === 0 ? h('span', { class: 'muted', style: 'width:42px' }, t('filter.where_conj')) : i === 1 ? h('select', { class: 'inp', style: 'width:60px', onchange: e => { g.op = e.target.value; apply(); } }, h('option', { value: 'and', selected: g.op !== 'or' }, t('filter.and')), h('option', { value: 'or', selected: g.op === 'or' }, t('filter.or'))) : h('span', { class: 'muted', style: 'width:42px' }, g.op === 'or' ? t('filter.or') : t('filter.and'));
+      if (it.items) { wrap.append(h('div', { class: 'rowf' }, conj, h('span', { class: 'muted' }, t('filter.group_n', { n: depth + 1 })), h('button', { class: 'btn sm', title: t('filter.remove_group'), onclick: () => { g.items.splice(i, 1); apply(); } }, '✕')), drawGroup(it, depth + 1)); return; }
       const f = FLD(ek, it.field);
       const fs = h('select', { class: 'inp', onchange: e => { it.field = e.target.value; it.cmp = cmpsFor(FLD(ek, it.field))[0][0]; it.value = null; apply(); } }, fields.map(x => h('option', { value: x.key, selected: x.key === it.field }, x.label)));
       const cs = h('select', { class: 'inp', onchange: e => { it.cmp = e.target.value; it.value = null; apply(); } }, cmpsFor(f).map(([c, l]) => h('option', { value: c, selected: c === it.cmp }, l)));
       const row = h('div', { class: 'rowf' }, conj, fs, cs);
       if (!['empty', 'not_empty'].includes(it.cmp)) row.append(valueInput(ek, f, it));
-      row.append(h('button', { class: 'btn sm', title: 'Bedingung entfernen', onclick: () => { g.items.splice(i, 1); apply(); } }, '✕'));
+      row.append(h('button', { class: 'btn sm', title: t('filter.remove_cond'), onclick: () => { g.items.splice(i, 1); apply(); } }, '✕'));
       wrap.append(row);
     });
     wrap.append(h('div', { class: 'rowf' },
-      h('button', { class: 'btn sm', onclick: () => { g.items.push(cond0()); apply(); } }, '+ Bedingung'),
-      depth < 3 ? h('button', { class: 'btn sm', onclick: () => { g.items.push({ op: 'or', items: [cond0()] }); apply(); } }, '+ Gruppe') : null));
-    return wrap;
-  };
-  return drawGroup(root, 0);
-}
-function ensureFilterRoot() {
-  if (!S.cfg.filter) S.cfg.filter = { op: 'and', items: [] };
-  if (!S.cfg.filter.items) S.cfg.filter = { op: 'and', items: [S.cfg.filter] };
-  return S.cfg.filter;
-}
-/** Filter tree editor (shared by the Filter popover, the settings panel and colour rules).
- *  Groups nest up to 3 levels below the root, like Notion. */
-function filterEditor(root, apply) {
-  const ek = S.entity;
-  const fields = ENT(ek).fields.filter(f => f.kind !== 'image');
-  const cond0 = () => { const f0 = fields[0]; return { field: f0.key, cmp: cmpsFor(f0)[0][0], value: null }; };
-  const drawGroup = (g, depth) => {
-    const wrap = h('div', { class: depth ? 'fgroup' : '' });
-    g.items.forEach((it, i) => {
-      const conj = i === 0 ? h('span', { class: 'muted', style: 'width:42px' }, 'Wo') : i === 1 ? h('select', { class: 'inp', style: 'width:60px', onchange: e => { g.op = e.target.value; apply(); } }, h('option', { value: 'and', selected: g.op !== 'or' }, 'und'), h('option', { value: 'or', selected: g.op === 'or' }, 'oder')) : h('span', { class: 'muted', style: 'width:42px' }, g.op === 'or' ? 'oder' : 'und');
-      if (it.items) { wrap.append(h('div', { class: 'rowf' }, conj, h('span', { class: 'muted' }, `Gruppe (${depth + 1}. Ebene)`), h('button', { class: 'btn sm', title: 'Gruppe entfernen', onclick: () => { g.items.splice(i, 1); apply(); } }, '✕')), drawGroup(it, depth + 1)); return; }
-      const f = FLD(ek, it.field);
-      const fs = h('select', { class: 'inp', onchange: e => { it.field = e.target.value; it.cmp = cmpsFor(FLD(ek, it.field))[0][0]; it.value = null; apply(); } }, fields.map(x => h('option', { value: x.key, selected: x.key === it.field }, x.label)));
-      const cs = h('select', { class: 'inp', onchange: e => { it.cmp = e.target.value; it.value = null; apply(); } }, cmpsFor(f).map(([c, l]) => h('option', { value: c, selected: c === it.cmp }, l)));
-      const row = h('div', { class: 'rowf' }, conj, fs, cs);
-      if (!['empty', 'not_empty'].includes(it.cmp)) row.append(valueInput(ek, f, it));
-      row.append(h('button', { class: 'btn sm', title: 'Bedingung entfernen', onclick: () => { g.items.splice(i, 1); apply(); } }, '✕'));
-      wrap.append(row);
-    });
-    wrap.append(h('div', { class: 'rowf' },
-      h('button', { class: 'btn sm', onclick: () => { g.items.push(cond0()); apply(); } }, '+ Bedingung'),
-      depth < 3 ? h('button', { class: 'btn sm', onclick: () => { g.items.push({ op: 'or', items: [cond0()] }); apply(); } }, '+ Gruppe') : null));
+      h('button', { class: 'btn sm', onclick: () => { g.items.push(cond0()); apply(); } }, t('filter.add_cond')),
+      depth < 3 ? h('button', { class: 'btn sm', onclick: () => { g.items.push({ op: 'or', items: [cond0()] }); apply(); } }, t('filter.add_group')) : null));
     return wrap;
   };
   return drawGroup(root, 0);
@@ -1714,14 +1690,14 @@ function ensureFilterRoot() {
 }
 function filterPop(anchor) {
   ensureFilterRoot();
-  const build = p => { p.innerHTML = ''; p.append(h('div', { class: 'h' }, 'Filter'), filterEditor(S.cfg.filter, apply)); };
+  const build = p => { p.innerHTML = ''; p.append(h('div', { class: 'h' }, t('filter.where')), filterEditor(S.cfg.filter, apply)); };
   const apply = () => { build(openPop); load(); autoSave(); renderBarKeepPop(); };
   pop(anchor, build);
 }
 function valueInput(ek, f, it) {
   const k = f?.kind;
   const set = v => { it.value = v; clearTimeout(set.t); set.t = setTimeout(() => { load(); autoSave(); renderBarKeepPop(); }, 250); };
-  if (k === 'checkbox') return h('select', { class: 'inp', onchange: e => set(e.target.value === 'true') }, h('option', { value: 'true', selected: it.value !== false }, 'angehakt'), h('option', { value: 'false', selected: it.value === false }, 'nicht angehakt'));
+  if (k === 'checkbox') return h('select', { class: 'inp', onchange: e => set(e.target.value === 'true') }, h('option', { value: 'true', selected: it.value !== false }, t('filter.checked')), h('option', { value: 'false', selected: it.value === false }, t('filter.not_checked')));
   if (['select', 'status', 'multi'].includes(k) || (k === 'select')) {
     const opts = it.cmp === 'group_is' ? [...new Set(OPTS(ek, f.key).map(o => o.group).filter(Boolean))].map(g => ({ name: g })) : OPTS(ek, f.key);
     const cur = new Set(Array.isArray(it.value) ? it.value : it.value ? [it.value] : []);
@@ -1742,10 +1718,10 @@ function valueInput(ek, f, it) {
       const list = it.cmp === 'group_is' ? opts : OPTS(ek, f.key);
       list.forEach((o, i) => {
         const row = h('div', { class: 'colrow fval' },
-          canMove ? h('span', { class: 'grip muted', title: 'Ziehen zum Sortieren' }, '⋮⋮') : null,
+          canMove ? h('span', { class: 'grip muted', title: t('opt.drag_sort') }, '⋮⋮') : null,
           h('label', { class: 'grow fval-l' }, h('input', { type: 'checkbox', class: 'check', checked: cur.has(o.name), onchange: e => { e.target.checked ? cur.add(o.name) : cur.delete(o.name); set([...cur]); } }), it.cmp === 'group_is' ? o.name : chip(ek, f.key, o.name)),
-          canMove ? h('button', { class: 'btn sm', title: 'nach oben', disabled: i === 0, onclick: () => move(i, i - 1) }, '↑') : null,
-          canMove ? h('button', { class: 'btn sm', title: 'nach unten', disabled: i === list.length - 1, onclick: () => move(i, i + 1) }, '↓') : null);
+          canMove ? h('button', { class: 'btn sm', title: t('move.up'), disabled: i === 0, onclick: () => move(i, i - 1) }, '↑') : null,
+          canMove ? h('button', { class: 'btn sm', title: t('move.down'), disabled: i === list.length - 1, onclick: () => move(i, i + 1) }, '↓') : null);
         if (canMove) {
           row.draggable = true;
           row.addEventListener('dragstart', e => { dragI = i; e.dataTransfer.effectAllowed = 'move'; e.stopPropagation(); });
@@ -1764,8 +1740,8 @@ function valueInput(ek, f, it) {
     return h('input', { class: 'inp', type: 'date', value: it.value || '', onchange: e => set(e.target.value) });
   }
   if (k === 'relation' && it.cmp === 'rel_has') {
-    const lab = h('button', { class: 'btn sm' }, it.value?.length ? `${it.value.length} gewählt` : 'wählen…');
-    lab.addEventListener('click', () => editor(lab, ek, { ...f, rel: { ...f.rel, many: true } }, (it.value || []).map(id => ({ id, t: '#' + id })), v => { set(v); lab.textContent = `${v.length} gewählt`; }));
+    const lab = h('button', { class: 'btn sm' }, it.value?.length ? t('ms.chosen_n', { n: it.value.length }) : t('choose'));
+    lab.addEventListener('click', () => editor(lab, ek, { ...f, rel: { ...f.rel, many: true } }, (it.value || []).map(id => ({ id, t: '#' + id })), v => { set(v); lab.textContent = t('ms.chosen_n', { n: v.length }); }));
     return lab;
   }
   return h('input', { class: 'inp', value: it.value ?? '', style: 'width:140px', inputmode: NUMK.has(k) ? 'decimal' : null, oninput: e => set(NUMK.has(k) ? (e.target.value === '' ? null : +e.target.value.replace(',', '.')) : e.target.value) });
@@ -1776,10 +1752,10 @@ function sortEditor(apply) {
   const box = h('div', {});
   (S.cfg.sorts || []).forEach((s, i) => box.append(h('div', { class: 'rowf' },
     h('select', { class: 'inp', onchange: e => { s.field = e.target.value; apply(); } }, fields.map(f => h('option', { value: f.key, selected: f.key === s.field }, FL(f)))),
-    h('select', { class: 'inp', onchange: e => { s.dir = e.target.value; apply(); } }, h('option', { value: 'asc', selected: s.dir !== 'desc' }, 'aufsteigend'), h('option', { value: 'desc', selected: s.dir === 'desc' }, 'absteigend')),
-    i > 0 ? h('button', { class: 'btn sm', title: 'nach oben', onclick: () => { const a = S.cfg.sorts; [a[i - 1], a[i]] = [a[i], a[i - 1]]; apply(); } }, '↑') : null,
+    h('select', { class: 'inp', onchange: e => { s.dir = e.target.value; apply(); } }, h('option', { value: 'asc', selected: s.dir !== 'desc' }, t('sort.asc')), h('option', { value: 'desc', selected: s.dir === 'desc' }, t('sort.desc'))),
+    i > 0 ? h('button', { class: 'btn sm', title: t('move.up'), onclick: () => { const a = S.cfg.sorts; [a[i - 1], a[i]] = [a[i], a[i - 1]]; apply(); } }, '↑') : null,
     h('button', { class: 'btn sm', onclick: () => { S.cfg.sorts.splice(i, 1); apply(); } }, '✕'))));
-  box.append(h('button', { class: 'btn sm', onclick: () => { (S.cfg.sorts ||= []).push({ field: fields[0].key, dir: 'asc' }); apply(); } }, '+ Sortierung'));
+  box.append(h('button', { class: 'btn sm', onclick: () => { (S.cfg.sorts ||= []).push({ field: fields[0].key, dir: 'asc' }); apply(); } }, t('sort.add')));
   return box;
 }
 function sortEditor(apply) {
@@ -1787,14 +1763,14 @@ function sortEditor(apply) {
   const box = h('div', {});
   (S.cfg.sorts || []).forEach((s, i) => box.append(h('div', { class: 'rowf' },
     h('select', { class: 'inp', onchange: e => { s.field = e.target.value; apply(); } }, fields.map(f => h('option', { value: f.key, selected: f.key === s.field }, FL(f)))),
-    h('select', { class: 'inp', onchange: e => { s.dir = e.target.value; apply(); } }, h('option', { value: 'asc', selected: s.dir !== 'desc' }, 'aufsteigend'), h('option', { value: 'desc', selected: s.dir === 'desc' }, 'absteigend')),
-    i > 0 ? h('button', { class: 'btn sm', title: 'nach oben', onclick: () => { const a = S.cfg.sorts; [a[i - 1], a[i]] = [a[i], a[i - 1]]; apply(); } }, '↑') : null,
+    h('select', { class: 'inp', onchange: e => { s.dir = e.target.value; apply(); } }, h('option', { value: 'asc', selected: s.dir !== 'desc' }, t('sort.asc')), h('option', { value: 'desc', selected: s.dir === 'desc' }, t('sort.desc'))),
+    i > 0 ? h('button', { class: 'btn sm', title: t('move.up'), onclick: () => { const a = S.cfg.sorts; [a[i - 1], a[i]] = [a[i], a[i - 1]]; apply(); } }, '↑') : null,
     h('button', { class: 'btn sm', onclick: () => { S.cfg.sorts.splice(i, 1); apply(); } }, '✕'))));
-  box.append(h('button', { class: 'btn sm', onclick: () => { (S.cfg.sorts ||= []).push({ field: fields[0].key, dir: 'asc' }); apply(); } }, '+ Sortierung'));
+  box.append(h('button', { class: 'btn sm', onclick: () => { (S.cfg.sorts ||= []).push({ field: fields[0].key, dir: 'asc' }); apply(); } }, t('sort.add')));
   return box;
 }
 function sortPop(anchor) {
-  const build = p => { p.innerHTML = ''; p.append(h('div', { class: 'h' }, 'Sortierung'), sortEditor(apply)); };
+  const build = p => { p.innerHTML = ''; p.append(h('div', { class: 'h' }, t('sort')), sortEditor(apply)); };
   const apply = () => { build(openPop); load(); autoSave(); renderBarKeepPop(); };
   pop(anchor, build);
 }
@@ -1810,8 +1786,8 @@ function colEditor(apply) {
     const isOn = on.includes(f.key); const pos = on.indexOf(f.key);
     const ck = h('input', { type: 'checkbox', class: 'check', checked: isOn, onchange: e => { if (e.target.checked) S.cfg.columns.push({ field: f.key }); else S.cfg.columns = S.cfg.columns.filter(c => c.field !== f.key); apply(); } });
     // whole row toggles visibility (not only the box); the ↑ button keeps its own action
-    const row = h('div', { class: 'colrow', draggable: 'true', 'data-k': f.key, onclick: e => { if (!e.target.closest('input,button')) ck.click(); } }, h('span', { class: 'grip muted' }, '⋮⋮'), ck, h('span', { class: 'grow nm' }, FL(f)), f.computed ? h('span', { class: 'muted', style: 'font-size:var(--fs-xs)' }, 'berechnet') : null,
-      isOn && pos > 0 ? h('button', { class: 'btn sm', title: 'nach oben', onclick: () => { const a = S.cfg.columns; [a[pos - 1], a[pos]] = [a[pos], a[pos - 1]]; apply(); } }, '↑') : null);
+    const row = h('div', { class: 'colrow', draggable: 'true', 'data-k': f.key, onclick: e => { if (!e.target.closest('input,button')) ck.click(); } }, h('span', { class: 'grip muted' }, '⋮⋮'), ck, h('span', { class: 'grow nm' }, FL(f)), f.computed ? h('span', { class: 'muted', style: 'font-size:var(--fs-xs)' }, t('computed')) : null,
+      isOn && pos > 0 ? h('button', { class: 'btn sm', title: t('move.up'), onclick: () => { const a = S.cfg.columns; [a[pos - 1], a[pos]] = [a[pos], a[pos - 1]]; apply(); } }, '↑') : null);
     // labelDrag: WebKitGTK fires `drop` only with setData('text/plain') and draws a huge picture without a small drag icon
     labelDrag(row, () => { dragK = f.key; });
     row.addEventListener('dragover', e => { if (dragK == null) return; e.preventDefault(); row.classList.add('dropat'); });
@@ -1828,11 +1804,11 @@ function colEditor(apply) {
   return box;
 }
 function aggPop(anchor, f) {
-  const opts = [['', 'Keine'], ['count', 'Anzahl'], ['count_empty', 'Leere'], ['count_not_empty', 'Gefüllte'], ['percent_empty', '% leer'], ['percent_not_empty', '% gefüllt']];
-  if (NUMK.has(f.kind)) opts.push(['sum', 'Summe'], ['avg', 'Durchschnitt'], ['min', 'Minimum'], ['max', 'Maximum']);
-  if (f.kind === 'checkbox') opts.push(['checked', 'Angehakt'], ['percent_checked', '% angehakt']);
-  if (['date', 'created', 'edited'].includes(f.kind)) opts.push(['date_range', 'Zeitraum']);
-  pop(anchor, p => { p.append(h('div', { class: 'h' }, `Fußzeile · ${f.label}`)); opts.forEach(([v, l]) => p.append(h('div', { class: 'colrow', onclick: () => { S.cfg.aggs ||= {}; if (v) S.cfg.aggs[f.key] = v; else delete S.cfg.aggs[f.key]; closePop(); changed(); } }, (S.cfg.aggs?.[f.key] || '') === v ? '● ' : '○ ', l))); });
+  const opts = [['', t('view.none')], ['count', t('agg.count')], ['count_empty', t('agg.empty_groups')], ['count_not_empty', t('agg.filled_groups')], ['percent_empty', t('agg.percent_empty')], ['percent_not_empty', t('agg.percent_filled')]];
+  if (NUMK.has(f.kind)) opts.push(['sum', t('agg.sum')], ['avg', t('agg.average')], ['min', t('agg.minimum')], ['max', t('agg.maximum')]);
+  if (f.kind === 'checkbox') opts.push(['checked', t('agg.checked')], ['percent_checked', t('agg.percent_checked')]);
+  if (['date', 'created', 'edited'].includes(f.kind)) opts.push(['date_range', t('agg.date_range')]);
+  pop(anchor, p => { p.append(h('div', { class: 'h' }, t('foot.label', { field: f.label }))); opts.forEach(([v, l]) => p.append(h('div', { class: 'colrow', onclick: () => { S.cfg.aggs ||= {}; if (v) S.cfg.aggs[f.key] = v; else delete S.cfg.aggs[f.key]; closePop(); changed(); } }, (S.cfg.aggs?.[f.key] || '') === v ? '● ' : '○ ', l))); });
   const p = openPop; const r = anchor.getBoundingClientRect(); p.style.top = Math.max(4, r.top - p.offsetHeight - 4) + 'px';
 }
 
@@ -1864,7 +1840,7 @@ async function openDetailPanel(ek, id, refresh = false, opt = {}) {
   if (!refresh) {   // instant feedback: the frame opens empty with the loader while the row loads
     box.innerHTML = ''; box.classList.add('open'); box.dataset.mode = mode;
     $('#peekbg').classList.toggle('open', mode === 'center');
-    box.append(h('div', { class: 'dh' }, S.recWin ? null : h('button', { class: 'btn', title: 'Schließen', onclick: leaveDetail }, mode === 'full' ? '← Zurück' : '✕'), h('span', { class: 'muted' }, `${e.icon} ${e.singular}`), crumbsRec(trail)), h('div', { class: 'db' }, waitBox()));
+    box.append(h('div', { class: 'dh' }, S.recWin ? null : h('button', { class: 'btn', title: t('detail.close'), onclick: leaveDetail }, mode === 'full' ? t('detail.back') : '✕'), h('span', { class: 'muted' }, `${e.icon} ${e.singular}`), crumbsRec(trail)), h('div', { class: 'db' }, waitBox()));
   }
   let d;
   try { d = await api(`/api/rows/${ek}/${id}`); } catch (err) { if (seq === detailSeq) { if (S.recWin && !refresh) $('.db', box)?.replaceChildren(h('div', { class: 'muted' }, String(err?.message || err))); else if (!refresh) closeDetail(); fail(err); } return; }
@@ -1877,28 +1853,28 @@ async function openDetailPanel(ek, id, refresh = false, opt = {}) {
   $('#peekbg').classList.toggle('open', mode === 'center');
   const setMode = m => { box.dataset.mode = m; $('#peekbg').classList.toggle('open', m === 'center'); openDetail(ek, id, true); };
   const row = { id, v: d.version };
-  const modes = [['side', '◨', 'Seitenvorschau rechts'], ['center', '◻', 'Vorschau mittig'], ['full', '⛶', 'Ganze Seite']];
+  const modes = [['side', '◨', t('detail.mode_side')], ['center', '◻', t('detail.mode_center')], ['full', '⛶', t('detail.mode_full')]];
   const head = h('div', { class: 'dh' },
-    S.recWin ? null : h('button', { class: 'btn', title: 'Schließen', onclick: leaveDetail }, mode === 'full' ? '← Zurück' : '✕'),   // record window: the OS title bar closes it
+    S.recWin ? null : h('button', { class: 'btn', title: t('detail.close'), onclick: leaveDetail }, mode === 'full' ? t('detail.back') : '✕'),   // record window: the OS title bar closes it
     h('span', { class: 'muted' }, `${e.icon} ${e.singular}`),
     crumbsRec(trail),   // ADR 0015: the walked record chain, after the kind label
     h('div', { style: 'flex:1' }),
     h('span', { class: 'modes' }, modes.map(([m, ic, t]) => h('button', { class: `btn sm ${m === mode ? 'on' : ''}`, title: t, 'data-mode': m, onclick: () => setMode(m) }, ic))),
-    d.deleted_at ? h('span', { class: 'chip o-red' }, 'Im Papierkorb') : null,
+    d.deleted_at ? h('span', { class: 'chip o-red' }, t('detail.in_trash')) : null,
     ...actionButtons(ek, 'row', { get ids() { return [id]; }, live: !d.deleted_at, after: () => openDetail(ek, id, true) }),
     ...zwHook('detailButtons', ek, d, id),
-    h('button', { class: 'btn sm', title: 'Link kopieren', onclick: () => { navigator.clipboard?.writeText(`${location.origin}/#e=${S.entity}&re=${ek}&row=${id}`); toast('Link kopiert'); } }, '🔗'),
-    d.deleted_at ? h('button', { class: 'btn sm', onclick: async () => { const r = await api(`/api/trash/${ek}`, { body: { ids: [id], restore: true } }).catch(fail); if (r) { pushUndo(r.batch, 'Wiederhergestellt'); openDetail(ek, id, true); load(true); } } }, 'Wiederherstellen')
-      : h('button', { class: 'btn sm danger', onclick: async () => { if (!await ask('In den Papierkorb?', 'In den Papierkorb')) return; const r = await api(`/api/trash/${ek}`, { body: { ids: [id] } }).catch(fail); if (r) { if (S.recWin) { pushUndo(r.batch, 'Gelöscht'); closeRecWin('In den Papierkorb verschoben.'); return; } pushUndo(r.batch, 'Gelöscht'); closeDetail(); load(true); } } }, 'Löschen'));
+    h('button', { class: 'btn sm', title: t('ctx.copy_link'), onclick: () => { navigator.clipboard?.writeText(`${location.origin}/#e=${S.entity}&re=${ek}&row=${id}`); toast(t('toast.copied_link')); } }, '🔗'),
+    d.deleted_at ? h('button', { class: 'btn sm', onclick: async () => { const r = await api(`/api/trash/${ek}`, { body: { ids: [id], restore: true } }).catch(fail); if (r) { pushUndo(r.batch, t('row.restored')); openDetail(ek, id, true); load(true); } } }, t('sel.restore'))
+      : h('button', { class: 'btn sm danger', onclick: async () => { if (!await ask(t('sel.to_trash_q'), t('sel.to_trash'))) return; const r = await api(`/api/trash/${ek}`, { body: { ids: [id] } }).catch(fail); if (r) { if (S.recWin) { pushUndo(r.batch, t('row.deleted')); closeRecWin(t('row.trashed')); return; } pushUndo(r.batch, t('row.deleted')); closeDetail(); load(true); } } }, t('delete')));
   const body = h('div', { class: 'db' });
   // title
   const tf = FLD(ek, e.title_field);
-  const title = h('h2', { contenteditable: tf?.editable ? 'true' : 'false' }, d.title || 'Ohne Titel');
+  const title = h('h2', { contenteditable: tf?.editable ? 'true' : 'false' }, d.title || t('table.no_title'));
   if (tf?.editable) {
     title.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); title.blur(); } });
     title.addEventListener('blur', () => { const t = title.textContent.trim(); if (t !== (d.title || '')) saveField(ek, row, e.title_field, t); });
   }
-  body.append(title, h('div', { class: 'xr-only xr-panel', 'data-xr-panel': `${ek}:${id}` }, h('div', { class: 'muted small' }, `Alt-View · ${ek} #${id} · Version ${d.version} · ${(d.images || []).length} Bilder · ${(d.documents || []).length} Dokumente`)));
+  body.append(title, h('div', { class: 'xr-only xr-panel', 'data-xr-panel': `${ek}:${id}` }, h('div', { class: 'muted small' }, t('xray.meta', { ek, id, version: d.version, images: (d.images || []).length, docs: (d.documents || []).length }))));
   zwHook('detailTop', ek, d, id).forEach(el => body.append(el));
   // images
   if (e.has_images) {
@@ -1907,11 +1883,11 @@ async function openDetailPanel(ek, id, refresh = false, opt = {}) {
     (list).forEach((im, i) => imgs.append(h('div', { class: 'im', ...imgReorderProps(ek, id, d, list, i, imgDragProps(im)) },
       h('img', { src: thumb(im.name, 640), loading: 'lazy', alt: im.alt || '', draggable: 'false', onclick: () => lightbox(d.images, i, { entity: ek, id, deleted: !!d.deleted_at }) }),
       h('div', { class: 'ia' },
-        i > 0 ? h('button', { class: 'btn sm', title: 'Als Titelbild', onclick: () => api(`/api/images/${im.id}`, { body: { op: 'first', entity: ek } }).then(r => { pushUndo(r.batch, 'Titelbild gesetzt'); openDetail(ek, id, true); load(true); }).catch(fail) }, '★') : null,
-        h('button', { class: 'btn sm danger', title: 'Entfernen', onclick: async () => { if (await ask('Bild entfernen?', 'Entfernen')) api(`/api/images/${im.id}`, { body: { op: 'delete', entity: ek } }).then(r => { pushUndo(r.batch, 'Bild entfernt'); openDetail(ek, id, true); load(true); }).catch(fail); } }, '✕')))));
+        i > 0 ? h('button', { class: 'btn sm', title: t('img.set_cover'), onclick: () => api(`/api/images/${im.id}`, { body: { op: 'first', entity: ek } }).then(r => { pushUndo(r.batch, t('img.cover_set')); openDetail(ek, id, true); load(true); }).catch(fail) }, '★') : null,
+        h('button', { class: 'btn sm danger', title: t('ms.remove'), onclick: async () => { if (await ask(t('img.remove_q'), t('ms.remove'))) api(`/api/images/${im.id}`, { body: { op: 'delete', entity: ek } }).then(r => { pushUndo(r.batch, t('img.removed')); openDetail(ek, id, true); load(true); }).catch(fail); } }, '✕')))));
     body.append(imgs);
   }
-  const dz = h('div', { class: 'drop-zone', onclick: () => $('#filepick').click() }, e.has_images ? `📷 Bilder hinzufügen — ziehen, einfügen (${MOD}+V) oder tippen für Kamera/Fotos` : '📎 Bild in die Notiz — ziehen, einfügen oder tippen');
+  const dz = h('div', { class: 'drop-zone', onclick: () => $('#filepick').click() }, e.has_images ? t('img.add_hint', { kb: MOD }) : t('img.add_note_hint'));
   dz.addEventListener('dragover', ev => { ev.preventDefault(); dz.classList.add('over'); });
   dz.addEventListener('dragleave', () => dz.classList.remove('over'));
   dz.addEventListener('drop', ev => { ev.preventDefault(); dz.classList.remove('over'); upload(ek, id, ev.dataTransfer.files); });
@@ -1934,10 +1910,10 @@ async function openDetailPanel(ek, id, refresh = false, opt = {}) {
     if (node != null) pv.append(...[node].flat());
     const ct = node != null && copyText(f, v); if (ct) pv.append(copyBtn(ct));
     // a filled relation is all chips (click = open the linked record) — this pencil opens its editor (change / remove)
-    if (f.kind === 'relation' && node != null && f.editable && !d.deleted_at) pv.append(h('button', { class: 'pcopy pedit', type: 'button', title: 'Verknüpfung ändern', onclick: ev => { ev.stopPropagation(); editor(pv, ek, f, v, val => saveField(ek, row, f.key, val), row); } }, '✎'));
+    if (f.kind === 'relation' && node != null && f.editable && !d.deleted_at) pv.append(h('button', { class: 'pcopy pedit', type: 'button', title: t('detail.change_link'), onclick: ev => { ev.stopPropagation(); editor(pv, ek, f, v, val => saveField(ek, row, f.key, val), row); } }, '✎'));
     if (FLASH.size && flashed(ek, id, f.key)) pv.classList.add('zw-flash');
     if (f.editable && !d.deleted_at) pv.addEventListener('click', ev => { if (ev.target.closest('.chip.rel,a')) return; editor(pv, ek, f, v, val => saveField(ek, row, f.key, val), row); });
-    into.append(h('div', { class: `pk ${relRow ? 'relrow' : ''}`, 'data-fk': f.key, 'data-re': relRow, title: f.computed ? 'berechnet' : '' }, FL(f), f.computed ? ' ƒ' : '', h('span', { class: 'xr-only xr-key' }, f.key + ' · ' + f.kind, h('a', { class: 'xr-wiki', href: '#', 'data-wiki': `field:${ek}.${f.key}`, 'data-wiki-rec': `${ek}:${id}`, title: `Im Wiki erklären (${MOD}+Mittelklick)` }, '→ Wiki'))), pv);
+    into.append(h('div', { class: `pk ${relRow ? 'relrow' : ''}`, 'data-fk': f.key, 'data-re': relRow, title: f.computed ? t('computed') : '' }, FL(f), f.computed ? ' ƒ' : '', h('span', { class: 'xr-only xr-key' }, f.key + ' · ' + f.kind, h('a', { class: 'xr-wiki', href: '#', 'data-wiki': `field:${ek}.${f.key}`, 'data-wiki-rec': `${ek}:${id}`, title: t('ctx.wiki_explain_title', { kb: `${MOD}+${t('hint.middle_click')}` }) }, '→ Wiki'))), pv);
   }
   body.append(props);
   for (const [name, g] of groups) {
@@ -1956,7 +1932,7 @@ async function openDetailPanel(ek, id, refresh = false, opt = {}) {
   // note
   const note = h('div', { class: 'note' });
   // empty: a dashed "+ Notiz schreiben" box; filled: ✎ Bearbeiten in the heading (0.10.40 — a note full of pictures had no free spot to click)
-  const md = h('div', { class: `md ${d.deleted_at ? '' : 'ed'} ${d.note_html ? '' : 'none'}`, title: d.deleted_at ? null : 'Klicken zum Bearbeiten', html: d.note_html || (d.deleted_at ? '<p class="muted">Keine Notiz.</p>' : '<p>+ Notiz schreiben…</p>') });
+  const md = h('div', { class: `md ${d.deleted_at ? '' : 'ed'} ${d.note_html ? '' : 'none'}`, title: d.deleted_at ? null : t('note.click_edit'), html: d.note_html || (d.deleted_at ? t('note.empty') : t('note.write_placeholder')) });
   const editNote = () => {
     const ta = h('textarea', { class: 'inp' }); ta.value = d.note_md || '';
     // Auto-save (0.10.42): clicking outside the textarea saves, like the multi-select editor. Esc / „Abbrechen“ discard.
@@ -1964,7 +1940,7 @@ async function openDetailPanel(ek, id, refresh = false, opt = {}) {
     let fin = false;
     const save = async () => { if (fin) return; fin = true; if (ta.value !== (d.note_md || '')) await saveField(ek, row, '_note', ta.value); else openDetail(ek, id, true); };
     const cancel = () => { fin = true; openDetail(ek, id, true); };
-    note.replaceChildren(h('div', { class: 'section-h' }, 'Notiz (Markdown)', h('span', { class: 'muted small' }, 'speichert beim Klick daneben'), h('button', { class: 'btn sm', onmousedown: e => e.preventDefault(), onclick: cancel }, 'Abbrechen')), ta);
+    note.replaceChildren(h('div', { class: 'section-h' }, t('note.markdown'), h('span', { class: 'muted small' }, t('note.autosave_hint')), h('button', { class: 'btn sm', onmousedown: e => e.preventDefault(), onclick: cancel }, t('cancel'))), ta);
     ta.addEventListener('keydown', k => { if (k.key === 'Enter' && (k.ctrlKey || k.metaKey)) { k.preventDefault(); save(); } if (k.key === 'Escape') { k.stopPropagation(); cancel(); } });
     ta.addEventListener('blur', () => setTimeout(() => { if (!fin && document.hasFocus() && document.activeElement !== ta) save(); }, 0));
     ta.focus();
@@ -1974,15 +1950,15 @@ async function openDetailPanel(ek, id, refresh = false, opt = {}) {
     if (ev.target.closest('a') || d.deleted_at) return;
     editNote();
   });
-  note.append(h('div', { class: 'section-h' }, 'Notiz', d.deleted_at ? null : h('button', { class: 'btn sm', title: 'Notiz bearbeiten', onclick: editNote }, '✎ Bearbeiten')), md);
+  note.append(h('div', { class: 'section-h' }, t('view.note'), d.deleted_at ? null : h('button', { class: 'btn sm', title: t('note.edit'), onclick: editNote }, '✎ ' + t('edit'))), md);
   body.append(note);
   // history
   if (d.history?.length) {
     const hist = h('div', { class: 'hist' });
     d.history.forEach(x => hist.append(h('div', { class: actorCls(x.actor) }, `${fmtDate(x.ts)} · `, h('span', { class: 'who' }, x.actor), ` · ${x.action}${x.field ? ' ' + (FLD(ek, x.field)?.label || x.field) : ''}`, x.action === 'update' && x.field !== '_note' ? `: ${short(x.old)} → ${short(x.new)}` : '')));
-    body.append(h('div', { class: 'section-h' }, 'Verlauf'), hist);
+    body.append(h('div', { class: 'section-h' }, t('detail.history')), hist);
   }
-  body.append(h('div', { class: 'muted', style: 'font-size:var(--fs-sm);margin-top:14px' }, `Erstellt ${fmtDate(d.created_at)} · geändert ${fmtDate(d.updated_at)} · Version ${d.version}`));
+  body.append(h('div', { class: 'muted', style: 'font-size:var(--fs-sm);margin-top:14px' }, t('meta.created_edited', { created: fmtDate(d.created_at), edited: fmtDate(d.updated_at), version: d.version })));
   box.append(head, body);
   if (refresh) body.scrollTop = keepTop;
   if (XR.on) { XR.cache.delete(`${ek}:${id}`); xrayPaint(); }
@@ -2001,7 +1977,7 @@ function leaveDetail() {
  *  getCurrentWindow() names the OPENER in a spawned window (closed main, 0.11.6/7) → own command
  *  `close_window` (desktop ≥ 0.11.8, Rust resolves the calling window). Older desktop → visible message. */
 function closeRecWin(msg = '') {
-  const stay = () => { window.close(); setTimeout(() => { if (!msg) return; $('#detail .dh')?.replaceChildren(); $('#detail .db')?.replaceChildren(h('div', { class: 'muted', style: 'padding:24px' }, msg, h('br'), 'Fenster bitte über die Titelleiste schließen.')); }, 150); };
+  const stay = () => { window.close(); setTimeout(() => { if (!msg) return; $('#detail .dh')?.replaceChildren(); $('#detail .db')?.replaceChildren(h('div', { class: 'muted', style: 'padding:24px' }, msg, h('br'), t('window.close_titlebar'))); }, 150); };
   if (!TAURI) return stay();
   TAURI.invoke('close_window').catch(() => {});   // never await: in a spawned window the reply may never arrive (0.11.8 hung)
   setTimeout(() => { if (msg) stay(); }, 800);    // still here after 0.8 s → the app could not close it (desktop < 0.11.9)
@@ -2021,8 +1997,8 @@ async function linkedView(sec, te, fk, id, label, cols) {
     cols.forEach(k => { const f = FLD(te, k); const n = f && renderVal(te, f, r.c[d.fields.indexOf(k)]); if (n != null) { pv.append(...[n].flat()); pv.append(' '); } });
     box.append(h('div', { class: 'lr', 'data-href': addrOf(te, r.id), 'data-title': r.t || '', onclick: ev => { if (!ev.target.closest('.chip.rel')) openDetail(te, r.id, false, r.t || '', { chain: true }); } }, cov !== undefined ? (cov ? h('img', { src: thumb(cov), alt: '' }) : h('div', { class: 'ph' })) : null, h('span', { class: 'tt' }, r.t), pv));
   }
-  const agg = Object.entries(d.aggs).map(([k, v]) => `Summe ${eur.format(v || 0)}`).join(' · ');
-  box.append(h('div', { class: 'lf' }, `${d.rows.length} Einträge${agg ? ' · ' + agg : ''}`));
+  const agg = Object.entries(d.aggs).map(([k, v]) => `${t('agg.sum')} ${eur.format(v || 0)}`).join(' · ');
+  box.append(h('div', { class: 'lf' }, t('rows.n', { n: d.rows.length }) + (agg ? ' · ' + agg : '')));
   sec.append(h('div', { class: 'section-h' }, `${label} (${d.rows.length})`), box);
 }
 /** Full-size image viewer. `row` = {entity, id} (optional): when a module registered a row action
@@ -2040,13 +2016,13 @@ function lightbox(names, i, row) {
   const fill = () => {
     const m = meta[i], w = m.w || img.naturalWidth, ht = m.h || img.naturalHeight;
     const segs = [];
-    if (names.length > 1) segs.push(`Bild ${i + 1}/${names.length}${row && i === 0 ? ' · Titelbild' : ''}`);
-    if (w && ht) { const g = gcd(w, ht), r = w / ht; segs.push(`${w} × ${ht} px`, `${(w * ht / 1e6).toFixed(1)} MP`, (w / g <= 32 ? `${w / g}:${ht / g}` : `${r.toFixed(2)}:1`) + (r > 1.02 ? ' quer' : r < 0.98 ? ' hoch' : ' quadratisch')); }
+    if (names.length > 1) segs.push(t('img.index', { i: i + 1, n: names.length }) + (row && i === 0 ? ' · ' + t('img.cover') : ''));
+    if (w && ht) { const g = gcd(w, ht), r = w / ht; segs.push(`${w} × ${ht} px`, `${(w * ht / 1e6).toFixed(1)} MP`, (w / g <= 32 ? `${w / g}:${ht / g}` : `${r.toFixed(2)}:1`) + (r > 1.02 ? t('orient.landscape') : r < 0.98 ? t('orient.portrait') : t('orient.square'))); }
     if (m.bytes) segs.push(fmtBytes(m.bytes) + (m.mime ? ' ' + m.mime.replace('image/', '').toUpperCase() : ''));
     if (m.orig_name) segs.push(m.orig_name);
     if (m.created) segs.push(fmtDate(m.created));
     info.replaceChildren(...segs.flatMap((t, k) => k ? [h('span', { class: 'sep' }, '·'), h('span', {}, t)] : [h('span', {}, t)]),
-      h('a', { href: `/f/${names[i]}`, title: 'Original in neuem Fenster öffnen', onclick: ev => { ev.preventDefault(); openIn(`/f/${names[i]}`, 'window'); } }, '↗ Original'));
+      h('a', { href: `/f/${names[i]}`, title: t('img.open_new_window'), onclick: ev => { ev.preventDefault(); openIn(`/f/${names[i]}`, 'window'); } }, t('img.original')));
   };
   img.addEventListener('load', fill);
   const show = () => { img.src = `/f/${names[i]}`; fill(); };
@@ -2059,7 +2035,7 @@ function lightbox(names, i, row) {
   if (row) {
     const lab = (M.actions || []).find(a => a.module === 'lab' && a.id === 'lab' && a.entity === row.entity && a.scope === 'row' && (a.visible_if !== 'live' || !row.deleted));
     const fn = lab && zw.modules.lab?.actions?.lab;
-    if (fn) lb.append(h('div', { class: 'lb-acts' }, h('button', { class: 'btn', title: 'Dieses Bild im Image Lab öffnen', onclick: ev => { ev.stopPropagation(); lb.remove(); fn({ entity: row.entity, ids: [row.id], image: i, action: lab }); } }, '🎨 Image Lab')));
+    if (fn) lb.append(h('div', { class: 'lb-acts' }, h('button', { class: 'btn', title: t('img.open_lab'), onclick: ev => { ev.stopPropagation(); lb.remove(); fn({ entity: row.entity, ids: [row.id], image: i, action: lab }); } }, '🎨 Image Lab')));
   }
   if (names.length > 1) {
     lb.append(h('div', { class: 'nv', style: 'left:0', onclick: e => { e.stopPropagation(); i = (i - 1 + names.length) % names.length; show(); } }, '‹'), h('div', { class: 'nv', style: 'right:0', onclick: e => { e.stopPropagation(); i = (i + 1) % names.length; show(); } }, '›'));
@@ -2146,7 +2122,7 @@ function imgReorderProps(ek, id, d, list, i, out) {
   const stripOf = ev => ev.currentTarget.closest('.imgs');
   return {
     draggable: 'true',
-    title: out.title || (reorder ? 'auf ein anderes Bild ziehen = Reihenfolge ändern' : null),
+    title: out.title || (reorder ? t('img.reorder_hint') : null),
     onmouseenter: ev => { dragIcon(ev.currentTarget); if (out.onmouseenter) out.onmouseenter(ev); },
     ondragstart: ev => {
       if (ev.target !== ev.currentTarget) return;
@@ -2172,7 +2148,7 @@ function imgReorderProps(ek, id, d, list, i, out) {
       const ids = list.map(x => x.id);
       const [x] = ids.splice(from, 1); ids.splice(i, 0, x);
       api(`/api/images/${list[from].id}`, { body: { op: 'order', order: ids, entity: ek } })
-        .then(r => { pushUndo(r.batch, 'Bildreihenfolge geändert'); openDetail(ek, id, true); load(true); }).catch(fail);
+        .then(r => { pushUndo(r.batch, t('img.reordered')); openDetail(ek, id, true); load(true); }).catch(fail);
     },
   };
 }
@@ -2181,7 +2157,7 @@ function imgDragProps(im) {
   if (!TAURI || !im || !im.name) return {};
   const doc = { id: 'img' + (im.id || im.name.split('.')[0].slice(0, 24)), name: im.orig_name || im.name };
   const url = `/f/${im.name}`;
-  return { draggable: 'true', onmouseenter: () => prepDrag(doc, url), ondragstart: ev => nativeDrag(ev, doc, url), title: 'herausziehen = Datei (z. B. in Downloads)' };
+  return { draggable: 'true', onmouseenter: () => prepDrag(doc, url), ondragstart: ev => nativeDrag(ev, doc, url), title: t('drag.out_file') };
 }
 /* 0.9.6: the temp copy (pre-warmed on hover) rides WebKit's OWN drag as a file:// uri-list — a drag started
    separately through GTK (drag_start) shows the drag icon but drops nothing on Wayland/COSMIC. drag_start stays
@@ -2224,18 +2200,18 @@ function docsSection(ek, id, d) {
     strip.append(h('a', { class: 'doc' + (draggable ? ' drag' : ''), href: url, 'data-href': url, 'data-title': doc.name, onclick: ev => { ev.preventDefault(); openDoc(doc, url); },
       onmouseenter: TAURI ? (() => prepDrag(doc, url)) : draggable ? (ev => { const im = ev.currentTarget.querySelector('img.di'); if (im) warmOriginal(im, url); }) : null,
       ondragstart: TAURI ? (ev => nativeDrag(ev, doc, url)) : null,
-      title: `${doc.name} · ${fmtBytes(doc.bytes)} · ${fmtDate(doc.created)}${TAURI ? ' · herausziehen = Datei (z. B. in Downloads)' : draggable ? ' · ziehen zum Teilen (z. B. WhatsApp)' : ''}` },
+      title: `${doc.name} · ${fmtBytes(doc.bytes)} · ${fmtDate(doc.created)}${TAURI ? ' · ' + t('drag.out_file') : draggable ? ' · ' + t('drag.share') : ''}` },
       doc.thumb ? h('img', { class: 'di', src: thumb(doc.file, 160), loading: 'lazy', alt: '' }) : docIcon(doc.ext),
       h('div', { class: 'dn' }, doc.name),
-      d.deleted_at ? null : h('button', { class: 'btn sm danger dx', title: 'Dokument entfernen', onclick: async ev => {
+      d.deleted_at ? null : h('button', { class: 'btn sm danger dx', title: t('doc.remove_title'), onclick: async ev => {
         ev.preventDefault(); ev.stopPropagation();
-        if (await ask(`„${doc.name}“ entfernen?`, 'Entfernen')) api(`/api/docs/${doc.id}/delete`, { body: {} }).then(() => openDetail(ek, id, true)).catch(fail);
+        if (await ask(t('doc.remove_q', { name: doc.name }), t('ms.remove'))) api(`/api/docs/${doc.id}/delete`, { body: {} }).then(() => openDetail(ek, id, true)).catch(fail);
       } }, '✕')));
   }
   const pick = h('input', { type: 'file', multiple: true, hidden: true, accept: DOC_ACCEPT });
   pick.addEventListener('change', () => { uploadDocs(ek, id, pick.files); pick.value = ''; });
-  if (!d.deleted_at) strip.append(h('div', { class: 'doc add', title: 'Dokumente hinzufügen (oder hierher ziehen)', onclick: () => pick.click() }, h('div', { class: 'di plus' }, '+'), h('div', { class: 'dn' }, 'Hinzufügen')));
-  const sec = h('div', { class: 'docs-sec' }, h('div', { class: 'section-h' }, `Dokumente${docs.length ? ` · ${docs.length}` : ''}`), strip, pick);
+  if (!d.deleted_at) strip.append(h('div', { class: 'doc add', title: t('docs.add'), onclick: () => pick.click() }, h('div', { class: 'di plus' }, '+'), h('div', { class: 'dn' }, t('add'))));
+  const sec = h('div', { class: 'docs-sec' }, h('div', { class: 'section-h' }, t('docs.title') + (docs.length ? ` · ${docs.length}` : '')), strip, pick);
   if (!d.deleted_at) {
     sec.addEventListener('dragover', ev => { if ([...(ev.dataTransfer?.types || [])].includes('Files')) { ev.preventDefault(); sec.classList.add('over'); } });
     sec.addEventListener('dragleave', ev => { if (!sec.contains(ev.relatedTarget)) sec.classList.remove('over'); });
@@ -2245,21 +2221,21 @@ function docsSection(ek, id, d) {
 }
 async function uploadDocs(ek, id, files) {
   files = [...files].filter(f => f.size); if (!files.length) return;
-  const fd = new FormData(); files.forEach(f => fd.append('file', f, f.name || 'Dokument'));
-  toast(`Lade ${files.length} Dokument(e) hoch…`);
+  const fd = new FormData(); files.forEach(f => fd.append('file', f, f.name || t('doc.default_name')));
+  toast(t('docs.uploading', { n: files.length }));
   const r = await api(`/api/docs/${ek}/${id}`, { body: fd }).catch(fail);
-  if (r) { toast(`${r.added.length} Dokument(e) hinzugefügt`); openDetail(ek, id, true); }
+  if (r) { toast(t('docs.added', { n: r.added.length })); openDetail(ek, id, true); }
 }
 async function upload(ek, id, files) {
   files = [...files].filter(f => f.size); if (!files.length) return;
   const fd = new FormData(); files.forEach(f => fd.append('file', f, f.name || 'paste.png'));
-  toast(`Lade ${files.length} Datei(en) hoch…`);
+  toast(t('files.uploading', { n: files.length }));
   const r = await api(`/api/upload/${ek}/${id}`, { body: fd }).catch(fail);
   if (!r) return;
   const bs = r.batches || [];
-  if (bs.length === 1) pushUndo(bs[0], `${r.added.length} hinzugefügt`);
-  else if (bs.length) pushUndo(async () => { for (const b of [...bs].reverse()) await api('/api/undo', { body: { batch: b } }); }, `${r.added.length} hinzugefügt`);
-  else toast(`${r.added.length} hinzugefügt`);
+  if (bs.length === 1) pushUndo(bs[0], t('files.added', { n: r.added.length }));
+  else if (bs.length) pushUndo(async () => { for (const b of [...bs].reverse()) await api('/api/undo', { body: { batch: b } }); }, t('files.added', { n: r.added.length }));
+  else toast(t('files.added', { n: r.added.length }));
   openDetail(ek, id, true); load(true);
 }
 document.addEventListener('paste', e => {
@@ -2272,10 +2248,10 @@ async function showHistory() {
   if (S.detail || $('#detail').classList.contains('open')) closeDetail();
   S.review = true; S.start = false; S.hist = true; S.doc = null; renderSide();
   pageHash('#history');
-  $('#title').textContent = '↺ History'; renderCrumbs(); $('#tabs').innerHTML = ''; $('#bar').innerHTML = ''; $('#selbar').classList.remove('on'); $('#gear').hidden = true;
+  $('#title').textContent = '↺ ' + t('history'); renderCrumbs(); $('#tabs').innerHTML = ''; $('#bar').innerHTML = ''; $('#selbar').classList.remove('on'); $('#gear').hidden = true;
   const v = $('#view'); v.innerHTML = ''; v.append(waitBox());
   const sc = h('div', { class: 'scroll' }), list = h('div', { class: 'hist hist-all' });
-  const more = h('button', { class: 'btn sm', style: 'margin:12px 0' }, 'Mehr laden');
+  const more = h('button', { class: 'btn sm', style: 'margin:12px 0' }, t('history.more'));
   let before = null, n = 0;
   const page = async () => {
     more.disabled = true;
@@ -2288,7 +2264,7 @@ async function showHistory() {
         ` · ${x.action}${fl}`, x.action === 'update' && x.field !== '_note' ? `: ${short(x.old)} → ${short(x.new)}` : ''));
     });
     n += items.length; before = items.length ? items[items.length - 1].id : before;
-    $('#bar').innerHTML = ''; $('#bar').append(h('span', { class: 'muted' }, `${n} Einträge`));
+    $('#bar').innerHTML = ''; $('#bar').append(h('span', { class: 'muted' }, t('rows.n', { n })));
     more.disabled = false; more.hidden = items.length < 200;
   };
   more.onclick = page;
@@ -2306,8 +2282,8 @@ async function showDoc() {
   const did = q.get('doc'), [ek, rid] = (q.get('of') || '').split(':');
   if (S.doc?.id === did && S.doc.of === q.get('of')) return;
   if (S.detail || $('#detail').classList.contains('open')) { closeDetail(); history.replaceState(null, '', want); }
-  S.review = true; S.start = false; S.hist = false; S.doc = { id: did, of: q.get('of'), name: 'Dokument' }; renderSide();
-  $('#title').textContent = '📄 Dokument'; renderCrumbs(); $('#tabs').innerHTML = ''; $('#bar').innerHTML = ''; $('#selbar').classList.remove('on'); $('#gear').hidden = true;
+  S.review = true; S.start = false; S.hist = false; S.doc = { id: did, of: q.get('of'), name: t('doc.default_name') }; renderSide();
+  $('#title').textContent = '📄 ' + t('doc.default_name'); renderCrumbs(); $('#tabs').innerHTML = ''; $('#bar').innerHTML = ''; $('#selbar').classList.remove('on'); $('#gear').hidden = true;
   const v = $('#view'); v.innerHTML = ''; v.append(waitBox());
   const mine = () => S.doc?.id === did && location.hash === want;
   let doc = null, row = null;
@@ -2321,28 +2297,28 @@ async function showDoc() {
     const r = await fetch(`/d/${did}/x`, { method: 'HEAD', credentials: 'same-origin' }).catch(() => null);
     if (r?.ok) {
       const cd = r.headers.get('content-disposition') || '', m = /filename\*=UTF-8''([^;]+)/.exec(cd);
-      const name = m ? decodeURIComponent(m[1]) : 'Dokument';
+      const name = m ? decodeURIComponent(m[1]) : t('doc.default_name');
       doc = { id: +did, name, ext: (name.split('.').pop() || '').toLowerCase(), bytes: +r.headers.get('content-length') || 0, thumb: false };
     }
   }
   if (!mine()) return;
   v.innerHTML = '';
-  if (!doc) { S.doc.name = 'Dokument fehlt'; wtSoon(); v.append(h('div', { class: 'empty-state' }, 'Dokument nicht gefunden — vielleicht entfernt.')); return; }
+  if (!doc) { S.doc.name = t('doc.missing_short'); wtSoon(); v.append(h('div', { class: 'empty-state' }, t('doc.not_found'))); return; }
   S.doc.name = doc.name; $('#title').textContent = '📄 ' + doc.name; renderCrumbs(); wtSoon();
   const url = `/d/${doc.id}/${encodeURIComponent(doc.name)}`, ext = (doc.ext || '').toLowerCase();
   const head = h('div', { class: 'docv-h' },
     h('span', { class: 'muted' }, [fmtBytes(doc.bytes || 0), doc.created ? fmtDate(doc.created) : ''].filter(Boolean).join(' · ')),
-    row ? h('span', { class: 'chip docv-of', 'data-href': addrOf(ek, +rid), 'data-title': row.title || '', title: 'Zum Datensatz', onclick: () => openIn(addrOf(ek, +rid), 'here') }, `${ENT(ek).icon} ${row.title || `${ENT(ek).singular} #${rid}`}`) : null,
+    row ? h('span', { class: 'chip docv-of', 'data-href': addrOf(ek, +rid), 'data-title': row.title || '', title: t('doc.to_record'), onclick: () => openIn(addrOf(ek, +rid), 'here') }, `${ENT(ek).icon} ${row.title || `${ENT(ek).singular} #${rid}`}`) : null,
     h('span', { class: 'grow' }),
-    h('button', { class: 'btn sm', onclick: () => openIn(url, 'system') }, TAURI ? 'Mit Programm öffnen' : 'Herunterladen'),
-    h('button', { class: 'btn sm', title: 'Link kopieren', onclick: () => copyToClipboard(absLink(url), 'Link kopiert') }, '🔗 Link kopieren'));
+    h('button', { class: 'btn sm', onclick: () => openIn(url, 'system') }, TAURI ? t('ctx.open_with') : t('ctx.download')),
+    h('button', { class: 'btn sm', title: t('ctx.copy_link'), onclick: () => copyToClipboard(absLink(url), t('toast.copied_link')) }, '🔗 ' + t('ctx.copy_link')));
   let body;
   if (ext === 'pdf' || ext === 'txt' || ext === 'md' || ext === 'csv') body = h('iframe', { src: url, title: doc.name });
-  else if (DRAG_IMG_EXT.includes(ext)) body = h('img', { src: url, alt: doc.name, title: doc.file ? 'Vollbild' : null, onclick: doc.file ? () => lightbox([doc.file], 0) : null });
+  else if (DRAG_IMG_EXT.includes(ext)) body = h('img', { src: url, alt: doc.name, title: doc.file ? t('doc.fullscreen') : null, onclick: doc.file ? () => lightbox([doc.file], 0) : null });
   else if (ext === 'mp3' || ext === 'wav' || ext === 'm4a') body = h('audio', { src: url, controls: true });
   else if (ext === 'mp4' || ext === 'mov') body = h('video', { src: url, controls: true });
-  else if (ext === 'skp' && doc.thumb && doc.file) body = h('div', { class: 'docv-skp' }, h('img', { src: thumb(doc.file, 640), alt: doc.name }), h('div', { class: 'muted' }, `SketchUp-Modell · ${doc.name} · ${fmtBytes(doc.bytes || 0)}`));
-  else body = h('div', { class: 'docv-other' }, docIcon(ext), h('div', {}, doc.name), h('button', { class: 'btn', onclick: () => openIn(url, 'system') }, TAURI ? 'Mit Programm öffnen' : 'Herunterladen'));
+  else if (ext === 'skp' && doc.thumb && doc.file) body = h('div', { class: 'docv-skp' }, h('img', { src: thumb(doc.file, 640), alt: doc.name }), h('div', { class: 'muted' }, t('doc.sketchup_model', { name: doc.name, size: fmtBytes(doc.bytes || 0) })));
+  else body = h('div', { class: 'docv-other' }, docIcon(ext), h('div', {}, doc.name), h('button', { class: 'btn', onclick: () => openIn(url, 'system') }, TAURI ? t('ctx.open_with') : t('ctx.download')));
   v.append(h('div', { class: 'docv' }, head, h('div', { class: `docv-b docv-${body.tagName.toLowerCase()}` }, body)));
 }
 
@@ -2360,7 +2336,7 @@ const isPinned = id => startSlots().some(s => s.kind === 'view' && s.id === id);
 async function togglePin(v) {
   const had = isPinned(v.id);
   await saveSlots(had ? startSlots().filter(s => !(s.kind === 'view' && s.id === v.id)) : [...startSlots(), { kind: 'view', id: v.id }]);
-  toast(had ? 'Von der Startseite entfernt' : 'Auf der Startseite'); renderSide();
+  toast(had ? t('start.unpinned') : t('start.pinned')); renderSide();
 }
 /* Sidebar pins (ADR 0010 part 4): user_prefs "sidebar" = {slots: [{kind, id}]} — same slot objects as the Start
    page, rendered under ⌂ Start in pin order; independent of the Start list. */
@@ -2372,14 +2348,14 @@ async function toggleSide(sl) {
   const slots = had ? sideSlots().filter(x => !sameSlot(x, sl)) : [...sideSlots(), { kind: sl.kind, id: sl.id }];
   ((M.me ||= {}).prefs ||= {}).sidebar = slots.length ? { slots } : undefined;
   await api('/api/prefs/sidebar', { method: 'PUT', body: slots.length ? { slots } : null }).catch(fail);
-  toast(had ? 'Von der Seitenleiste gelöst' : 'An die Seitenleiste angeheftet'); renderSide();
+  toast(had ? t('side.unpinned') : t('side.pinned')); renderSide();
 }
 /** Resolve a slot for this viewer → {icon, title, sub, go, count?} or null (not visible → dropped). */
 function slotTarget(s) {
   if (s.kind === 'view') {
     const v = M.views.find(x => x.id === s.id); if (!v || !ENT(v.entity)) return null;
     const e = ENT(v.entity);
-    return { icon: VICON[v.type] || '▦', title: s.label || v.name, sub: `${e.icon} ${e.label}${v.owner ? ' · Nur für mich' : ''}`, href: `#e=${v.entity}&v=${v.id}`, go: () => { S.review = false; selectEntity(v.entity, v.id); }, view: v };
+    return { icon: VICON[v.type] || '▦', title: s.label || v.name, sub: `${e.icon} ${e.label}${v.owner ? ' · ' + window.t('view.only_mine') : ''}`, href: `#e=${v.entity}&v=${v.id}`, go: () => { S.review = false; selectEntity(v.entity, v.id); }, view: v };
   }
   if (s.kind === 'record') {
     const [ek, id] = String(s.id).split(':'); const e = ENT(ek); if (!e || !+id) return null;
@@ -2391,11 +2367,11 @@ async function showStart() {
   if (S.detail || $('#detail').classList.contains('open')) closeDetail();
   S.review = true; S.start = true; S.hist = false; S.doc = null; renderSide();
   pageHash('#start');
-  $('#title').textContent = '⌂ Start'; renderCrumbs(); $('#tabs').innerHTML = ''; $('#bar').innerHTML = ''; $('#selbar').classList.remove('on'); $('#gear').hidden = true;
+  $('#title').textContent = '⌂ ' + t('start'); renderCrumbs(); $('#tabs').innerHTML = ''; $('#bar').innerHTML = ''; $('#selbar').classList.remove('on'); $('#gear').hidden = true;
   const box = $('#view'); box.innerHTML = '';
   const slots = startSlots();
   const shown = slots.map((s, i) => [s, i, slotTarget(s)]).filter(x => x[2]);
-  if (!shown.length) { box.append(h('div', { class: 'empty-state' }, 'Noch nichts auf der Startseite. Eine Ansicht öffnen → ⚙ → „Auf Startseite“.')); return; }
+  if (!shown.length) { box.append(h('div', { class: 'empty-state' }, t('start.empty'))); return; }
   const grid = h('div', { class: 'start' }); let dragI = null;
   const dragWire = (el, i) => {
     labelDrag(el, () => { dragI = i; });
@@ -2405,17 +2381,17 @@ async function showStart() {
     el.addEventListener('drop', async e => { e.preventDefault(); if (dragI == null || dragI === i) return; const a = [...slots]; a.splice(i, 0, ...a.splice(dragI, 1)); dragI = null; await saveSlots(a); showStart(); });
   };
   // ⚙ widget menu: sidebar pin · inline/card (views only) · remove from Start
-  const gear = (s, i, t) => h('button', { class: 'btn sm sgear', title: 'Widget-Einstellungen', onclick: ev => {
+  const gear = (s, i, t) => h('button', { class: 'btn sm sgear', title: window.t('widget.settings'), onclick: ev => {
     ev.stopPropagation();
     const act = (icon, label, fn) => h('div', { class: 'vs-item', onclick: async () => { closePop(); await fn(); } }, h('span', { class: 'ic' }, icon), h('span', { class: 'grow' }, label));
     pop(ev.currentTarget, p => p.append(
-      act(isSidePinned(s) ? '📌' : '📍', isSidePinned(s) ? 'Von Seitenleiste lösen' : 'An Seitenleiste anheften', () => toggleSide(s)),
-      t.view ? act(s.display === 'inline' ? '▦' : '☰', s.display === 'inline' ? 'Als Karte anzeigen' : 'Inline anzeigen', async () => {
+      act(isSidePinned(s) ? '📌' : '📍', isSidePinned(s) ? window.t('widget.side_unpin') : window.t('widget.side_pin'), () => toggleSide(s)),
+      t.view ? act(s.display === 'inline' ? '▦' : '☰', s.display === 'inline' ? window.t('widget.as_card') : window.t('widget.inline'), async () => {
         const a = slots.map((x, j) => j !== i ? x : x.display === 'inline' ? (({ display, limit, ...r }) => r)(x) : { ...x, display: 'inline' });
         await saveSlots(a); showStart(); }) : null,
       t.view && s.display === 'inline' ? limitRow(s, i, slots) : null,
       h('div', { class: 'sep' }),
-      act('✕', 'Von Startseite entfernen', async () => { await saveSlots(slots.filter((_, j) => j !== i)); showStart(); })));
+      act('✕', window.t('widget.start_remove'), async () => { await saveSlots(slots.filter((_, j) => j !== i)); showStart(); })));
   } }, '⚙');
   for (const [s, i, t] of shown) {
     if (t.view && s.display === 'inline') { const sec = inlineSection(s, t, gear(s, i, t)); dragWire($('.sih', sec), i); grid.append(sec); continue; }
@@ -2451,8 +2427,8 @@ function limitRow(s, i, slots) {
   num.addEventListener('input', () => { if (+num.value >= 1) rng.value = Math.min(+num.value, INLINE_MAX); });
   num.addEventListener('change', () => save(num.value));
   num.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); save(num.value); } });
-  return h('div', { class: 'vs-lim', title: 'Maximale Anzahl Einträge im Widget' },
-    h('span', { class: 'ic' }, '#'), h('span', {}, 'Max. Einträge'), rng, num);
+  return h('div', { class: 'vs-lim', title: t('widget.limit_title') },
+    h('span', { class: 'ic' }, '#'), h('span', {}, t('widget.limit_label')), rng, num);
 }
 /** First n rows of a query result; group (and sub-group) counts trimmed to match, so grouped layouts stay aligned. */
 function capRows(d, n) {
@@ -2468,20 +2444,20 @@ function inlineSection(s, t, gearBtn) {
       h('span', { class: 'ic' }, t.icon),
       h('span', { class: 'nm', 'data-href': t.href, 'data-title': t.title, onclick: t.go }, t.title),
       h('span', { class: 'muted small' }, t.sub), n, h('span', { class: 'grow' }),
-      h('span', { class: 'all', 'data-href': t.href, 'data-title': t.title, onclick: t.go }, 'Alle anzeigen →'), gearBtn),
+      h('span', { class: 'all', 'data-href': t.href, 'data-title': t.title, onclick: t.go }, window.t('view.all')), gearBtn),
     body);
   api('/api/query', { body: { entity: v.entity, config: v.config } }).then(d => {
     n.textContent = `${d.rows.length}`; body.innerHTML = '';
-    if (!d.rows.length) { body.append(h('div', { class: 'muted pad' }, 'Keine Einträge.')); return; }
+    if (!d.rows.length) { body.append(h('div', { class: 'muted pad' }, window.t('table.no_rows_dot'))); return; }
     renderLayout(body, { entity: v.entity, cfg: structuredClone(v.config || {}), vtype: v.type || 'table', data: capRows(d, lim), sel: new Set(), collapsed: new Set(), search: '', trash: false, ro: true });
-    if (d.rows.length > lim) body.append(h('div', { class: 'lf', 'data-href': t.href, 'data-title': t.title, onclick: t.go }, `+ ${d.rows.length - lim} weitere`));
-  }).catch(() => { body.innerHTML = ''; body.append(h('div', { class: 'muted pad' }, 'Konnte nicht geladen werden.')); });
+    if (d.rows.length > lim) body.append(h('div', { class: 'lf', 'data-href': t.href, 'data-title': t.title, onclick: t.go }, window.t('more.n', { n: d.rows.length - lim })));
+  }).catch(() => { body.innerHTML = ''; body.append(h('div', { class: 'muted pad' }, window.t('load.failed'))); });
   return sec;
 }
 
 /* ── quick switcher ──────────────────────────────────────────────────── */
 let qsHits = [], qsHl = 0;
-function openQS() { $('#qs').classList.add('open'); const i = $('#qsi'); i.placeholder = `Suchen … (${MOD} O)`; i.value = ''; $('#qsr').innerHTML = ''; i.focus(); }
+function openQS() { $('#qs').classList.add('open'); const i = $('#qsi'); i.placeholder = t('qs.placeholder', { kb: `${MOD} O` }); i.value = ''; $('#qsr').innerHTML = ''; i.focus(); }
 function closeQS() { $('#qs').classList.remove('open'); }
 $('#qs')?.addEventListener('mousedown', e => { if (e.target.id === 'qs') closeQS(); });
 $('#qsi')?.addEventListener('input', () => { clearTimeout(openQS.t); openQS.t = setTimeout(qsSearch, 120); });
@@ -2495,8 +2471,8 @@ async function qsSearch() {
   const q = $('#qsi').value.trim();
   const nav = [];
   const ql = q.toLowerCase();
-  for (const e of M.entities) if (!ql || e.label.toLowerCase().includes(ql)) nav.push({ t: `${e.icon} ${e.label}`, e: 'Datenbank', href: `#e=${e.key}`, go: () => { S.review = false; selectEntity(e.key); } });
-  for (const v of M.views) if (ql && v.name.toLowerCase().includes(ql)) nav.push({ t: v.name, e: `Ansicht · ${ENT(v.entity).label}`, href: `#e=${v.entity}&v=${v.id}`, go: () => { S.review = false; selectEntity(v.entity, v.id); } });
+  for (const e of M.entities) if (!ql || e.label.toLowerCase().includes(ql)) nav.push({ t: `${e.icon} ${e.label}`, e: t('qs.database'), href: `#e=${e.key}`, go: () => { S.review = false; selectEntity(e.key); } });
+  for (const v of M.views) if (ql && v.name.toLowerCase().includes(ql)) nav.push({ t: v.name, e: t('qs.view', { label: ENT(v.entity).label }), href: `#e=${v.entity}&v=${v.id}`, go: () => { S.review = false; selectEntity(v.entity, v.id); } });
   const rows = q.length >= 2 ? await api(`/api/search?q=${encodeURIComponent(q)}`).catch(() => []) : [];
   const wk = (await zw.wiki?.search(q, 6).catch(() => [])) || [];   // ADR 0014: group "Wiki"
   if ($('#qsi').value.trim() !== q) return;   // a newer keystroke won
@@ -2534,16 +2510,16 @@ function findStep(d) {
 }
 function openFind() {
   if (!findBar) {
-    const inp = h('input', { placeholder: 'Auf Seite suchen', autocomplete: 'off' });
+    const inp = h('input', { placeholder: t('find.placeholder'), autocomplete: 'off' });
     inp.addEventListener('input', findText);
     inp.addEventListener('keydown', e => {
       if (e.key === 'Enter') { e.preventDefault(); findStep(e.shiftKey ? -1 : 1); }
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeFind(); }
     });
     findBar = h('div', { id: 'zfind' }, inp, h('span', { class: 'n' }),
-      h('button', { class: 'btn sm', title: 'Vorheriger (Umschalt+Enter)', onclick: () => findStep(-1) }, '↑'),
-      h('button', { class: 'btn sm', title: 'Nächster (Enter)', onclick: () => findStep(1) }, '↓'),
-      h('button', { class: 'btn sm', title: 'Schließen (Esc)', onclick: closeFind }, '✕'));
+      h('button', { class: 'btn sm', title: t('find.prev'), onclick: () => findStep(-1) }, '↑'),
+      h('button', { class: 'btn sm', title: t('qs.next'), onclick: () => findStep(1) }, '↓'),
+      h('button', { class: 'btn sm', title: t('qs.close'), onclick: closeFind }, '✕'));
     document.body.append(findBar);
   }
   findBar.classList.add('open');
@@ -2566,7 +2542,7 @@ function closeFind() { findBar?.classList.remove('open'); CSS.highlights.delete(
 const XR = { on: false, cache: new Map(), seq: 0 };
 const XR_RANK = { missing: 3, warn: 2, ok: 1 };                     // readiness → frame
 const XR_ORIGIN = ['info', 'research', 'enrich', 'legacy', 'agent']; // origin → fill
-const XR_WIKI_HINT = `\n→ Wiki: ${MOD}+Mittelklick`;   // ADR 0014
+const XR_WIKI_HINT = t('xray.wiki_hint', { kb: `${MOD}+${t('hint.middle_click')}` });   // ADR 0014
 function xraySet(on) {
   if (XR.on === on) return;
   XR.on = on; document.body.classList.toggle('xray', on);
@@ -2699,7 +2675,7 @@ function sse() {
     (ev.ids || []).forEach(id => XR.cache.delete(`${ev.entity}:${id}`));
     if (ev.entity === S.entity && !S.review && !S.recWin && !openEditor) { clearTimeout(pending); pending = setTimeout(() => load(true), 150); }
     if (S.detail && ev.entity === S.detail.entity && ev.ids.includes(S.detail.id) && ev.actor && ev.actor !== M.user) {
-      toast(`${ev.actor} hat diesen Eintrag geändert`, 'warn'); openDetail(S.detail.entity, S.detail.id, true);
+      toast(t('row.changed_by', { actor: ev.actor }), 'warn'); openDetail(S.detail.entity, S.detail.id, true);
     }
     if (ev.actor && ev.actor !== M.user) api('/api/meta').then(m2 => { M.options = m2.options; zwHook('metaRefresh', m2); });
   };
@@ -2708,11 +2684,20 @@ function sse() {
 
 /* ── page dispatch (must stay last — see note near the top) ──────────── */
 if (PAGE === 'login') {
+  // The login page renders before /api/meta: the language comes from window.LANG ({{LANG}}, ADR 0018).
+  S.lang = window.LANG || 'de';
+  for (const el of document.querySelectorAll('[data-t]')) {
+    const vars = el.dataset.tVars ? JSON.parse(el.dataset.tVars) : undefined;
+    const s = t(el.dataset.t, vars);
+    if (el.dataset.tAttr) el.setAttribute(el.dataset.tAttr, s); else el.textContent = s;
+  }
+  const appName = $('h1')?.textContent?.trim();
+  if (appName) document.title = `${appName} · ${t('login.title')}`;
   $('#f').addEventListener('submit', async e => {
     e.preventDefault();
     const fd = new FormData(e.target);
     const r = await fetch('/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ user: fd.get('user'), password: fd.get('password') }) });
     if (r.ok) location.href = '/';
-    else $('#err').textContent = (await r.json().catch(() => ({}))).error || 'Fehler';
+    else $('#err').textContent = (await r.json().catch(() => ({}))).error || t('err.generic');
   });
 } else boot();

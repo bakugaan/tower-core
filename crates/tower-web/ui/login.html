@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="de" data-theme="dark">
+<html lang="{{LANG}}" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -18,12 +18,14 @@
 <div class="login">
   <form id="f" method="post" action="/api/login" autocomplete="on">
     <h1>{{APP}}</h1>
-    <input class="inp" name="user" placeholder="Name" autocomplete="username" autocapitalize="none" required autofocus>
-    <input class="inp" name="password" type="password" placeholder="Passwort" autocomplete="current-password" required>
-    <button class="btn primary" type="submit">Anmelden</button>
+    <input class="inp" name="user" data-t="login.user" data-t-attr="placeholder" placeholder="Name" autocomplete="username" autocapitalize="none" required autofocus>
+    <input class="inp" name="password" type="password" data-t="login.pass" data-t-attr="placeholder" placeholder="Passwort" autocomplete="current-password" required>
+    <button class="btn primary" type="submit" data-t="login.button">Anmelden</button>
     <div class="err" id="err"></div>
   </form>
 </div>
+<script>window.LANG = "{{LANG}}";</script>
+<script src="/i18n.js"></script>
 <script src="/app.js" data-page="login"></script>
 </body>
 </html>

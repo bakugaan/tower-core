@@ -51,6 +51,9 @@ pub struct AppSpec {
     pub home: Option<&'static str>,
     /// Entities listed first in the sidebar, in this order (a separator follows; the rest after it).
     pub nav: &'static [&'static str],
+    /// UI language (`"de"` | `"en"`, ADR 0018): the string table `tower-web/ui/i18n.js` picks, served as
+    /// `/api/meta.lang` and templated into `<html lang>` of index/login (each app passes its own).
+    pub lang: &'static str,
     /// The app's theme additions, appended to the kernel's `/app.css` (domain colours, its own pages' rules).
     pub css: &'static str,
 }
@@ -105,6 +108,9 @@ pub struct AppState {
 
 const INDEX: &str = include_str!("../ui/index.html");
 const LOGIN: &str = include_str!("../ui/login.html");
+/// The de/en string table + `t()` (ADR 0018). Served before app.js; the only kernel UI file allowed to
+/// contain German literals outside the Rust message table (`tower_core::i18n`).
+const I18N_JS: &str = include_str!("../ui/i18n.js");
 const APP_JS: &str = include_str!("../ui/app.js");
 const APP_CSS: &str = include_str!("../ui/app.css");
 const VIEWS_JS: &str = include_str!("../ui/views.js");
@@ -133,7 +139,7 @@ fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
 
 async fn auth_mw(State(st): S, mut req: Request, next: Next) -> Response {
     let path = req.uri().path().to_string();
-    let public = matches!(path.as_str(), "/health" | "/login" | "/api/login" | "/app.css" | "/app.js" | "/views.js" | "/resolve.js" | "/wiki.js" | "/manifest.webmanifest" | "/icon.svg" | "/apple-touch-icon.png");
+    let public = matches!(path.as_str(), "/health" | "/login" | "/api/login" | "/app.css" | "/i18n.js" | "/app.js" | "/views.js" | "/resolve.js" | "/wiki.js" | "/manifest.webmanifest" | "/icon.svg" | "/apple-touch-icon.png");
     if public {
         return next.run(req).await;
     }
@@ -183,8 +189,11 @@ async fn login(State(st): S, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers
             r.headers_mut().insert(header::SET_COOKIE, HeaderValue::from_str(&ck).unwrap());
             Ok(r)
         }
-        Err(tower_auth::LoginError::RateLimited) => Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "Zu viele Fehlversuche – 15 Minuten warten.".into())),
-        Err(tower_auth::LoginError::Bad) => Err(ApiError(StatusCode::UNAUTHORIZED, "Name oder Passwort falsch.".into())),
+        // message table (ADR 0018): the login page renders before /api/meta, so the error text comes from the server's lang.
+        Err(tower_auth::LoginError::RateLimited) => Err(ApiError(StatusCode::TOO_MANY_REQUESTS,
+            if st.spec.lang == "en" { "Too many attempts – wait 15 minutes.".into() } else { "Zu viele Fehlversuche – 15 Minuten warten.".into() })),
+        Err(tower_auth::LoginError::Bad) => Err(ApiError(StatusCode::UNAUTHORIZED,
+            if st.spec.lang == "en" { "Wrong name or password.".into() } else { "Name oder Passwort falsch.".into() })),
     }
 }
 
@@ -218,7 +227,7 @@ fn leak(s: String) -> &'static str {
 }
 
 fn texts(spec: &AppSpec) -> Texts {
-    let page = |t: &str| leak(t.replace("{{APP}}", spec.app.name).replace("{{THEME}}", spec.theme_color));
+    let page = |t: &str| leak(t.replace("{{APP}}", spec.app.name).replace("{{THEME}}", spec.theme_color).replace("{{LANG}}", spec.lang));
     let (n, c) = (spec.app.name, spec.theme_color);
     Texts {
         css: if spec.css.is_empty() { APP_CSS } else { leak(format!("{APP_CSS}\n{}", spec.css)) },
@@ -249,7 +258,8 @@ async fn meta(State(st): S, axum::Extension(u): axum::Extension<User>) -> R<Json
         "options": options,
         "views": views_json(&st.db, Some(&u.name))?,
         "me": {"name": u.name, "prefs": st.db.read(|c| tower_core::prefs::all(c, &u.name))?},
-        "app": {"name": st.spec.app.name, "home": st.spec.home, "nav": st.spec.nav},
+        "app": {"name": st.spec.app.name, "home": st.spec.home, "nav": st.spec.nav, "lang": st.spec.lang},
+        "lang": st.spec.lang,
         "app_version": st.spec.app.version,
         "modules": modules_json(&st, &u.name),
         "actions": actions_json(&st, &u.name),
@@ -952,6 +962,7 @@ pub fn router(st: Arc<AppState>, app_routes: Router<Arc<AppState>>) -> Router {
         .route("/", get(move || async move { Html(t.index) }))
         .route("/login", get(move || async move { Html(t.login) }))
         .route("/app.js", get(|| async { asset(APP_JS, "text/javascript; charset=utf-8") }))
+        .route("/i18n.js", get(|| async { asset(I18N_JS, "text/javascript; charset=utf-8") }))
         .route("/app.css", get(move || async move { asset(t.css, "text/css; charset=utf-8") }))
         .route("/manifest.webmanifest", get(move || async move { asset(t.manifest, "application/manifest+json") }))
         .route("/icon.svg", get(move || async move { asset(t.icon, "image/svg+xml") }))

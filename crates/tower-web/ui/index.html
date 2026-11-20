@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="de" data-theme="dark">
+<html lang="{{LANG}}" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -9,6 +9,8 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="{{APP}}">
 <title>{{APP}}</title>
+<script>window.LANG = "{{LANG}}";</script>
+<script src="/i18n.js"></script>
 <link rel="stylesheet" href="/app.css">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg">
@@ -20,11 +22,11 @@
   <main id="main">
     <div id="wtabs" hidden></div>
     <div id="top">
-      <button class="btn" id="menu" title="Menü">☰</button>
+      <button class="btn" id="menu" data-t="menu" data-t-attr="title" title="Menü">☰</button>
       <h1 id="title">{{APP}}</h1>
       <div id="tabs"></div>
-      <button class="btn" id="gear" title="Ansichtseinstellungen" hidden>⚙</button>
-      <button class="btn" id="wikib" title="Wiki — wie {{APP}} gebaut ist (auf etwas: Strg/⌘+Mittelklick)" aria-label="Wiki">📖</button>
+      <button class="btn" id="gear" data-t="view.settings" data-t-attr="title" title="Ansichtseinstellungen" hidden>⚙</button>
+      <button class="btn" id="wikib" data-t="wiki.button_title" data-t-attr="title" data-t-vars='{"app":"{{APP}}"}' title="Wiki — wie {{APP}} gebaut ist (auf etwas: Strg/⌘+Mittelklick)" aria-label="Wiki">📖</button>
     </div>
     <div id="bar"></div>
     <div id="selbar"></div>
@@ -33,7 +35,7 @@
 </div>
 <div id="peekbg"></div>
 <div id="detail"></div>
-<div id="qs"><div class="box"><input id="qsi" placeholder="Suchen … (Strg+K)" autocomplete="off"><div class="res" id="qsr"></div></div></div>
+<div id="qs"><div class="box"><input id="qsi" data-t="search.placeholder" data-t-attr="placeholder" placeholder="Suchen … (Strg+K)" autocomplete="off"><div class="res" id="qsr"></div></div></div>
 <div id="toast"></div>
 <input type="file" id="filepick" accept="image/*" multiple hidden>
 <script src="/app.js" data-page="app"></script>
