@@ -202,7 +202,10 @@ const NUMK = new Set(['number', 'money', 'auto_id']);
 const qPay = p => JSON.stringify(p);
 const Q_VALK = new Set(['select', 'status', 'text', 'number', 'money', 'date', 'checkbox', 'email', 'phone', 'url']);
 const qRec = (ek, id, title, cover) => qPay({ k: 'record', e: ek, id, t: title || '', ...(cover ? { c: cover } : {}) });
-const qVal = (ek, f, v) => (Q_VALK.has(f.kind) && v != null && v !== '' ? qPay({ k: 'value', e: ek, f: f.key, v }) : null);
+const qVal = (ek, f, v, id) => (Q_VALK.has(f.kind) && v != null && v !== '' ? qPay({ k: 'value', e: ek, id, f: f.key, v }) : null);   // id = the row it was read from (token v2, ADR 0021)
+/** `create` payload (ADR 0021): the toolbar "+ New" button; a quickbar slot of it creates a row of `ek` from any page. */
+const newLabel = ek => `+ ${NEW_LABEL[ek] || ENT(ek)?.singular || t('new')}`;
+const qCreate = ek => qPay({ k: 'create', e: ek, t: newLabel(ek), ...(ENT(ek)?.icon ? { i: ENT(ek).icon } : {}) });
 const qAct = (ek, a) => qPay({ k: 'action', a: a.id, m: a.module, e: ek, l: a.label.replace('{n}', '').trim(), ...(a.icon ? { i: a.icon } : {}) });
 const TEXTK = new Set(['title', 'text', 'email', 'phone', 'url']);
 
@@ -1029,7 +1032,7 @@ function renderBar() {
     h('div', { class: 'grow' }),
     h('span', { class: 'info', id: 'info' }),
     h('button', { class: `btn ${S.trash ? 'on' : ''}`, title: t('bar.trash_title'), onclick: () => { S.trash = !S.trash; S.sel.clear(); load(); renderBar(); } }, '🗑'),
-    h('button', { class: 'btn primary', onclick: newRow }, `+ ${NEW_LABEL[S.entity] || t('new')}`),
+    h('button', { class: 'btn primary', 'data-q': qCreate(S.entity), onclick: () => newRow() }, `+ ${NEW_LABEL[S.entity] || t('new')}`),
   ]));
   if (curView()?.note) bar.append(h('span', { class: 'info', title: curView().note }, 'ⓘ Import'));
 }
@@ -1185,7 +1188,7 @@ function renderTable(host, V = S) {
       const isTitle = f.key === e.title_field;
       const opens = isTitle || f.kind === 'auto_id';   // AD-/OR- number opens the page too
       const cls = `c ${NUMK.has(f.kind) ? 'num' : ''} ${i < frozenN ? 'frozen' : ''} ${isTitle ? 'title' : ''} ${opens && !isTitle ? 'open' : ''} ${f.editable && !isTitle ? 'ed' : ''} ${wrapCol(f) ? 'w' : ''}`;
-      const q = isTitle ? null : f.kind === 'auto_id' && v != null ? qPay({ k: 'token', t: `${f.prefix || ''}${v}` }) : qVal(ek, f, v);
+      const q = isTitle ? null : f.kind === 'auto_id' && v != null ? qPay({ k: 'token', t: `${f.prefix || ''}${v}` }) : qVal(ek, f, v, r.id);
       const c = h('div', { class: cls, 'data-f': f.key, 'data-href': opens ? addrOf(ek, r.id) : null, 'data-q': q, style: `width:${width(f, V)}px;${i < frozenN ? `left:${lefts[i]}px` : ''}` });
       if (FLASH.size && flashed(ek, r.id, f.key)) c.classList.add('zw-flash');
       const node = isTitle ? (v || r.t || h('span', { class: 'muted' }, t('table.no_title'))) : renderVal(ek, f, v);
@@ -1639,14 +1642,16 @@ function editor(anchor, ek, f, cur, commit, row) {
   }
 }
 
-async function newRow() {
-  const e = ENT(S.entity);
+/** Create a row of `ek` (default: the open entity) and open it. From a quickbar `create` slot `ek` may differ from the
+ *  open list: then the list is not reloaded and S stays untouched — only the new record opens (ADR 0021). */
+async function newRow(ek = S.entity) {
+  const e = ENT(ek); if (!e) return;
   const values = {};
-  if (e.title_field && FLD(S.entity, e.title_field)?.editable) {
+  if (e.title_field && FLD(ek, e.title_field)?.editable) {
     const name = await askText(t('name.prompt', { singular: e.singular })); if (name == null) return; values[e.title_field] = name;
   }
-  const r = await api(`/api/rows/${S.entity}`, { body: { values } }).catch(fail);
-  if (r) { pushUndo(r.batch, t('row.created', { singular: e.singular })); await load(true); openDetail(S.entity, r.id, false, ''); }   // plain click-open → desktop window; '' title = fresh row, no label yet
+  const r = await api(`/api/rows/${ek}`, { body: { values } }).catch(fail);
+  if (r) { pushUndo(r.batch, t('row.created', { singular: e.singular })); if (ek === S.entity && !S.review) await load(true); openDetail(ek, r.id, false, ''); }   // plain click-open → desktop window; '' title = fresh row, no label yet
 }
 
 /* ── popovers: filter / sort / group / columns / aggs ────────────────── */
@@ -1937,7 +1942,7 @@ async function openDetailPanel(ek, id, refresh = false, opt = {}) {
     const node = renderVal(ek, f, v, false);
     // a filled relation row (key + value) is tinted in the target database's tone, so links stand out in the list
     const relRow = f.kind === 'relation' && node != null ? f.rel.target : null;
-    const pv = h('div', { class: `pv ${f.editable && !d.deleted_at ? 'ed' : ''} ${node == null ? 'empty' : ''} ${relRow ? 'relrow' : ''}`, 'data-f': f.key, 'data-re': relRow, 'data-q': qVal(ek, f, v) });
+    const pv = h('div', { class: `pv ${f.editable && !d.deleted_at ? 'ed' : ''} ${node == null ? 'empty' : ''} ${relRow ? 'relrow' : ''}`, 'data-f': f.key, 'data-re': relRow, 'data-q': qVal(ek, f, v, id) });
     if (node != null) pv.append(...[node].flat());
     const ct = node != null && copyText(f, v); if (ct) pv.append(copyBtn(ct));
     // a filled relation is all chips (click = open the linked record) — this pencil opens its editor (change / remove)

@@ -4,7 +4,7 @@ resolver = "3"
 
 [workspace.package]
 edition = "2024"
-version = "0.5.2"
+version = "0.6.0"
 
 # Only what the kernel crates use. Apps depend on these crates by git tag
 # (`{ git = "file:///home/julian/projects/tower-core", tag = "v0.x.y" }`).

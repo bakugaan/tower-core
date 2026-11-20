@@ -20,6 +20,7 @@
 .q-ic-file { --q-icon: url(/q-icons/file.svg); }
 .q-ic-value { --q-icon: url(/q-icons/value.svg); }
 .q-ic-action { --q-icon: url(/q-icons/action.svg); }
+.q-ic-create { --q-icon: url(/q-icons/create.svg); }
 .q-ic-any { --q-icon: url(/q-icons/any.svg); }
 body.q-armed, body.q-armed * { cursor: crosshair !important; }
 body.q-armed.q-no, body.q-armed.q-no * { cursor: not-allowed !important; }   /* C3: illegal drop target */

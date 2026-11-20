@@ -12,16 +12,18 @@
   const MOBILE = '(hover: none), (pointer: coarse), (max-width: 820px)';
   const mq = window.matchMedia ? window.matchMedia(MOBILE) : { matches: false };
   const DX = 6, DY = 10;   // ghost offset from the pointer hotspot: its right edge DX px left, its top DY px below (tuned at gate 5)
-  const ICONS = new Set(['record', 'token', 'file', 'value', 'action']);
+  const ICONS = new Set(['record', 'token', 'file', 'value', 'action', 'create']);
   let px = -1, py = -1, raf = 0, ghost = null;
 
-  /** The clipboard token of a payload (grammar in the contract); null = nothing to copy (actions). */
+  /** The clipboard token of a payload — grammar v2 (ADR 0021): `@<app>/…`, app = `/api/meta` app.name = the app's MCP
+   *  server name; null = nothing to copy (actions, create). */
   function token(p) {
+    const ns = M?.app?.name ? `${M.app.name}/` : '';
     switch (p?.k) {
-      case 'record': return `@${p.e}:${p.id}`;
+      case 'record': return `@${ns}${p.e}:${p.id}${p.t ? ' ' + JSON.stringify(String(p.t)) : ''}`;
       case 'token': return String(p.t);
-      case 'file': return `@file:${String(p.name || '').replace(/\.[^.]*$/, '')}`;
-      case 'value': return `@${p.e}.${p.f}:${JSON.stringify(String(p.v))}`;
+      case 'file': return `@${ns}file:${String(p.name || '').replace(/\.[^.]*$/, '')}`;
+      case 'value': return `@${ns}${p.e}${p.id != null ? ':' + p.id : ''}.${p.f}:${JSON.stringify(String(p.v))}`;
       default: return null;
     }
   }
@@ -33,6 +35,7 @@
       case 'token': return String(p.t);
       case 'value': return String(p.v);
       case 'action': return p.l || p.a;
+      case 'create': return p.t || `+ ${ENT(p.e)?.singular || p.e}`;
       case 'view': case 'module': return p.t || String(p.id);
       default: return '';
     }
@@ -51,6 +54,7 @@
     }
     if (p.k === 'action') return [h('span', { class: 'q-box' }, p.i ? h('span', { class: 'q-emoji solo' }, p.i) : icon('action')), h('span', { class: 'q-chip' }, cut(label(p)))];
     if (p.k === 'value') return [h('span', { class: 'q-chip q-val' }, cut(label(p)))];
+    if (p.k === 'create') return [h('span', { class: 'q-box' }, icon('create'), p.i ? h('span', { class: 'q-emoji' }, p.i) : null), h('span', { class: 'q-chip' }, cut(label(p)))];
     return [h('span', { class: 'q-box' }, icon(p.k)), h('span', { class: 'q-chip mono' }, cut(label(p)))];
   }
 
@@ -107,7 +111,8 @@
   }
 
   /* ── quickbar strip (C1): 8 slots bottom-right, user_prefs "quickbar" = {slots: [slot|null × 8]} ──────────
-     slot = {kind: view|record|module|action, id, label?, icon?}; record id = "<entity>:<id>", action id = "<module>.<action>".
+     slot = {kind: view|record|module|action|create, id, label?, icon?}; record id = "<entity>:<id>", action id = "<module>.<action>",
+     create id = "<entity>" (click = new row of it, ADR 0021).
      Q + click a slot = bind (replace) · right-click = clear · click = navigate / pick up the action. */
   const N = 8;
   const slots = () => { const s = M?.me?.prefs?.quickbar?.slots; return Array.from({ length: N }, (_, i) => s?.[i] || null); };
@@ -124,6 +129,7 @@
       case 'view': return { kind: 'view', id: p.id, label: p.t };
       case 'module': return { kind: 'module', id: p.id, label: p.t };
       case 'action': return { kind: 'action', id: `${p.m}.${p.a}`, label: p.l, icon: p.i };
+      case 'create': return { kind: 'create', id: p.e, label: p.t, icon: p.i };
       default: return null;
     }
   }
@@ -142,6 +148,11 @@
       const pay = { k: 'action', a, m, e: act.entity, l, ...(act.icon ? { i: act.icon } : {}) };
       return { icon: act.icon || '⚡', title: l, pay, go: () => grab(pay) };
     }
+    if (s.kind === 'create') {
+      const e = ENT(s.id); if (!e) return null;
+      const pay = JSON.parse(qCreate(s.id));
+      return { icon: e.icon || '+', title: pay.t, pay, go: () => newRow(s.id) };
+    }
     return null;
   }
   /** Slot → pipette payload (6b: Q over a filled slot picks its thing up, the slot keeps it); null = dimmed/empty. */
@@ -149,7 +160,7 @@
     if (!s || !r) return null;
     if (s.kind === 'record') { const [e, id] = String(s.id).split(':'); return { k: 'record', e, id: +id, t: r.title }; }
     if (s.kind === 'view' || s.kind === 'module') return { k: s.kind, id: s.id, t: r.title };
-    if (s.kind === 'action') return r.pay;
+    if (s.kind === 'action' || s.kind === 'create') return r.pay;
     return null;
   }
   function paint() {
@@ -159,7 +170,7 @@
       bar = h('div', { id: 'qbar', role: 'toolbar', 'aria-label': t('q.bar') });
       bar.addEventListener('click', e => {   // not armed (armed clicks never get here: the capture handler binds)
         const el = e.target.closest('.qslot'); const s = el && slots()[+el.dataset.slot]; const r = s && resolve(s);
-        if (r) { S.start = false; r.go(); }
+        if (r) { if (s.kind !== 'create') S.start = false; r.go(); }   // create opens the new record over the page you are on
       });
       bar.addEventListener('contextmenu', e => {
         const el = e.target.closest('.qslot'); if (!el) return;

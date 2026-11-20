@@ -151,6 +151,7 @@ const Q_ICONS: &[(&str, &str)] = &[
     ("file.svg", include_str!("../ui/q-icons/file.svg")),
     ("value.svg", include_str!("../ui/q-icons/value.svg")),
     ("action.svg", include_str!("../ui/q-icons/action.svg")),
+    ("create.svg", include_str!("../ui/q-icons/create.svg")),
     ("any.svg", include_str!("../ui/q-icons/any.svg")),
 ];
 /// The UI-element → wiki-key resolver (`wikiRef`), owned by the kernel; loaded before wiki.js.
