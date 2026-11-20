@@ -64,7 +64,7 @@ fn every_key_the_ui_asks_for_exists() {
     let key_re = Regex::new(r"\bt\('([A-Za-z0-9_.\-]+)'").unwrap();
     let mut hits = Vec::new();
     let mut asked = 0;
-    for file in ["app.js", "views.js"] {
+    for file in ["app.js", "views.js", "quickbar.js"] {
         for c in key_re.captures_iter(&read(file)) {
             asked += 1;
             if !de.contains_key(&c[1]) {

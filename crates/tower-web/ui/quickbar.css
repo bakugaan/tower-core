@@ -1,0 +1,29 @@
+/* Pipette ghost (ADR 0011 C2/C4) — the held thing, half-transparent at the pointer's bottom-left.
+   Positioned by quickbar.js with transform on pointermove; pointer-events: none so it never takes the click. */
+#qghost { position: fixed; left: 0; top: 0; z-index: 2000; pointer-events: none; opacity: .55;
+  display: flex; align-items: center; gap: 4px; will-change: transform; color: var(--ink); }
+#qghost .q-box { position: relative; width: 32px; height: 32px; display: grid; place-items: center;
+  background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius); }
+#qghost .q-ic { width: 22px; height: 22px; background-color: currentColor;
+  -webkit-mask: var(--q-icon) center / contain no-repeat; mask: var(--q-icon) center / contain no-repeat; }
+#qghost .q-emoji { position: absolute; right: -4px; bottom: -4px; font-size: 15px; line-height: 1; }
+#qghost .q-emoji.solo { position: static; font-size: 20px; }
+#qghost .q-thumb { width: 64px; height: 64px; object-fit: cover; border-radius: var(--radius);
+  border: 1px solid var(--line-strong); background: var(--surface); }
+#qghost .q-chip { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font: var(--fs-sm) var(--font); padding: 3px 8px; border-radius: 999px;
+  background: var(--surface); border: 1px solid var(--line-strong); }
+#qghost .q-chip.mono { font-family: var(--font-mono); }
+#qghost .q-val { border-color: var(--accent); }
+.q-ic-record { --q-icon: url(/q-icons/record.svg); }
+.q-ic-token { --q-icon: url(/q-icons/token.svg); }
+.q-ic-file { --q-icon: url(/q-icons/file.svg); }
+.q-ic-value { --q-icon: url(/q-icons/value.svg); }
+.q-ic-action { --q-icon: url(/q-icons/action.svg); }
+.q-ic-any { --q-icon: url(/q-icons/any.svg); }
+body.q-armed, body.q-armed * { cursor: crosshair !important; }
+.q-clip { position: fixed; left: -9999px; top: 0; opacity: 0; }
+/* desktop only: same query as quickbar.js (Q has no meaning without a keyboard) */
+@media (hover: none), (pointer: coarse), (max-width: 820px) {
+  #qghost { display: none !important; }
+}

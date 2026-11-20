@@ -56,6 +56,7 @@ const I18N = {
     'confirm.delete_msg_one': '1 Eintrag wirklich löschen? Das lässt sich rückgängig machen.',
     // toasts / errors
     'toast.saved': 'Gespeichert', 'toast.copied': 'Kopiert',
+    'q.copied': 'In der Pipette: {token}', 'q.clip_failed': 'Pipette: Zwischenablage nicht verfügbar',
     'err.login_failed': 'Name oder Passwort falsch.',
     // prefs labels (where shown)
     'pref.wiki_lang': 'Wiki-Sprache',
@@ -408,6 +409,7 @@ const I18N = {
     'confirm.delete_msg': 'Really delete {n} entries? This can be undone.',
     'confirm.delete_msg_one': 'Really delete 1 entry? This can be undone.',
     'toast.saved': 'Saved', 'toast.copied': 'Copied',
+    'q.copied': 'In the pipette: {token}', 'q.clip_failed': 'Pipette: clipboard not available',
     'err.login_failed': 'Wrong name or password.',
     'pref.wiki_lang': 'Wiki language',
     'scope.private': 'only for me', 'scope.shared': 'shared',

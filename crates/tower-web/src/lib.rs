@@ -135,6 +135,18 @@ const APP_JS: &str = include_str!("../ui/app.js");
 const APP_CSS: &str = include_str!("../ui/app.css");
 const VIEWS_JS: &str = include_str!("../ui/views.js");
 const WIKI_JS: &str = include_str!("../ui/wiki.js");
+/// Pipette (Q), cursor ghost, clipboard token (ADR 0011 C2/C4); its CSS is appended to `/app.css`.
+const QUICKBAR_JS: &str = include_str!("../ui/quickbar.js");
+const QUICKBAR_CSS: &str = include_str!("../ui/quickbar.css");
+/// Provisional payload-kind icons of the pipette ghost (monochrome, `currentColor`, used as CSS masks).
+const Q_ICONS: &[(&str, &str)] = &[
+    ("record.svg", include_str!("../ui/q-icons/record.svg")),
+    ("token.svg", include_str!("../ui/q-icons/token.svg")),
+    ("file.svg", include_str!("../ui/q-icons/file.svg")),
+    ("value.svg", include_str!("../ui/q-icons/value.svg")),
+    ("action.svg", include_str!("../ui/q-icons/action.svg")),
+    ("any.svg", include_str!("../ui/q-icons/any.svg")),
+];
 /// The UI-element → wiki-key resolver (`wikiRef`), owned by the kernel; loaded before wiki.js.
 const RESOLVE_JS: &str = include_str!("../../tower-core/ui/resolve.js");
 
@@ -159,7 +171,7 @@ fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
 
 async fn auth_mw(State(st): S, mut req: Request, next: Next) -> Response {
     let path = req.uri().path().to_string();
-    let public = matches!(path.as_str(), "/health" | "/login" | "/api/login" | "/app.css" | "/i18n.js" | "/app.js" | "/views.js" | "/resolve.js" | "/wiki.js" | "/manifest.webmanifest" | "/icon.svg" | "/apple-touch-icon.png");
+    let public = path.starts_with("/q-icons/") || matches!(path.as_str(), "/health" | "/login" | "/api/login" | "/app.css" | "/i18n.js" | "/app.js" | "/views.js" | "/resolve.js" | "/wiki.js" | "/quickbar.js" | "/manifest.webmanifest" | "/icon.svg" | "/apple-touch-icon.png");
     if public {
         return next.run(req).await;
     }
@@ -233,6 +245,14 @@ fn asset(body: &'static str, ctype: &'static str) -> Response {
     ([(header::CONTENT_TYPE, ctype), (header::CACHE_CONTROL, "no-cache")], body).into_response()
 }
 
+/// One provisional pipette icon (`/q-icons/<kind>.svg`); unknown names 404.
+async fn q_icon(Path(name): Path<String>) -> Response {
+    match Q_ICONS.iter().find(|(n, _)| *n == name) {
+        Some((_, svg)) => ([(header::CONTENT_TYPE, "image/svg+xml"), (header::CACHE_CONTROL, "max-age=86400")], *svg).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
 /// The app's text assets, filled from the [`AppSpec`] once at router build (leaked: they live as long as the process).
 struct Texts {
     css: &'static str,
@@ -250,7 +270,7 @@ fn texts(spec: &AppSpec) -> Texts {
     let page = |t: &str| leak(t.replace("{{APP}}", spec.app.name).replace("{{THEME}}", spec.theme_color).replace("{{LANG}}", spec.lang).replace("{{LAYOUT}}", spec.layout.as_str()));
     let (n, c) = (spec.app.name, spec.theme_color);
     Texts {
-        css: if spec.css.is_empty() { APP_CSS } else { leak(format!("{APP_CSS}\n{}", spec.css)) },
+        css: leak(format!("{APP_CSS}\n{QUICKBAR_CSS}\n{}", spec.css)),
         index: page(INDEX),
         login: page(LOGIN),
         manifest: leak(format!(
@@ -989,6 +1009,8 @@ pub fn router(st: Arc<AppState>, app_routes: Router<Arc<AppState>>) -> Router {
         .route("/views.js", get(|| async { asset(VIEWS_JS, "text/javascript; charset=utf-8") }))
         .route("/resolve.js", get(|| async { asset(RESOLVE_JS, "text/javascript; charset=utf-8") }))
         .route("/wiki.js", get(|| async { asset(WIKI_JS, "text/javascript; charset=utf-8") }))
+        .route("/quickbar.js", get(|| async { asset(QUICKBAR_JS, "text/javascript; charset=utf-8") }))
+        .route("/q-icons/{name}", get(q_icon))
         .route("/apple-touch-icon.png", get(move || async move { ([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "max-age=86400")], touch).into_response() }))
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))

@@ -159,11 +159,11 @@ function actionButtons(ek, scope, ctx) {
   }
   const btn = a => {
     const m = zw.modules[a.module];
-    if (m?.render?.[a.id]) { const w = m.render[a.id](ctx); if (w?.dataset) w.dataset.act = `${a.module}.${a.id}`; return w; }   // escape hatch: a bespoke widget
+    if (m?.render?.[a.id]) { const w = m.render[a.id](ctx); if (w?.dataset) { w.dataset.act = `${a.module}.${a.id}`; w.dataset.q ||= qAct(ek, a); } return w; }   // escape hatch: a bespoke widget
     const fn = m?.actions?.[a.id];
     if (!fn) return null;
     const label = (a.icon ? `${a.icon} ` : '') + a.label.replace('{n}', ctx.n ?? '');
-    return h('button', { class: scope === 'row' ? 'btn sm' : 'btn', title: a.title, 'data-act': `${a.module}.${a.id}`, onclick: ev => fn({ entity: ek, ids: ctx.ids, after: ctx.after, anchor: ev.currentTarget, action: a }) }, label);
+    return h('button', { class: scope === 'row' ? 'btn sm' : 'btn', title: a.title, 'data-act': `${a.module}.${a.id}`, 'data-q': qAct(ek, a), onclick: ev => fn({ entity: ek, ids: ctx.ids, after: ctx.after, anchor: ev.currentTarget, action: a }) }, label);
   };
   return plain.map(x => x.nodeType ? x : btn(x)).filter(Boolean);
 }
@@ -176,11 +176,11 @@ function actionsPop(anchor, ek, ctx, grouped) {
     p.append(h('div', { class: 'h' }, t('actions')));
     for (const a of grouped) {
       const m = zw.modules[a.module];
-      if (m?.render?.[a.id]) { const w = m.render[a.id](ctx); if (w?.dataset) w.dataset.act = `${a.module}.${a.id}`; p.append(w); continue; }
+      if (m?.render?.[a.id]) { const w = m.render[a.id](ctx); if (w?.dataset) { w.dataset.act = `${a.module}.${a.id}`; w.dataset.q ||= qAct(ek, a); } p.append(w); continue; }
       const fn = m?.actions?.[a.id];
       if (!fn) continue;
       const label = a.label.replace('{n}', ctx.n ?? '');   // icon is the leading column already — don't double it
-      const item = h('div', { class: 'colrow vlink', title: a.title, 'data-act': `${a.module}.${a.id}`, onclick: () => fn({ entity: ek, ids: ctx.ids, after: ctx.after, anchor: item, action: a }) },
+      const item = h('div', { class: 'colrow vlink', title: a.title, 'data-act': `${a.module}.${a.id}`, 'data-q': qAct(ek, a), onclick: () => fn({ entity: ek, ids: ctx.ids, after: ctx.after, anchor: item, action: a }) },
         h('span', { class: 'muted' }, a.icon || '·'), label);
       p.append(item);
     }
@@ -192,6 +192,13 @@ const FL = f => f.icon ? `${f.icon} ${f.label}` : f.label;
 const FLD = (ek, fk) => ENT(ek)?.fields.find(f => f.key === fk);
 const OPTS = (ek, fk) => { const f = FLD(ek, fk); const src = f?.options_from; return M.options[src ? src.join('.') : `${ek}.${fk}`] || []; };
 const NUMK = new Set(['number', 'money', 'auto_id']);
+/* Pipette payloads (ADR 0011, `platform/quickbar-contract.md`): grabbable elements carry `data-q` = this JSON; quickbar.js
+   reads it at Q-press time. QV = the field kinds whose cell is a grabbable value. */
+const QP = p => JSON.stringify(p);
+const QV = new Set(['select', 'status', 'text', 'number', 'money', 'date', 'checkbox', 'email', 'phone', 'url']);
+const qRec = (ek, id, title, cover) => QP({ k: 'record', e: ek, id, t: title || '', ...(cover ? { c: cover } : {}) });
+const qVal = (ek, f, v) => (QV.has(f.kind) && v != null && v !== '' ? QP({ k: 'value', e: ek, f: f.key, v }) : null);
+const qAct = (ek, a) => QP({ k: 'action', a: a.id, m: a.module, e: ek, l: a.label.replace('{n}', '').trim(), ...(a.icon ? { i: a.icon } : {}) });
 const TEXTK = new Set(['title', 'text', 'email', 'phone', 'url']);
 
 async function api(path, opt = {}) {
@@ -288,7 +295,7 @@ function renderVal(ek, f, v, compact = true) {
     case 'date': case 'created': case 'edited': return fmtDate(v);
     case 'select': case 'status': return chip(ek, f.key, v);
     case 'multi': return (Array.isArray(v) ? v : [v]).map(x => chip(ek, f.key, x));
-    case 'relation': return v.map(r => h('span', { class: 'chip rel', 'data-e': f.rel.target, 'data-id': r.id, 'data-href': addrOf(f.rel.target, r.id), 'data-title': r.t || '' }, r.t || '#' + r.id));
+    case 'relation': return v.map(r => h('span', { class: 'chip rel', 'data-e': f.rel.target, 'data-id': r.id, 'data-href': addrOf(f.rel.target, r.id), 'data-title': r.t || '', 'data-q': qRec(f.rel.target, r.id, r.t) }, r.t || '#' + r.id));
     case 'url': return h('a', { href: v, onclick: ev => { ev.preventDefault(); ev.stopPropagation(); openIn(v, 'window'); } }, v);
     case 'email': return h('a', { href: `mailto:${v}` }, v);
     case 'phone': return h('a', { href: `tel:${v}` }, v);
@@ -1159,15 +1166,16 @@ function renderTable(host, V = S) {
         V.collapsed.has(it.gk) ? '▸' : '▾', groupLabel(g.key, it.lvl === 1, V), h('span', { class: 'ga' }, aggs || `${g.count}`));
     }
     const r = it.r;
-    const el = h('div', { class: `r ${V.sel.has(r.id) ? 'sel' : ''} ${S.detail?.entity === ek && S.detail?.id === r.id ? 'act' : ''} ${r.col ? 'o-' + r.col + ' tint' : ''}`, style: `${wrap ? '' : `top:${idx * RH}px;`}width:${totalW}px`, 'data-id': r.id });
+    const el = h('div', { class: `r ${V.sel.has(r.id) ? 'sel' : ''} ${S.detail?.entity === ek && S.detail?.id === r.id ? 'act' : ''} ${r.col ? 'o-' + r.col + ' tint' : ''}`, style: `${wrap ? '' : `top:${idx * RH}px;`}width:${totalW}px`, 'data-id': r.id, 'data-q': qRec(ek, r.id, r.t, hasThumb ? valOf(r, 'cover', V) : null) });
     el.append(V.ro ? h('div', { class: 'c ck frozen', style: 'left:0' }) : h('div', { class: 'c ck frozen', style: 'left:0', onclick: ev => { if (ev.target === ev.currentTarget) toggleSel(r.id, ev.shiftKey); } }, h('input', { type: 'checkbox', class: 'check', checked: V.sel.has(r.id), onclick: ev => { ev.stopPropagation(); toggleSel(r.id, ev.shiftKey); } })));
-    if (hasThumb) { const tv = valOf(r, 'cover', V); el.append(h('div', { class: 'c th frozen', 'data-f': 'cover', style: `left:34px;width:${TH_W}px` }, tv ? h('img', { src: thumb(tv), loading: 'lazy', alt: '', title: t('table.image_view'), onclick: ev => { ev.stopPropagation(); thumbLightbox(ek, r.id, tv); } }) : null)); }
+    if (hasThumb) { const tv = valOf(r, 'cover', V); el.append(h('div', { class: 'c th frozen', 'data-f': 'cover', 'data-q': tv ? QP({ k: 'file', e: ek, id: r.id, name: tv }) : null, style: `left:34px;width:${TH_W}px` }, tv ? h('img', { src: thumb(tv), loading: 'lazy', alt: '', title: t('table.image_view'), onclick: ev => { ev.stopPropagation(); thumbLightbox(ek, r.id, tv); } }) : null)); }
     cols.forEach((f, i) => {
       const v = valOf(r, f.key, V);
       const isTitle = f.key === e.title_field;
       const opens = isTitle || f.kind === 'auto_id';   // AD-/OR- number opens the page too
       const cls = `c ${NUMK.has(f.kind) ? 'num' : ''} ${i < frozenN ? 'frozen' : ''} ${isTitle ? 'title' : ''} ${opens && !isTitle ? 'open' : ''} ${f.editable && !isTitle ? 'ed' : ''} ${wrapCol(f) ? 'w' : ''}`;
-      const c = h('div', { class: cls, 'data-f': f.key, 'data-href': opens ? addrOf(ek, r.id) : null, style: `width:${width(f, V)}px;${i < frozenN ? `left:${lefts[i]}px` : ''}` });
+      const q = isTitle ? null : f.kind === 'auto_id' && v != null ? QP({ k: 'token', t: `${f.prefix || ''}${v}` }) : qVal(ek, f, v);
+      const c = h('div', { class: cls, 'data-f': f.key, 'data-href': opens ? addrOf(ek, r.id) : null, 'data-q': q, style: `width:${width(f, V)}px;${i < frozenN ? `left:${lefts[i]}px` : ''}` });
       if (FLASH.size && flashed(ek, r.id, f.key)) c.classList.add('zw-flash');
       const node = isTitle ? (v || r.t || h('span', { class: 'muted' }, t('table.no_title'))) : renderVal(ek, f, v);
       if (node != null) c.append(...[node].flat());
@@ -1227,7 +1235,7 @@ function setW(f, w) {
 /** Card preview: legacy views (no `preview` key) show the cover when the entity has one. */
 function previewMode(ek, V = S) { const p = V.cfg.preview; return ['none', 'cover', 'content'].includes(p) ? p : (V.cfg.cover || FLD(ek, 'cover')) ? 'cover' : 'none'; }
 function cardEl(ek, r, cols, opts = {}, V = S) {
-  const c = h('div', { class: `card ${V.sel.has(r.id) ? 'sel' : ''} ${r.col ? 'o-' + r.col + ' tint' : ''}`, 'data-id': r.id, 'data-href': addrOf(ek, r.id), 'data-title': r.t || '', draggable: opts.drag ? 'true' : null, onclick: ev => { if (ev.target.closest('.ck,.chip.rel')) return; openDetail(ek, r.id); } });
+  const c = h('div', { class: `card ${V.sel.has(r.id) ? 'sel' : ''} ${r.col ? 'o-' + r.col + ' tint' : ''}`, 'data-id': r.id, 'data-href': addrOf(ek, r.id), 'data-title': r.t || '', 'data-q': qRec(ek, r.id, r.t, colIdx('cover', V) >= 0 ? valOf(r, 'cover', V) : null), draggable: opts.drag ? 'true' : null, onclick: ev => { if (ev.target.closest('.ck,.chip.rel')) return; openDetail(ek, r.id); } });
   if (!V.ro) c.append(h('input', { type: 'checkbox', class: 'check ck', checked: V.sel.has(r.id), onclick: ev => { ev.stopPropagation(); toggleSel(r.id, ev.shiftKey); } }));
   const pm = previewMode(ek, V); const w = V.cfg.card_size === 'large' ? 640 : 160 * 2;
   if (pm === 'cover') { const cov = valOf(r, V.cfg.cover || 'cover', V); c.append(h('div', { class: `cov ${V.cfg.fit_image !== false ? 'fit' : ''}` }, cov ? h('img', { src: thumb(cov, w), loading: 'lazy', alt: '' }) : ENT(ek).icon)); }
@@ -1311,7 +1319,7 @@ function renderList(host, V = S) {
     for (const r of rows) {
       const cov = valOf(r, 'cover', V);
       const pv = h('div', { class: 'pv' }); cols.forEach(f => { if (f.key === ENT(V.entity).title_field) return; const n = renderVal(V.entity, f, valOf(r, f.key, V)); if (n != null) pv.append(...[n].flat()); });
-      sc.append(h('div', { class: `li ${r.col ? 'o-' + r.col + ' tint' : ''}`, 'data-id': r.id, 'data-href': addrOf(V.entity, r.id), 'data-title': r.t || '', onclick: () => openDetail(V.entity, r.id) }, colIdx('cover', V) >= 0 ? (cov ? h('img', { src: thumb(cov), loading: 'lazy', alt: '' }) : h('div', { class: 'ph' })) : null, h('div', { class: 'tt' }, r.t || t('table.no_title')), pv));
+      sc.append(h('div', { class: `li ${r.col ? 'o-' + r.col + ' tint' : ''}`, 'data-id': r.id, 'data-href': addrOf(V.entity, r.id), 'data-title': r.t || '', 'data-q': qRec(V.entity, r.id, r.t, cov), onclick: () => openDetail(V.entity, r.id) }, colIdx('cover', V) >= 0 ? (cov ? h('img', { src: thumb(cov), loading: 'lazy', alt: '' }) : h('div', { class: 'ph' })) : null, h('div', { class: 'tt' }, r.t || t('table.no_title')), pv));
     }
   }, rerender, V);
   host.append(sc);
@@ -1866,7 +1874,7 @@ async function openDetailPanel(ek, id, refresh = false, opt = {}) {
   const setMode = m => { box.dataset.mode = m; $('#peekbg').classList.toggle('open', m === 'center'); openDetail(ek, id, true); };
   const row = { id, v: d.version };
   const modes = [['side', '◨', t('detail.mode_side')], ['center', '◻', t('detail.mode_center')], ['full', '⛶', t('detail.mode_full')]];
-  const head = h('div', { class: 'dh' },
+  const head = h('div', { class: 'dh', 'data-q': qRec(ek, id, d.title, d.images?.[0]?.name) },
     S.recWin ? null : h('button', { class: 'btn', title: t('detail.close'), onclick: leaveDetail }, mode === 'full' ? t('detail.back') : '✕'),   // record window: the OS title bar closes it
     h('span', { class: 'muted' }, `${e.icon} ${e.singular}`),
     crumbsRec(trail),   // ADR 0015: the walked record chain, after the kind label
@@ -1878,7 +1886,7 @@ async function openDetailPanel(ek, id, refresh = false, opt = {}) {
     h('button', { class: 'btn sm', title: t('ctx.copy_link'), onclick: () => { navigator.clipboard?.writeText(`${location.origin}/#e=${S.entity}&re=${ek}&row=${id}`); toast(t('toast.copied_link')); } }, '🔗'),
     d.deleted_at ? h('button', { class: 'btn sm', onclick: async () => { const r = await api(`/api/trash/${ek}`, { body: { ids: [id], restore: true } }).catch(fail); if (r) { pushUndo(r.batch, t('row.restored')); openDetail(ek, id, true); load(true); } } }, t('sel.restore'))
       : h('button', { class: 'btn sm danger', onclick: async () => { if (!await ask(t('sel.to_trash_q'), t('sel.to_trash'))) return; const r = await api(`/api/trash/${ek}`, { body: { ids: [id] } }).catch(fail); if (r) { if (S.recWin) { pushUndo(r.batch, t('row.deleted')); closeRecWin(t('row.trashed')); return; } pushUndo(r.batch, t('row.deleted')); closeDetail(); load(true); } } }, t('delete')));
-  const body = h('div', { class: 'db' });
+  const body = h('div', { class: 'db', 'data-q': qRec(ek, id, d.title, d.images?.[0]?.name) });
   // title
   const tf = FLD(ek, e.title_field);
   const title = h('h2', { contenteditable: tf?.editable ? 'true' : 'false' }, d.title || t('table.no_title'));
@@ -1892,7 +1900,7 @@ async function openDetailPanel(ek, id, refresh = false, opt = {}) {
   if (e.has_images) {
     const imgs = h('div', { class: 'imgs', 'data-f': 'cover' });
     const list = d.images || [];
-    (list).forEach((im, i) => imgs.append(h('div', { class: 'im', ...imgReorderProps(ek, id, d, list, i, imgDragProps(im)) },
+    (list).forEach((im, i) => imgs.append(h('div', { class: 'im', 'data-q': QP({ k: 'file', e: ek, id, name: im.name }), ...imgReorderProps(ek, id, d, list, i, imgDragProps(im)) },
       h('img', { src: thumb(im.name, 640), loading: 'lazy', alt: im.alt || '', draggable: 'false', onclick: () => lightbox(d.images, i, { entity: ek, id, deleted: !!d.deleted_at }) }),
       h('div', { class: 'ia' },
         i > 0 ? h('button', { class: 'btn sm', title: t('img.set_cover'), onclick: () => api(`/api/images/${im.id}`, { body: { op: 'first', entity: ek } }).then(r => { pushUndo(r.batch, t('img.cover_set')); openDetail(ek, id, true); load(true); }).catch(fail) }, '★') : null,
@@ -1918,7 +1926,7 @@ async function openDetailPanel(ek, id, refresh = false, opt = {}) {
     const node = renderVal(ek, f, v, false);
     // a filled relation row (key + value) is tinted in the target database's tone, so links stand out in the list
     const relRow = f.kind === 'relation' && node != null ? f.rel.target : null;
-    const pv = h('div', { class: `pv ${f.editable && !d.deleted_at ? 'ed' : ''} ${node == null ? 'empty' : ''} ${relRow ? 'relrow' : ''}`, 'data-f': f.key, 'data-re': relRow });
+    const pv = h('div', { class: `pv ${f.editable && !d.deleted_at ? 'ed' : ''} ${node == null ? 'empty' : ''} ${relRow ? 'relrow' : ''}`, 'data-f': f.key, 'data-re': relRow, 'data-q': qVal(ek, f, v) });
     if (node != null) pv.append(...[node].flat());
     const ct = node != null && copyText(f, v); if (ct) pv.append(copyBtn(ct));
     // a filled relation is all chips (click = open the linked record) — this pencil opens its editor (change / remove)
