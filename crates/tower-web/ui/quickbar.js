@@ -11,7 +11,7 @@
 (() => {
   const MOBILE = '(hover: none), (pointer: coarse), (max-width: 820px)';
   const mq = window.matchMedia ? window.matchMedia(MOBILE) : { matches: false };
-  const DX = 14, DY = 18;   // ghost offset from the pointer hotspot: its right edge DX px left, its top DY px below
+  const DX = 6, DY = 10;   // ghost offset from the pointer hotspot: its right edge DX px left, its top DY px below (tuned at gate 5)
   const ICONS = new Set(['record', 'token', 'file', 'value', 'action']);
   let px = -1, py = -1, raf = 0, ghost = null;
 
@@ -33,6 +33,7 @@
       case 'token': return String(p.t);
       case 'value': return String(p.v);
       case 'action': return p.l || p.a;
+      case 'view': case 'module': return p.t || String(p.id);
       default: return '';
     }
   }
@@ -104,8 +105,81 @@
     return !!document.querySelector('.ask-bg, .lightbox, .lab-overlay, #qs.open');
   }
 
-  /** Drop resolver: the verb for (held payload × click target). C3 fills this; until then no target exists. */
-  const dropFor = () => null;
+  /* ── quickbar strip (C1): 8 slots bottom-right, user_prefs "quickbar" = {slots: [slot|null × 8]} ──────────
+     slot = {kind: view|record|module|action, id, label?, icon?}; record id = "<entity>:<id>", action id = "<module>.<action>".
+     Q + click a slot = bind (replace) · right-click = clear · click = navigate / pick up the action. */
+  const N = 8;
+  const slots = () => { const s = M?.me?.prefs?.quickbar?.slots; return Array.from({ length: N }, (_, i) => s?.[i] || null); };
+  async function saveBar(a) {
+    const body = a.some(Boolean) ? { slots: a } : null;
+    ((M.me ||= {}).prefs ||= {}).quickbar = body || undefined;
+    paint();
+    await api('/api/prefs/quickbar', { method: 'PUT', body }).catch(fail);
+  }
+  /** Held payload → slot, or null when it is no navigation target / named action (values, files, tokens). */
+  function slotOf(p) {
+    switch (p.k) {
+      case 'record': return { kind: 'record', id: `${p.e}:${p.id}`, label: p.t || undefined };
+      case 'view': return { kind: 'view', id: p.id, label: p.t };
+      case 'module': return { kind: 'module', id: p.id, label: p.t };
+      case 'action': return { kind: 'action', id: `${p.m}.${p.a}`, label: p.l, icon: p.i };
+      default: return null;
+    }
+  }
+  /** Slot → {icon, title, go} for this viewer, or null (deleted / not visible → rendered dimmed). */
+  function resolve(s) {
+    if (s.kind === 'view' || s.kind === 'record') { const r = slotTarget(s); return r && { icon: r.icon, title: r.title, go: r.go }; }
+    if (s.kind === 'module') {
+      const e = ENT(s.id); if (e) return { icon: e.icon, title: e.label, go: () => { S.review = false; selectEntity(s.id); } };
+      const pg = zw.pages[s.id]; return pg ? { icon: pg.icon || '▤', title: pg.title, go: () => pg.show() } : null;
+    }
+    if (s.kind === 'action') {
+      const [m, a] = String(s.id).split('.');
+      const act = (M.actions || []).find(x => x.module === m && x.id === a && !x.hidden);
+      if (!act) return null;
+      const l = act.label.replace('{n}', '').trim();
+      return { icon: act.icon || '⚡', title: l, go: () => grab({ k: 'action', a, m, e: act.entity, l, ...(act.icon ? { i: act.icon } : {}) }) };
+    }
+    return null;
+  }
+  function paint() {
+    if (!M || S.recWin) return;
+    let bar = document.getElementById('qbar');
+    if (!bar) {
+      bar = h('div', { id: 'qbar', role: 'toolbar', 'aria-label': t('q.bar') });
+      bar.addEventListener('click', e => {   // not armed (armed clicks never get here: the capture handler binds)
+        const el = e.target.closest('.qslot'); const s = el && slots()[+el.dataset.slot]; const r = s && resolve(s);
+        if (r) { S.start = false; r.go(); }
+      });
+      bar.addEventListener('contextmenu', e => {
+        const el = e.target.closest('.qslot'); if (!el) return;
+        e.preventDefault();
+        const a = slots(); const i = +el.dataset.slot; if (!a[i]) return;
+        a[i] = null; saveBar(a); toast(t('q.slot_cleared', { n: i + 1 }));
+      });
+      document.body.append(bar);
+    }
+    bar.replaceChildren(...slots().map((s, i) => {
+      const r = s && resolve(s);
+      return h('div', { class: `qslot ${s ? (r ? 'full' : 'dim') : 'empty'}`, 'data-slot': i,
+        title: s ? (r ? r.title : t('q.slot_gone', { label: s.label || s.id })) : t('q.slot_empty') },
+        h('span', { class: 'qn' }, i + 1), s ? h('span', { class: 'qi' }, r?.icon || s.icon || '·') : null);
+    }));
+  }
+  function bind(i, p) {
+    const s = slotOf(p);
+    clear();
+    if (!s) { toast(t('q.not_bindable'), 'warn'); return; }
+    const a = slots(); a[i] = s; saveBar(a);
+    toast(t('q.slot_bound', { n: i + 1, label: s.label || s.id }));
+  }
+
+  /** Drop resolver: the verb for (held payload × click target). Quickbar slot = bind; C3 adds the data drops. */
+  function dropFor(p, target) {
+    const el = target.closest?.('#qbar .qslot');
+    if (el) return () => bind(+el.dataset.slot, p);
+    return null;
+  }
 
   document.addEventListener('pointermove', e => {
     px = e.clientX; py = e.clientY;
@@ -138,5 +212,5 @@
   // a mobile switch (window narrowed below the breakpoint) drops whatever is held
   mq.addEventListener?.('change', () => { if (mq.matches) clear(); });
 
-  zw.q = { grab, clear, token, held: () => S.q };
+  zw.q = { grab, clear, token, held: () => S.q, paint };
 })();

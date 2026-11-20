@@ -57,6 +57,8 @@ const I18N = {
     // toasts / errors
     'toast.saved': 'Gespeichert', 'toast.copied': 'Kopiert',
     'q.copied': 'In der Pipette: {token}', 'q.clip_failed': 'Pipette: Zwischenablage nicht verfügbar',
+    'q.bar': 'Schnellleiste', 'q.slot_empty': 'Leer — Q auf etwas, dann hier klicken', 'q.slot_gone': '{label} — nicht mehr sichtbar (Rechtsklick leert)',
+    'q.slot_bound': 'Platz {n}: {label}', 'q.slot_cleared': 'Platz {n} geleert', 'q.not_bindable': 'Nur Datensätze, Ansichten, Seiten und Aktionen passen in die Schnellleiste',
     'err.login_failed': 'Name oder Passwort falsch.',
     // prefs labels (where shown)
     'pref.wiki_lang': 'Wiki-Sprache',
@@ -410,6 +412,8 @@ const I18N = {
     'confirm.delete_msg_one': 'Really delete 1 entry? This can be undone.',
     'toast.saved': 'Saved', 'toast.copied': 'Copied',
     'q.copied': 'In the pipette: {token}', 'q.clip_failed': 'Pipette: clipboard not available',
+    'q.bar': 'Quickbar', 'q.slot_empty': 'Empty — Q on something, then click here', 'q.slot_gone': '{label} — no longer visible (right-click clears)',
+    'q.slot_bound': 'Slot {n}: {label}', 'q.slot_cleared': 'Slot {n} cleared', 'q.not_bindable': 'Only records, views, pages and actions fit in the quickbar',
     'err.login_failed': 'Wrong name or password.',
     'pref.wiki_lang': 'Wiki language',
     'scope.private': 'only for me', 'scope.shared': 'shared',

@@ -9,7 +9,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Map, Value};
 
 /// Keys a client may write (v1: the Start page; `worktabs` = the open work tabs, ADR 0012). Unknown keys are refused so the table stays a closed list.
-pub const KEYS: &[&str] = &["dashboard", "worktabs", "sidebar", "wiki_depth", "wiki_lang"];
+pub const KEYS: &[&str] = &["dashboard", "worktabs", "sidebar", "wiki_depth", "wiki_lang", "quickbar"];
 /// Upper bound of one value (bytes of JSON) — a layout, not a document store.
 const MAX_LEN: usize = 64 * 1024;
 
@@ -73,6 +73,11 @@ mod tests {
         set(&c, "philip", "sidebar", &d).unwrap(); // ADR 0010 part 4: sidebar pins
         assert_eq!(all(&c, "philip").unwrap(), json!({"dashboard": d, "sidebar": d}));
         set(&c, "philip", "sidebar", &Value::Null).unwrap();
+        // ADR 0011 C1: the 1×8 quickbar strip is a pref like the others
+        let q = json!({"slots": [{"kind": "record", "id": "x:1"}, null, null, null, null, null, null, null]});
+        set(&c, "philip", "quickbar", &q).unwrap();
+        assert_eq!(all(&c, "philip").unwrap()["quickbar"], q);
+        set(&c, "philip", "quickbar", &Value::Null).unwrap();
         assert!(set(&c, "philip", "nope", &d).is_err());
         assert!(set(&c, "ghost", "dashboard", &d).is_err());
         set(&c, "philip", "dashboard", &Value::Null).unwrap();

@@ -681,6 +681,7 @@ async function boot() {
   if (/&wt=new$/.test(bootHash) && /(^#|&)row=\d+/.test(bootHash)) { S.recWin = { shown: false }; document.body.classList.add('record-window'); }
   wtInit();
   if (!S.recWin) renderSide();
+  if (!S.recWin) zw.q?.paint();   // quickbar strip (ADR 0011 C1)
   const v = new URLSearchParams(location.hash.slice(1));
   if (v.get('e') && ENT(v.get('e'))) S.entity = v.get('e');
   const pg = pageOf(location.hash);
@@ -739,8 +740,8 @@ function renderSide() {
   const close = () => $('#side').classList.remove('open');
   const nav = k => {
     const pg = !ENT(k) && zw.pages[k];
-    if (pg) return h('div', { class: `nav ${S.review && S.page === k && !S.start && !S.hist && !S.doc ? 'on' : ''}`, 'data-href': `#${k}`, 'data-title': pg.title, onclick: () => { pg.show(); close(); } }, h('span', {}, pg.icon || ''), pg.title);
-    const e = ENT(k); return h('div', { class: `nav ${S.entity === k && !S.review ? 'on' : ''}`, 'data-href': `#e=${k}`, 'data-title': e.label, onclick: () => { S.review = false; selectEntity(k); close(); } }, h('span', {}, e.icon), e.label);
+    if (pg) return h('div', { class: `nav ${S.review && S.page === k && !S.start && !S.hist && !S.doc ? 'on' : ''}`, 'data-href': `#${k}`, 'data-title': pg.title, 'data-q': qPay({ k: 'module', id: k, t: pg.title }), onclick: () => { pg.show(); close(); } }, h('span', {}, pg.icon || ''), pg.title);
+    const e = ENT(k); return h('div', { class: `nav ${S.entity === k && !S.review ? 'on' : ''}`, 'data-href': `#e=${k}`, 'data-title': e.label, 'data-q': qPay({ k: 'module', id: k, t: e.label }), onclick: () => { S.review = false; selectEntity(k); close(); } }, h('span', {}, e.icon), e.label);
   };
   main.forEach(k => side.append(nav(k)));
   side.append(h('div', { class: 'sep' }));
@@ -795,7 +796,7 @@ function renderTabs() {
   $('#gear').hidden = false;
   const tabs = $('#tabs'); tabs.innerHTML = '';
   for (const v of viewsOf(S.entity)) {
-    const t = h('div', { class: `tab ${v.id === S.viewId ? 'on' : ''} ${v.owner ? 'priv' : ''}`, 'data-id': v.id, 'data-href': `#e=${S.entity}&v=${v.id}`, 'data-title': `${ENT(S.entity).label} · ${v.name}`, draggable: 'true', title: (v.note || v.name) + (v.owner ? ' · ' + window.t('view.only_mine') : ''), onclick: () => selectEntity(S.entity, v.id), ondblclick: () => editView(v), oncontextmenu: e => { e.preventDefault(); editView(v); } },
+    const t = h('div', { class: `tab ${v.id === S.viewId ? 'on' : ''} ${v.owner ? 'priv' : ''}`, 'data-id': v.id, 'data-href': `#e=${S.entity}&v=${v.id}`, 'data-title': `${ENT(S.entity).label} · ${v.name}`, 'data-q': qPay({ k: 'view', id: v.id, t: v.name }), draggable: 'true', title: (v.note || v.name) + (v.owner ? ' · ' + window.t('view.only_mine') : ''), onclick: () => selectEntity(S.entity, v.id), ondblclick: () => editView(v), oncontextmenu: e => { e.preventDefault(); editView(v); } },
       h('span', { class: 'ty' }, VICON[v.type] || '▦'), h('span', { class: 'nm' }, v.name), scopeTag(v));
     // drag a tab onto another to move it there (index in a JS variable — WebKitGTK ignores custom dataTransfer types)
     labelDrag(t, () => { dragView = v.id; });
@@ -2690,7 +2691,7 @@ function sse() {
   let pending = null;
   es.onmessage = m => {
     let ev; try { ev = JSON.parse(m.data); } catch { return; }
-    if (ev.kind === 'views') { api('/api/meta').then(m2 => { M.views = m2.views; M.options = m2.options; M.me = m2.me; if (S.recWin) return; if (S.start) showStart(); if (!S.review) { if (S.viewId != null && !curView()) { selectEntity(S.entity); return; } renderTabs(); if (vsOpen?.() && vsPage === 'views') drawVS(vsOpen()); openPop?._redraw?.(); } if (ev.options && ev.actor !== M.user && !S.review && !openEditor) load(true); }); return; }
+    if (ev.kind === 'views') { api('/api/meta').then(m2 => { M.views = m2.views; M.options = m2.options; M.me = m2.me; if (S.recWin) return; zw.q?.paint(); if (S.start) showStart(); if (!S.review) { if (S.viewId != null && !curView()) { selectEntity(S.entity); return; } renderTabs(); if (vsOpen?.() && vsPage === 'views') drawVS(vsOpen()); openPop?._redraw?.(); } if (ev.options && ev.actor !== M.user && !S.review && !openEditor) load(true); }); return; }
     if (ev.kind !== 'rows') return;
     (ev.ids || []).forEach(id => XR.cache.delete(`${ev.entity}:${id}`));
     if (ev.entity === S.entity && !S.review && !S.recWin && !openEditor) { clearTimeout(pending); pending = setTimeout(() => load(true), 150); }
