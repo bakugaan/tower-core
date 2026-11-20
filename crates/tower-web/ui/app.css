@@ -726,3 +726,7 @@ body[data-layout="header"] #detail[data-mode="full"] { left: 0; }
   body[data-layout="header"] #side .nav .n, body[data-layout="header"] #side .brand .ver { display: none; }
   body[data-layout="header"] #side .brand { font-size: var(--fs-xl); padding-right: 8px; }
 }
+@media (max-width: 820px) {
+  /* narrow: the bar scrolls sideways, the ☰ menu stays pinned at the right edge */
+  body[data-layout="header"] #side .hmenu { position: sticky; right: 0; background: var(--bg); box-shadow: -8px 0 8px var(--bg); }
+}
