@@ -193,12 +193,12 @@ const FLD = (ek, fk) => ENT(ek)?.fields.find(f => f.key === fk);
 const OPTS = (ek, fk) => { const f = FLD(ek, fk); const src = f?.options_from; return M.options[src ? src.join('.') : `${ek}.${fk}`] || []; };
 const NUMK = new Set(['number', 'money', 'auto_id']);
 /* Pipette payloads (ADR 0011, `platform/quickbar-contract.md`): grabbable elements carry `data-q` = this JSON; quickbar.js
-   reads it at Q-press time. QV = the field kinds whose cell is a grabbable value. */
-const QP = p => JSON.stringify(p);
-const QV = new Set(['select', 'status', 'text', 'number', 'money', 'date', 'checkbox', 'email', 'phone', 'url']);
-const qRec = (ek, id, title, cover) => QP({ k: 'record', e: ek, id, t: title || '', ...(cover ? { c: cover } : {}) });
-const qVal = (ek, f, v) => (QV.has(f.kind) && v != null && v !== '' ? QP({ k: 'value', e: ek, f: f.key, v }) : null);
-const qAct = (ek, a) => QP({ k: 'action', a: a.id, m: a.module, e: ek, l: a.label.replace('{n}', '').trim(), ...(a.icon ? { i: a.icon } : {}) });
+   reads it at Q-press time. Q_VALK = the field kinds whose cell is a grabbable value. */
+const qPay = p => JSON.stringify(p);
+const Q_VALK = new Set(['select', 'status', 'text', 'number', 'money', 'date', 'checkbox', 'email', 'phone', 'url']);
+const qRec = (ek, id, title, cover) => qPay({ k: 'record', e: ek, id, t: title || '', ...(cover ? { c: cover } : {}) });
+const qVal = (ek, f, v) => (Q_VALK.has(f.kind) && v != null && v !== '' ? qPay({ k: 'value', e: ek, f: f.key, v }) : null);
+const qAct = (ek, a) => qPay({ k: 'action', a: a.id, m: a.module, e: ek, l: a.label.replace('{n}', '').trim(), ...(a.icon ? { i: a.icon } : {}) });
 const TEXTK = new Set(['title', 'text', 'email', 'phone', 'url']);
 
 async function api(path, opt = {}) {
@@ -1168,13 +1168,13 @@ function renderTable(host, V = S) {
     const r = it.r;
     const el = h('div', { class: `r ${V.sel.has(r.id) ? 'sel' : ''} ${S.detail?.entity === ek && S.detail?.id === r.id ? 'act' : ''} ${r.col ? 'o-' + r.col + ' tint' : ''}`, style: `${wrap ? '' : `top:${idx * RH}px;`}width:${totalW}px`, 'data-id': r.id, 'data-q': qRec(ek, r.id, r.t, hasThumb ? valOf(r, 'cover', V) : null) });
     el.append(V.ro ? h('div', { class: 'c ck frozen', style: 'left:0' }) : h('div', { class: 'c ck frozen', style: 'left:0', onclick: ev => { if (ev.target === ev.currentTarget) toggleSel(r.id, ev.shiftKey); } }, h('input', { type: 'checkbox', class: 'check', checked: V.sel.has(r.id), onclick: ev => { ev.stopPropagation(); toggleSel(r.id, ev.shiftKey); } })));
-    if (hasThumb) { const tv = valOf(r, 'cover', V); el.append(h('div', { class: 'c th frozen', 'data-f': 'cover', 'data-q': tv ? QP({ k: 'file', e: ek, id: r.id, name: tv }) : null, style: `left:34px;width:${TH_W}px` }, tv ? h('img', { src: thumb(tv), loading: 'lazy', alt: '', title: t('table.image_view'), onclick: ev => { ev.stopPropagation(); thumbLightbox(ek, r.id, tv); } }) : null)); }
+    if (hasThumb) { const tv = valOf(r, 'cover', V); el.append(h('div', { class: 'c th frozen', 'data-f': 'cover', 'data-q': tv ? qPay({ k: 'file', e: ek, id: r.id, name: tv }) : null, style: `left:34px;width:${TH_W}px` }, tv ? h('img', { src: thumb(tv), loading: 'lazy', alt: '', title: t('table.image_view'), onclick: ev => { ev.stopPropagation(); thumbLightbox(ek, r.id, tv); } }) : null)); }
     cols.forEach((f, i) => {
       const v = valOf(r, f.key, V);
       const isTitle = f.key === e.title_field;
       const opens = isTitle || f.kind === 'auto_id';   // AD-/OR- number opens the page too
       const cls = `c ${NUMK.has(f.kind) ? 'num' : ''} ${i < frozenN ? 'frozen' : ''} ${isTitle ? 'title' : ''} ${opens && !isTitle ? 'open' : ''} ${f.editable && !isTitle ? 'ed' : ''} ${wrapCol(f) ? 'w' : ''}`;
-      const q = isTitle ? null : f.kind === 'auto_id' && v != null ? QP({ k: 'token', t: `${f.prefix || ''}${v}` }) : qVal(ek, f, v);
+      const q = isTitle ? null : f.kind === 'auto_id' && v != null ? qPay({ k: 'token', t: `${f.prefix || ''}${v}` }) : qVal(ek, f, v);
       const c = h('div', { class: cls, 'data-f': f.key, 'data-href': opens ? addrOf(ek, r.id) : null, 'data-q': q, style: `width:${width(f, V)}px;${i < frozenN ? `left:${lefts[i]}px` : ''}` });
       if (FLASH.size && flashed(ek, r.id, f.key)) c.classList.add('zw-flash');
       const node = isTitle ? (v || r.t || h('span', { class: 'muted' }, t('table.no_title'))) : renderVal(ek, f, v);
@@ -1900,7 +1900,7 @@ async function openDetailPanel(ek, id, refresh = false, opt = {}) {
   if (e.has_images) {
     const imgs = h('div', { class: 'imgs', 'data-f': 'cover' });
     const list = d.images || [];
-    (list).forEach((im, i) => imgs.append(h('div', { class: 'im', 'data-q': QP({ k: 'file', e: ek, id, name: im.name }), ...imgReorderProps(ek, id, d, list, i, imgDragProps(im)) },
+    (list).forEach((im, i) => imgs.append(h('div', { class: 'im', 'data-q': qPay({ k: 'file', e: ek, id, name: im.name }), ...imgReorderProps(ek, id, d, list, i, imgDragProps(im)) },
       h('img', { src: thumb(im.name, 640), loading: 'lazy', alt: im.alt || '', draggable: 'false', onclick: () => lightbox(d.images, i, { entity: ek, id, deleted: !!d.deleted_at }) }),
       h('div', { class: 'ia' },
         i > 0 ? h('button', { class: 'btn sm', title: t('img.set_cover'), onclick: () => api(`/api/images/${im.id}`, { body: { op: 'first', entity: ek } }).then(r => { pushUndo(r.batch, t('img.cover_set')); openDetail(ek, id, true); load(true); }).catch(fail) }, '★') : null,
