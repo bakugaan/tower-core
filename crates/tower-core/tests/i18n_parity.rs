@@ -75,3 +75,22 @@ fn every_key_the_ui_asks_for_exists() {
     assert!(asked > 100, "found only {asked} t('…') calls — wrong file?",);
     assert!(hits.is_empty(), "unknown i18n keys:\n{}", hits.join("\n"));
 }
+
+/// The CSP is `script-src 'self'`: an inline `<script>` in a served page is silently blocked by the browser
+/// (v0.3.0 shipped `<script>window.LANG=…</script>` → `t()` hit the TDZ of `S` and the app never booted).
+#[test]
+fn pages_have_no_inline_script() {
+    let re = Regex::new(r"<script(\s[^>]*)?>").unwrap();
+    for f in ["index.html", "login.html"] {
+        for m in re.find_iter(&read(f)) {
+            assert!(m.as_str().contains("src="), "{f}: inline script {:?} is blocked by the CSP", m.as_str());
+        }
+    }
+}
+
+/// `t()` runs at app.js load (before `let S` is evaluated): a bare `typeof S` there throws in the TDZ.
+#[test]
+fn t_survives_the_tdz_of_s() {
+    let s = read("i18n.js");
+    assert!(!s.contains("typeof S"), "i18n.js: `typeof S` throws while app.js's `let S` is in its TDZ — use try/catch");
+}

@@ -699,9 +699,13 @@ const I18N = {
 
 const T_MISSING = new Set();
 
-/// t(key, vars?) -> table string for S.lang (pre-bootstrap: LANG), {name} interpolated from vars.
+/// t(key, vars?) -> table string for S.lang (pre-bootstrap: <html lang>), {name} interpolated from vars.
 function t(key, vars) {
-  const lang = (typeof S !== 'undefined' && S.lang) || (typeof LANG !== 'undefined' ? LANG : 'de');
+  // `S` is app.js's `let`: before its declaration line it is in the TDZ, where even a typeof test of it throws — and app.js
+  // calls t() at load (FS) before that line. Pre-bootstrap language = <html lang> (no inline script: CSP).
+  let lang;
+  try { lang = S.lang; } catch { /* TDZ or undefined */ }
+  lang ||= document.documentElement.lang || 'de';
   let s = I18N[lang]?.[key];
   if (s == null) {
     s = I18N[lang === 'de' ? 'en' : 'de']?.[key];

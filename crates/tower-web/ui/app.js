@@ -659,7 +659,7 @@ async function boot() {
   const bootHash = location.hash;   // the page dispatch below may rewrite it (#wiki= opens on top, ADR 0014)
   const bootTrail = history.state?.trail;   // reload: the record chain (ADR 0015) — renderTabs may push a fresh entry before the detail opens
   M = await api('/api/meta');
-  S.lang = M.lang || window.LANG || 'de';
+  S.lang = M.lang || document.documentElement.lang || 'de';
   // static chrome of index.html that was rendered before /api/meta (data-t elements, ADR 0018)
   for (const el of document.querySelectorAll('[data-t]')) {
     const vars = el.dataset.tVars ? JSON.parse(el.dataset.tVars) : undefined;
@@ -2684,8 +2684,8 @@ function sse() {
 
 /* ── page dispatch (must stay last — see note near the top) ──────────── */
 if (PAGE === 'login') {
-  // The login page renders before /api/meta: the language comes from window.LANG ({{LANG}}, ADR 0018).
-  S.lang = window.LANG || 'de';
+  // The login page renders before /api/meta: the language comes from <html lang="{{LANG}}"> (ADR 0018).
+  S.lang = document.documentElement.lang || 'de';
   for (const el of document.querySelectorAll('[data-t]')) {
     const vars = el.dataset.tVars ? JSON.parse(el.dataset.tVars) : undefined;
     const s = t(el.dataset.t, vars);
