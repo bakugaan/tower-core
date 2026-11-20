@@ -22,6 +22,7 @@
 .q-ic-action { --q-icon: url(/q-icons/action.svg); }
 .q-ic-any { --q-icon: url(/q-icons/any.svg); }
 body.q-armed, body.q-armed * { cursor: crosshair !important; }
+body.q-armed.q-no, body.q-armed.q-no * { cursor: not-allowed !important; }   /* C3: illegal drop target */
 .q-clip { position: fixed; left: -9999px; top: 0; opacity: 0; }
 /* Quickbar strip (ADR 0011 C1): 1×8 slots, fixed bottom-right above content and the record panel. */
 #qbar { position: fixed; right: 12px; bottom: 12px; z-index: 25; display: flex; gap: 4px; padding: 4px;

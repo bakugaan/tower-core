@@ -264,6 +264,30 @@ pub fn update(c: &mut Connection, actor: &str, ekey: &str, id: i64, expected: Op
     Ok((v, batch))
 }
 
+/// Link one more record into the editable relation `rel_key` of `ekey #id` (pipette drop, ADR 0011 C3):
+/// current ids + `target_id`, written through `update_in` as one audited batch (undo restores the old list).
+/// A single-valued (fk) relation is replaced. Already linked → `Ok(None)`: no batch, no write.
+pub fn add_rel(c: &mut Connection, actor: &str, ekey: &str, id: i64, rel_key: &str, target_id: i64) -> Result<Option<(i64, i64)>> {
+    let e = entity(ekey)?;
+    let f = e.field(rel_key).ok_or_else(|| anyhow!("unknown field {rel_key}"))?;
+    if f.kind != Kind::Relation || !f.editable {
+        bail!("field {} is not an editable relation", f.key);
+    }
+    let r = f.rel.as_ref().unwrap();
+    let tx = c.transaction()?;
+    let mut ids = rel_ids(&tx, f, id, e.table)?;
+    if ids.contains(&target_id) {
+        return Ok(None);
+    }
+    if r.many { ids.push(target_id) } else { ids = vec![target_id] }
+    let batch = new_batch(&tx, actor, &format!("link {ekey} #{id} {rel_key} → {} #{target_id}", r.target))?;
+    let mut m = serde_json::Map::new();
+    m.insert(f.key.into(), json!(ids));
+    let v = update_in(&tx, batch, actor, ekey, id, None, &m)?;
+    tx.commit()?;
+    Ok(Some((v, batch)))
+}
+
 /// Same changes on many rows (bulk edit), one batch = one undo step. No version check.
 pub fn bulk_update(c: &mut Connection, actor: &str, ekey: &str, ids: &[i64], changes: &serde_json::Map<String, Value>) -> Result<i64> {
     let tx = c.transaction()?;
@@ -915,4 +939,64 @@ pub fn move_note_images(c: &mut Connection, actor: &str, ekey: &str, id: i64) ->
     update_in(&tx, batch, actor, ekey, id, None, &m)?;
     tx.commit()?;
     Ok(Some((moved, batch)))
+}
+
+#[cfg(test)]
+mod add_rel_tests {
+    use super::*;
+
+    fn setup() -> Connection {
+        crate::test_support::init();
+        let c = Connection::open_in_memory().unwrap();
+        crate::migrate(&c).unwrap();
+        c
+    }
+    fn mk(c: &mut Connection, name: &str) -> i64 {
+        let mut v = serde_json::Map::new();
+        v.insert("name".into(), json!(name));
+        create(c, "t", "things", &v).unwrap().0
+    }
+    fn links(c: &Connection, id: i64) -> Vec<i64> {
+        c.prepare("SELECT b FROM thing_links WHERE a = ? ORDER BY rowid").unwrap().query_map([id], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap()
+    }
+
+    #[test]
+    fn join_relation_appends_dedups_and_undoes() {
+        let mut c = setup();
+        let (a, b, x) = (mk(&mut c, "A"), mk(&mut c, "B"), mk(&mut c, "X"));
+        let (_, b1) = add_rel(&mut c, "t", "things", a, "links", b).unwrap().unwrap();
+        add_rel(&mut c, "t", "things", a, "links", x).unwrap().unwrap();
+        assert_eq!(links(&c, a), [b, x]);
+        // duplicate = no-op: no batch, no write
+        let batches: i64 = c.query_row("SELECT COUNT(*) FROM batches", [], |r| r.get(0)).unwrap();
+        assert!(add_rel(&mut c, "t", "things", a, "links", b).unwrap().is_none());
+        assert_eq!(c.query_row::<i64, _, _>("SELECT COUNT(*) FROM batches", [], |r| r.get(0)).unwrap(), batches);
+        // one audited entry per add; undo of the last add restores [b]
+        let last: i64 = c.query_row("SELECT MAX(id) FROM batches", [], |r| r.get(0)).unwrap();
+        assert_eq!(c.query_row::<i64, _, _>("SELECT COUNT(*) FROM audit_log WHERE batch_id = ? AND field = 'links'", [last], |r| r.get(0)).unwrap(), 1);
+        undo(&mut c, "t", last).unwrap();
+        assert_eq!(links(&c, a), [b]);
+        undo(&mut c, "t", b1).unwrap();
+        assert!(links(&c, a).is_empty());
+        // missing target is rejected, nothing written
+        assert!(add_rel(&mut c, "t", "things", a, "links", 9999).is_err());
+        assert!(links(&c, a).is_empty());
+    }
+
+    #[test]
+    fn fk_relation_replaces_and_rejects_bad_fields() {
+        let mut c = setup();
+        let (a, p, q) = (mk(&mut c, "A"), mk(&mut c, "P"), mk(&mut c, "Q"));
+        let pid = |c: &Connection| c.query_row::<Option<i64>, _, _>("SELECT parent_id FROM things WHERE id = ?", [a], |r| r.get(0)).unwrap();
+        add_rel(&mut c, "t", "things", a, "parent", p).unwrap().unwrap();
+        assert_eq!(pid(&c), Some(p));
+        assert!(add_rel(&mut c, "t", "things", a, "parent", p).unwrap().is_none());
+        let (_, b) = add_rel(&mut c, "t", "things", a, "parent", q).unwrap().unwrap();
+        assert_eq!(pid(&c), Some(q));
+        undo(&mut c, "t", b).unwrap();
+        assert_eq!(pid(&c), Some(p));
+        assert!(add_rel(&mut c, "t", "things", a, "parent", a).is_err());   // own parent
+        assert!(add_rel(&mut c, "t", "things", a, "name", p).is_err());     // not a relation
+        assert!(add_rel(&mut c, "t", "things", a, "nope", p).is_err());
+    }
 }

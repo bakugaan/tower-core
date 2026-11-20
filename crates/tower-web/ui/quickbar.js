@@ -5,7 +5,7 @@
    Q over a `[data-q]` element arms the pipette: S.q = the payload (read from the DOM at press time — virtualised rows
    recycle under a stationary cursor), its token goes to the clipboard, and a half-transparent ghost of the held thing
    follows the pointer at its bottom-left. While armed, a capture-phase click handler swallows the next click and
-   hands it to the drop resolver (no drops before C3: the click only clears). Esc / right-click / a click with no drop
+   hands it to the drop resolver (C3: bind / link / copy value / run action / app drops via zw.registerDrop). Esc / right-click / a click with no drop
    target clears and releases the swallow. */
 'use strict';
 (() => {
@@ -57,13 +57,14 @@
   function place() {
     raf = 0;
     if (ghost) ghost.style.transform = `translate(calc(${px - DX}px - 100%), ${py + DY}px)`;
+    if (S.q) mark();
   }
 
   function clear() {
     if (!S.q) return;
     S.q = null;
     ghost?.remove(); ghost = null;
-    document.body.classList.remove('q-armed');
+    document.body.classList.remove('q-armed', 'q-no');
   }
 
   /** Copy `text` as text/plain. navigator.clipboard needs a secure context; plain-http sandboxes fall back to
@@ -138,8 +139,17 @@
       const act = (M.actions || []).find(x => x.module === m && x.id === a && !x.hidden);
       if (!act) return null;
       const l = act.label.replace('{n}', '').trim();
-      return { icon: act.icon || '⚡', title: l, go: () => grab({ k: 'action', a, m, e: act.entity, l, ...(act.icon ? { i: act.icon } : {}) }) };
+      const pay = { k: 'action', a, m, e: act.entity, l, ...(act.icon ? { i: act.icon } : {}) };
+      return { icon: act.icon || '⚡', title: l, pay, go: () => grab(pay) };
     }
+    return null;
+  }
+  /** Slot → pipette payload (6b: Q over a filled slot picks its thing up, the slot keeps it); null = dimmed/empty. */
+  function slotPay(s, r) {
+    if (!s || !r) return null;
+    if (s.kind === 'record') { const [e, id] = String(s.id).split(':'); return { k: 'record', e, id: +id, t: r.title }; }
+    if (s.kind === 'view' || s.kind === 'module') return { k: s.kind, id: s.id, t: r.title };
+    if (s.kind === 'action') return r.pay;
     return null;
   }
   function paint() {
@@ -160,8 +170,8 @@
       document.body.append(bar);
     }
     bar.replaceChildren(...slots().map((s, i) => {
-      const r = s && resolve(s);
-      return h('div', { class: `qslot ${s ? (r ? 'full' : 'dim') : 'empty'}`, 'data-slot': i,
+      const r = s && resolve(s); const q = slotPay(s, r);
+      return h('div', { class: `qslot ${s ? (r ? 'full' : 'dim') : 'empty'}`, 'data-slot': i, 'data-q': q ? JSON.stringify(q) : null,
         title: s ? (r ? r.title : t('q.slot_gone', { label: s.label || s.id })) : t('q.slot_empty') },
         h('span', { class: 'qn' }, i + 1), s ? h('span', { class: 'qi' }, r?.icon || s.icon || '·') : null);
     }));
@@ -174,11 +184,96 @@
     toast(t('q.slot_bound', { n: i + 1, label: s.label || s.id }));
   }
 
-  /** Drop resolver: the verb for (held payload × click target). Quickbar slot = bind; C3 adds the data drops. */
-  function dropFor(p, target) {
-    const el = target.closest?.('#qbar .qslot');
-    if (el) return () => bind(+el.dataset.slot, p);
+  /* ── drops (C3): legality from descriptors, matrix in the contract § Drop matrix ──────────────────────────── */
+  const DROPS = new Map();   // "<payloadEntity>→<targetEntity>" → (payload, target) => Promise<void>
+  /** App-side business drop (ADR 0011 amendment): checked before the generic matrix. target = {entity, id, el}. */
+  function registerDrop(pe, te, fn) { DROPS.set(`${pe}→${te}`, fn); }
+
+  const pq = el => { try { return JSON.parse(el.dataset.q); } catch { return null; } };
+  /** The record a click target belongs to: a table row / card / list item, or the open record panel. */
+  function recordAt(el) {
+    const r = el.closest('.r[data-q], .card[data-q], .li[data-q]'); const p = r && pq(r);
+    if (p?.k === 'record') return { entity: p.e, id: +p.id, el: r };
+    const d = el.closest('#detail');
+    if (d && S.detail) return { entity: S.detail.entity, id: +S.detail.id, el: d };
     return null;
+  }
+  /** After a drop wrote into `entity #id`: refresh what shows it. */
+  function refresh(entity, id) {
+    if (entity === S.entity) load(true);
+    if (S.detail && S.detail.entity === entity && +S.detail.id === id) openDetail(entity, id, true);
+  }
+  async function link(tg, f, p) {
+    try {
+      const r = await api(`/api/rel/${tg.entity}/${tg.id}`, { body: { field: f.key, target: p.id } });
+      if (!r.batch) { toast(t('q.link_exists', { label: label(p), field: f.label })); return; }
+      pushUndo(r.batch, t('q.linked', { label: label(p), field: f.label }));
+      refresh(tg.entity, tg.id);
+    } catch (e) { fail(e); }
+  }
+  async function putValue(tg, f, p) {
+    try {
+      const r = await api(`/api/rows/${tg.entity}/${tg.id}`, { method: 'PATCH', body: { version: null, changes: { [f.key]: p.v } } });
+      syncNewOptions(tg.entity, f.key, p.v);
+      pushUndo(r.batch, t('q.value_set', { field: f.label, value: label(p) }));
+      refresh(tg.entity, tg.id);
+    } catch (e) { fail(e); }
+  }
+  /** Run the held action on one record, through the module's own handler (same call as its row button). */
+  function runOn(p, tg) {
+    const act = (M.actions || []).find(x => x.module === p.m && x.id === p.a && !x.hidden);
+    const fn = act && zw.modules[act.module]?.actions?.[act.id];
+    if (!fn) { toast(t('q.action_gone', { label: label(p) }), 'warn'); return; }
+    fn({ entity: tg.entity, ids: [tg.id], after: () => refresh(tg.entity, tg.id), anchor: tg.el, action: act });
+  }
+  const ILLEGAL = 'illegal';
+  /** Drop resolver: the verb for (held payload × click target) — a function, ILLEGAL (✗ cursor, click does nothing),
+   *  or null (no drop target: the click clears). Pure: also called on every pointer frame for the cursor. */
+  function dropFor(p, target) {
+    if (!target?.closest) return null;
+    const slotEl = target.closest('#qbar .qslot');
+    if (slotEl) {
+      const i = +slotEl.dataset.slot; const s = slots()[i];
+      if (p.k === 'record' && s?.kind === 'action') {   // record onto an action slot = run that action on it
+        const [m, a] = String(s.id).split('.');
+        const act = (M.actions || []).find(x => x.module === m && x.id === a && !x.hidden);
+        if (act && act.entity === p.e) return () => { clear(); runOn({ k: 'action', m, a, l: act.label }, { entity: p.e, id: +p.id, el: slotEl }); };
+      }
+      return () => bind(i, p);
+    }
+    if (target.closest('#qbar')) return null;
+    const tg = recordAt(target);
+    if (!tg) return null;
+    const live = tg.el.id === 'detail' ? !S.detail?.row?.deleted_at : !S.trash;
+    const ent = ENT(tg.entity);
+    if (p.k === 'record') {
+      const reg = DROPS.get(`${p.e}→${tg.entity}`);
+      if (reg) return () => { clear(); Promise.resolve(reg(p, tg)).catch(fail); };
+      if (!ent || !live) return ILLEGAL;
+      const rels = ent.fields.filter(f => f.kind === 'relation' && f.editable && f.rel?.target === p.e);
+      const cellKey = target.closest('[data-f]')?.dataset.f;
+      const f = rels.find(x => x.key === cellKey) || (rels.length === 1 ? rels[0] : null);
+      if (!f || (p.e === tg.entity && +p.id === tg.id)) return ILLEGAL;
+      return () => { clear(); link(tg, f, p); };
+    }
+    if (p.k === 'value') {
+      const cell = target.closest('.c[data-f], .pv[data-f]');
+      if (!cell) return ILLEGAL;
+      const f = ent?.fields.find(x => x.key === cell.dataset.f);
+      const src = FLD(p.e, p.f);
+      if (!f || !src || !live || !cell.classList.contains('ed') || f.computed || f.kind !== src.kind) return ILLEGAL;
+      return () => { clear(); putValue(tg, f, p); };
+    }
+    if (p.k === 'action') {
+      if (p.e !== tg.entity || !live) return ILLEGAL;
+      return () => { clear(); runOn(p, tg); };
+    }
+    return ILLEGAL;
+  }
+  /** ✗ cursor while the pointer is over a target the held thing cannot drop on. */
+  function mark() {
+    const el = S.q && px >= 0 ? document.elementFromPoint(px, py) : null;
+    document.body.classList.toggle('q-no', !!el && dropFor(S.q, el) === ILLEGAL);
   }
 
   document.addEventListener('pointermove', e => {
@@ -200,6 +295,7 @@
     if (!S.q) return;
     e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
     const verb = dropFor(S.q, e.target);
+    if (verb === ILLEGAL) return;   // ✗: the click does nothing, the pipette stays armed
     if (verb) verb(); else clear();
   }, true);
 
@@ -212,5 +308,6 @@
   // a mobile switch (window narrowed below the breakpoint) drops whatever is held
   mq.addEventListener?.('change', () => { if (mq.matches) clear(); });
 
-  zw.q = { grab, clear, token, held: () => S.q, paint };
+  zw.q = { grab, clear, token, held: () => S.q, paint, dropFor };
+  zw.registerDrop = registerDrop;
 })();

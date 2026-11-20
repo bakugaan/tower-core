@@ -539,6 +539,25 @@ async fn patch_row(State(st): S, axum::Extension(u): axum::Extension<User>, Path
     Ok(Json(json!({"version": v, "batch": batch})))
 }
 
+#[derive(Deserialize)]
+struct RelIn {
+    field: String,
+    target: i64,
+}
+
+/// Pipette drop (ADR 0011 C3): link one record into an editable relation. `{"batch": null}` = already linked.
+async fn add_rel(State(st): S, axum::Extension(u): axum::Extension<User>, Path((entity, id)): Path<(String, i64)>, Json(b): Json<RelIn>) -> R<Json<Value>> {
+    let actor = u.name.clone();
+    let ent = entity.clone();
+    let r = st.db.write(|c| write::add_rel(c, &actor, &ent, id, &b.field, b.target))?;
+    let Some((v, batch)) = r else { return Ok(Json(json!({"version": null, "batch": null}))) };
+    emit(&st, &entity, &[id], &u.name, Some(batch));
+    let mut m = Map::new();
+    m.insert(b.field.clone(), json!([b.target]));
+    related_emit(&st, &entity, &m);
+    Ok(Json(json!({"version": v, "batch": batch})))
+}
+
 /// Edits that change computed values elsewhere (titles, totals) refresh the related entities ([`AppHooks::related`]).
 pub fn related_emit(st: &AppState, entity: &str, changes: &Map<String, Value>) {
     let others = st.hooks.related(entity);
@@ -1031,6 +1050,7 @@ pub fn router(st: Arc<AppState>, app_routes: Router<Arc<AppState>>) -> Router {
         .route("/api/prefs/{key}", axum::routing::put(put_pref))
         .route("/api/rows/{entity}", post(create_row))
         .route("/api/rows/{entity}/{id}", get(get_row).patch(patch_row))
+        .route("/api/rel/{entity}/{id}", post(add_rel))
         .route("/api/bulk/{entity}", post(bulk))
         .route("/api/trash/{entity}", post(trash))
         .route("/api/undo", post(undo))

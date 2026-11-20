@@ -75,6 +75,17 @@ pub struct RowAction {
     /// UI: do not render the button at all (feature retired but its job kind stays callable, e.g. via MCP).
     #[serde(default)]
     pub hidden: bool,
+    /// Reserved for the planners (ADR 0011 C5): inputs the action asks for before it runs. Always `&[]` until
+    /// C5 ships; the UI ignores it.
+    pub params: &'static [Param],
+}
+
+/// One input of a parameterised row action (ADR 0011 C5, reserved — not rendered yet).
+#[derive(Serialize, Clone, Copy, Debug)]
+pub struct Param {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub kind: crate::schema::Kind,
 }
 
 /// What a module's code gets from the host: the database, the data dir, the live-refresh channel.
