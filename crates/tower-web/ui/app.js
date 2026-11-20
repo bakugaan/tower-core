@@ -726,7 +726,10 @@ async function boot() {
 function renderSide() {
   const side = $('#side');
   side.innerHTML = '';
-  side.append(h('div', { class: 'brand' }, `${M.app?.name || ''}`, h('span', { class: 'ver' }, `v${M.app_version || ''}`),
+  // the app name is the home link: Start when the user has slots, else the app's home entity (AppSpec.home)
+  const goHome = () => { $('#side').classList.remove('open'); if (startSlots().length) showStart(); else { S.review = false; selectEntity(ENT(M.app?.home) ? M.app.home : M.entities[0].key); } };
+  const homeHref = startSlots().length ? '#start' : `#e=${ENT(M.app?.home) ? M.app.home : M.entities[0]?.key}`;
+  side.append(h('div', { class: 'brand' }, h('a', { class: 'bname', href: homeHref, 'data-href': homeHref, 'data-title': t('start'), title: t('start'), onclick: e => { if (e.button || e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); goHome(); } }, `${M.app?.name || ''}`), h('span', { class: 'ver' }, `v${M.app_version || ''}`),
     h('button', { class: 'btn sm pull', title: t('side.reload_title', { kb: `${MOD}+R` }), 'aria-label': t('side.reload_aria'), onclick: () => location.reload() }, '⤓')));
   paintBusy();
   if (startSlots().length) side.append(h('div', { class: `nav home ${S.start ? 'on' : ''}`, 'data-href': '#start', 'data-title': 'Start', onclick: () => { showStart(); $('#side').classList.remove('open'); } }, h('span', { class: 'ico', html: HOME_SVG }), t('start')));
@@ -2414,8 +2417,12 @@ async function showStart() {
       h('div', { class: 'sep' }),
       act('✕', window.t('widget.start_remove'), async () => { await saveSlots(slots.filter((_, j) => j !== i)); showStart(); })));
   } }, '⚙');
+  // inline → card in one visible click (the ⚙ only shows on hover, so the way back was hard to find)
+  const asCard = i => h('button', { class: 'btn sm scardbtn', title: window.t('widget.as_card'), 'aria-label': window.t('widget.as_card'), onclick: async ev => {
+    ev.stopPropagation();
+    await saveSlots(slots.map((x, j) => j !== i ? x : (({ display, limit, ...r }) => r)(x))); showStart(); } }, '▦');
   for (const [s, i, t] of shown) {
-    if (t.view && s.display === 'inline') { const sec = inlineSection(s, t, gear(s, i, t)); dragWire($('.sih', sec), i); grid.append(sec); continue; }
+    if (t.view && s.display === 'inline') { const sec = inlineSection(s, t, asCard(i), gear(s, i, t)); dragWire($('.sih', sec), i); grid.append(sec); continue; }
     const n = h('span', { class: 'n muted' }, t.view ? '…' : '');
     const card = h('div', { class: 'scard', draggable: 'true', title: t.title, 'data-href': t.href || null, 'data-title': t.title, onclick: t.go },
       h('span', { class: 'ic' }, t.icon), h('div', { class: 'grow' }, h('div', { class: 'nm' }, t.title), h('div', { class: 'muted small' }, t.sub)), n,
@@ -2457,7 +2464,7 @@ function capRows(d, n) {
   const cut = (gs, left) => { const out = []; for (const g of gs || []) { if (left <= 0) break; const c = Math.min(g.count, left); out.push({ ...g, count: c, ...(g.subs ? { subs: cut(g.subs, c) } : {}) }); left -= c; } return out; };
   return { ...d, rows: d.rows.slice(0, n), groups: cut(d.groups, n) };
 }
-function inlineSection(s, t, gearBtn) {
+function inlineSection(s, t, cardBtn, gearBtn) {
   const v = t.view, n = h('span', { class: 'n muted' }, '…'), lim = s.limit || INLINE_LIMIT;
   const body = h('div', { class: 'sbody' }, h('div', { class: 'muted pad' }, loader()));
   const sec = h('div', { class: `sinline lay-${v.type || 'table'}` },
@@ -2465,7 +2472,7 @@ function inlineSection(s, t, gearBtn) {
       h('span', { class: 'ic' }, t.icon),
       h('span', { class: 'nm', 'data-href': t.href, 'data-title': t.title, onclick: t.go }, t.title),
       h('span', { class: 'muted small' }, t.sub), n, h('span', { class: 'grow' }),
-      h('span', { class: 'all', 'data-href': t.href, 'data-title': t.title, onclick: t.go }, window.t('view.all')), gearBtn),
+      h('span', { class: 'all', 'data-href': t.href, 'data-title': t.title, onclick: t.go }, window.t('view.all')), cardBtn, gearBtn),
     body);
   api('/api/query', { body: { entity: v.entity, config: v.config } }).then(d => {
     n.textContent = `${d.rows.length}`; body.innerHTML = '';
