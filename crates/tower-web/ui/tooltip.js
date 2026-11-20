@@ -1,0 +1,234 @@
+/* Kernel tooltip (ADR 0020): ONE styled element replacing the native HTML title tooltip everywhere, in both
+   apps. One delegated title hijack turns every existing title= call site into a styled tooltip at once — none is
+   rewritten (app code re-sets .title at runtime, so the hijack repeats on every hover). Spec shape:
+   {kind:'action'|'object', head, kbd?, src?, body?, sections?: [{icon?, head, rows: [[label, value], …]}]}.
+   Resolution order (ADR 0020 §3): explicit spec (el.__tip via h(…, {tip: {…}}), or data-tip-head/-kbd/-src/
+   -body/-kind/-sections attributes) → module provider hook zw.registerModule({…, tip: el => spec | Promise}) →
+   kernel providers keyed on the element's data-q token (behind the KERNEL_TIPS_ON flag, off in v1) → the
+   hijacked legacy title string. Kernel vocabulary only: entity / wiki / token. Plain ES, no deps, CSP-safe
+   (no inline handlers). Loaded after /keys.js (uses zw.keys.display) and before /app.js. */
+'use strict';
+(() => {
+  const SHOW = 250;            // ms resting on an anchor before the first tooltip shows
+  const GRACE = 400;           // ms after a tooltip was visible in which the next one shows instantly
+  const GAP = 6, EDGE = 8;     // px: gap to the anchor; clamp margin on all four viewport edges
+  const KERNEL_TIPS_ON = false; // provider flag: the entity/wiki kernel providers below exist but answer nothing
+                                // in v1 — the mechanism ships now, the real content (entity detail rows, wiki
+                                // knowledge) lands later, one provider at a time (ADR 0020 §3).
+
+  let tip = null, anchor = null, pending = null, timer = 0, lastShown = 0, seq = 0, ariaSet = false;
+  const cache = new Map();     // resolved async provider specs, keyed by the element's data-q token
+  const get = (el, a) => el.getAttribute(a);
+
+  function ensure() {          // the ONE singleton, created lazily on first show
+    if (tip) return tip;
+    tip = document.createElement('div');
+    tip.id = 'zwtip';
+    tip.setAttribute('role', 'tooltip');
+    tip.hidden = true;
+    document.body.append(tip);
+    return tip;
+  }
+
+  /* ── title hijack ─────────────────────────────────────────────────────────────────────────────────── */
+  // Moved on EVERY hover, not one-shot: i18n refresh and busy/pop code set .title again at runtime.
+  function hijack(el) {
+    const tt = get(el, 'title');
+    if (tt != null) { el.dataset.tip = tt; el.removeAttribute('title'); }
+    return el;
+  }
+  const anchorOf = e => {
+    const el = e.target && e.target.closest ? e.target.closest('[title],[data-tip]') : null;
+    return el ? hijack(el) : null;
+  };
+
+  /* A trailing (Strg+R), (⌘+W) or (⌘[) is a shortcut → split into the kbd chip. A parenthetical with no
+     modifier/key shape stays in the head text. */
+  const TRAIL = /^(.*)\(\s*([^()]+?)\s*\)\s*$/;
+  const SHORTCUT = /^(?:[\u2318\u2303\u21E7\u2325][+-]?[\u2318\u2303\u21E7\u2325A-Za-z0-9[\]\\;,'`./ \u2190\u2192\u2191\u2193=+-]+|(?:Strg|Ctrl|Alt|Shift|Cmd|Win|Meta)(?:\s*[+-]\s*[\u2318\u2303\u21E7\u2325A-Za-z0-9[\]\\;,'`./ \u2190\u2192\u2191\u2193=+-]+)+)$/i;
+  function legacySpec(s) {
+    const m = String(s).match(TRAIL);
+    const kbd = m && SHORTCUT.test(m[2]) ? m[2] : null;
+    return { kind: 'action', head: (kbd ? m[1] : String(s)).trim(), ...(kbd ? { kbd } : {}) };
+  }
+
+  /* kbd: either a display string, or a binding id — dotted and spaceless → rendered via the shortcut
+     registry (⌘K on Mac, Strg+K / Ctrl+K per UI language), so label and key never drift. */
+  const DOTTED = /^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_-]+)+$/;
+  function kbdText(k) {
+    if (k == null || k === '') return null;
+    const s = String(k);
+    if (!/\s/.test(s) && DOTTED.test(s) && window.zw && window.zw.keys) { const d = window.zw.keys.display(s); return d || s; }
+    return s;
+  }
+
+  /* ── spec resolution ──────────────────────────────────────────────────────────────────────────────── */
+  function attrSpec(el) {
+    const d = el.dataset;
+    if (d.tipHead == null && d.tipKbd == null && d.tipSrc == null && d.tipBody == null && d.tipSections == null) return null;
+    let sections;
+    if (d.tipSections) { try { sections = JSON.parse(d.tipSections); } catch { sections = undefined; } }
+    return { kind: d.tipKind || 'action', head: d.tipHead || '', kbd: d.tipKbd, src: d.tipSrc, body: d.tipBody, sections };
+  }
+  function moduleTip(el) {   // first registered module whose tip hook answers for this element wins
+    const ms = (window.zw && window.zw.modules) || {};
+    for (const m of Object.values(ms)) {
+      if (typeof m.tip !== 'function') continue;
+      const s = m.tip(el);
+      if (s != null && s !== false) return s;
+    }
+    return null;
+  }
+  // Kernel providers, keyed on the element's data-q token (ADR 0020 §3): one for the entity card (the token
+  // names an entity and an id → detail rows), one for the wiki (knowledge about the thing). v1: the flag is
+  // false, both return null — real content lands later, added one provider at a time.
+  function entityTip(tok) { return null; }
+  function wikiTip(tok) { return null; }
+  function kernelTip(el) {
+    if (!KERNEL_TIPS_ON) return null;
+    const raw = get(el, 'data-q');
+    if (raw == null) return null;
+    let tok; try { tok = JSON.parse(raw); } catch { return null; }
+    if (!tok) return null;
+    return tok.k === 'wiki' ? wikiTip(tok) : entityTip(tok);
+  }
+  function cacheProvider(s, key) {   // a resolved provider spec is cached: a second hover is instant
+    if (s && typeof s.then === 'function') s.then(v => cache.set(key, v), () => {});
+    else cache.set(key, s);
+  }
+  function resolve(el) {   // → spec | Promise<spec> | null, in the ADR 0020 order
+    if (el.__tip) return el.__tip;
+    const a = attrSpec(el); if (a) return a;
+    const key = get(el, 'data-q');
+    if (key != null && cache.has(key)) return cache.get(key);
+    let s = moduleTip(el);
+    if (s == null || s === false) s = kernelTip(el);
+    if (s != null && s !== false) { if (key != null) cacheProvider(s, key); return s; }
+    const legacy = el.dataset.tip;
+    if (legacy != null && String(legacy) !== '') return legacySpec(legacy);
+    return null;
+  }
+
+  /* ── renderer ─────────────────────────────────────────────────────────────────────────────────────── */
+  const mk = (tag, cls, text) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.append(document.createTextNode(String(text)));
+    return e;
+  };
+  const lines = (box, body) => { for (const l of String(body).split('\n')) box.append(mk('div', 'zwtip-b', l)); return box; };
+  const row = (l, v) => { const r = mk('div', 'zwtip-row'); r.append(mk('span', 'zwtip-l', l ?? ''), mk('span', 'zwtip-v', v ?? '')); return r; };
+  function render(spec) {
+    ensure();
+    tip.textContent = '';
+    const kind = spec.kind === 'object' ? 'object' : 'action';
+    tip.setAttribute('data-kind', kind);
+    if (kind === 'object') {   // tt1: pale title bar, mono source line, body, icon-headed sections
+      if (spec.head != null && spec.head !== '') tip.append(mk('div', 'zwtip-t', spec.head));
+      if (spec.src != null && spec.src !== '') tip.append(mk('div', 'zwtip-src', spec.src));
+      if (spec.body != null && spec.body !== '') tip.append(lines(mk('div', 'zwtip-body'), spec.body));
+      for (const s of spec.sections || []) {
+        const sec = mk('div', 'zwtip-sec'), sh = mk('div', 'zwtip-sh');
+        if (s.icon != null && s.icon !== '') sh.append(mk('span', 'zwtip-si', s.icon));
+        if (s.head != null && s.head !== '') sh.append(document.createTextNode(String(s.head)));
+        sec.append(sh);
+        for (const r of s.rows || []) sec.append(row(r[0], r[1]));
+        tip.append(sec);
+      }
+    } else {                   // tt2: dark header (heading + kbd chip), divider, body
+      const hd = mk('div', 'zwtip-h');
+      hd.append(mk('span', 'zwtip-hh', spec.head ?? ''));
+      const kb = kbdText(spec.kbd);
+      if (kb) hd.append(mk('kbd', 'zwtip-k', kb));
+      tip.append(hd);
+      if (spec.body != null && spec.body !== '') tip.append(lines(mk('div', 'zwtip-body'), spec.body));
+    }
+  }
+  const emptySpec = s => s == null || typeof s !== 'object' || !(String(s.head ?? '') !== '' || String(s.body ?? '') !== '' || (s.sections || []).length);
+
+  /* ── show / hide ──────────────────────────────────────────────────────────────────────────────────── */
+  const FOCUSABLE = /^(A|BUTTON|INPUT|SELECT|TEXTAREA|SUMMARY)$/;
+  function position() {   // prefer ABOVE the anchor (Factorio style), flip below when out of room, clamp to the viewport
+    const r = anchor.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
+    let top = r.top - GAP - h;
+    if (top < EDGE) { const below = r.bottom + GAP; top = below + h > innerHeight - EDGE ? Math.max(EDGE, innerHeight - EDGE - h) : below; }
+    let left = r.left + r.width / 2 - w / 2;
+    left = Math.min(Math.max(left, EDGE), Math.max(EDGE, innerWidth - w - EDGE));
+    tip.style.left = left + 'px';
+    tip.style.top = top + 'px';
+  }
+  function paint() {   // re-measure on show only
+    lastShown = Date.now();
+    tip.hidden = false;
+    position();
+    if (!ariaSet && (FOCUSABLE.test(anchor.tagName) || anchor.hasAttribute('tabindex') || get(anchor, 'role') === 'button') && !get(anchor, 'aria-describedby')) {
+      anchor.setAttribute('aria-describedby', 'zwtip');   // a pre-existing one is left alone and never removed
+      ariaSet = true;
+    }
+  }
+  function show(el) {
+    pending = null;
+    const raw = resolve(el);
+    if (raw != null && typeof raw.then === 'function') {   // async: head now, body when it resolves
+      const s = ++seq;
+      const prov = (el.dataset.tip != null && String(el.dataset.tip) !== '') ? legacySpec(el.dataset.tip)
+        : { kind: 'action', head: (el.textContent || '').trim().slice(0, 120) };
+      if (!prov.head) return;
+      anchor = el; render(prov); paint();
+      raw.then(v => {
+        if (s !== seq || anchor !== el) return;   // stale: the pointer left, or a new anchor took its place
+        if (emptySpec(v)) { hide(); return; }
+        render(v); paint();
+      }, () => { if (s === seq && anchor === el) hide(); });
+      return;
+    }
+    if (raw == null || emptySpec(raw)) return;   // nothing renders for an empty spec — no empty box
+    const s = ++seq;
+    anchor = el; render(raw); paint();
+  }
+  function hide() {
+    if (ariaSet && anchor) { anchor.removeAttribute('aria-describedby'); ariaSet = false; }
+    if (tip) tip.hidden = true;
+    clearTimeout(timer); timer = 0; pending = null;
+    anchor = null;
+  }
+  function schedule(el) {   // one timer; cleared on any pointer move to a different anchor
+    clearTimeout(timer); timer = 0;
+    pending = el;
+    if (Date.now() - lastShown < GRACE) { show(el); return; }   // inside the grace window: instantly
+    timer = setTimeout(() => show(el), SHOW);
+  }
+  // the pipette owns the cursor while armed (quickbar.js): body.q-armed + #qghost — no tooltip then
+  const armed = () => document.body.classList.contains('q-armed') || !!document.getElementById('qghost');
+
+  document.addEventListener('pointerover', e => {
+    const el = anchorOf(e);
+    if (!el) { if (anchor) hide(); return; }
+    if (el === anchor || el === pending) return;   // still moving inside the same anchor
+    if (armed()) { hide(); return; }
+    hide();
+    schedule(el);
+  });
+  document.addEventListener('pointerout', e => {
+    const a = anchorOf(e);
+    if (a !== anchor && a !== pending) return;   // not leaving the showing or waiting anchor
+    if (e.relatedTarget && (anchor || pending) && (anchor || pending).contains(e.relatedTarget)) return;   // move inside it
+    hide();   // also cancels a timer that had not fired yet — the tooltip must not pop up after the pointer left
+  });
+  document.addEventListener('focusin', e => {   // :focus-visible anchors show it too — instantly, keyboard intent
+    const el = anchorOf(e);
+    if (!el || armed()) return;
+    let fv = true; try { fv = el.matches(':focus-visible'); } catch { /* shim/no support: show anyway */ }
+    if (!fv) return;
+    if (el === anchor) return;
+    clearTimeout(timer); timer = 0;
+    hide();
+    show(el);
+  });
+  document.addEventListener('scroll', hide, { capture: true, passive: true });
+  document.addEventListener('mousedown', hide);
+  document.addEventListener('dragstart', hide);
+  window.addEventListener('blur', hide);
+  // capture so Escape wins over open dialogs; also re-checks the pipette (Q arms while the pointer rests)
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' || armed()) hide(); }, { capture: true });
+})();

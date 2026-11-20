@@ -39,7 +39,7 @@ const I18N = {
     'filter.add': 'Filter hinzufügen', 'filter.where': 'Filter',
     'filter.match_all': 'Alle Bedingungen', 'filter.match_any': 'Mindestens eine Bedingung',
     // search quickbar
-    'search.placeholder': 'Suchen … (Strg+K)',
+    'search.placeholder': 'Suchen … ({kb})',
     // top bar / index.html chrome
     'menu': 'Menü',
     'wiki.button_title': 'Wiki — wie {app} gebaut ist (auf etwas: Strg/⌘+Mittelklick)',
@@ -234,7 +234,7 @@ const I18N = {
     'login.title': 'Anmelden', 'login.user': 'Name', 'login.pass': 'Passwort',
     'login.button': 'Anmelden', 'login.app_tagline': '{app}',
     // index.html static chrome
-    'index.search_placeholder': 'Suchen … (Strg+K)',
+    'index.search_placeholder': 'Suchen … ({kb})',
     'add': 'Hinzufügen',
     'agg.average': 'Durchschnitt',
     'agg.empty_groups': 'Leere',
@@ -399,7 +399,7 @@ const I18N = {
     'op.before': 'before', 'op.after': 'after', 'op.on': 'on',
     'filter.add': 'Add filter', 'filter.where': 'Filter',
     'filter.match_all': 'All conditions', 'filter.match_any': 'At least one condition',
-    'search.placeholder': 'Search … (Ctrl+K)',
+    'search.placeholder': 'Search … ({kb})',
     'menu': 'Menu',
     'wiki.button_title': 'Wiki — how {app} is built (on something: Ctrl/⌘+middle-click)',
     'wiki.title': 'Wiki',
@@ -562,7 +562,7 @@ const I18N = {
     
     'login.title': 'Sign in', 'login.user': 'Name', 'login.pass': 'Password',
     'login.button': 'Sign in', 'login.app_tagline': '{app}',
-    'index.search_placeholder': 'Search … (Ctrl+K)',
+    'index.search_placeholder': 'Search … ({kb})',
     'add': 'Add',
     'agg.average': 'Average',
     'agg.empty_groups': 'Empty',

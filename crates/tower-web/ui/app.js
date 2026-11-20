@@ -12,6 +12,8 @@ const h = (tag, attrs = {}, ...kids) => {
     else if (k === 'style') e.style.cssText = v;
     else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
     else if (k === 'html') e.innerHTML = v;
+    // tip prop (ADR 0020): the tooltip spec lives on the element — never a tip="[object Object]" attribute
+    else if (k === 'tip') { if (v) e.__tip = v; continue; }
     else e.setAttribute(k, v === true ? '' : v);
   }
   for (const k of kids.flat()) if (k != null && k !== false) e.append(k.nodeType ? k : document.createTextNode(String(k)));
@@ -52,9 +54,12 @@ const ENT = k => M.entities.find(e => e.key === k);
 
 /* ── modules (ADR 0006) ─────────────────────────────────────────────────
    Each module crate ships ui/<id>.js, served in /modules.js after this file. It calls
-   zw.registerModule({id, actions: {<action id>: ctx => …}, render?: {<action id>: ctx => element}}).
+   zw.registerModule({id, actions: {<action id>: ctx => …}, render?: {<action id>: ctx => element},
+   tip?: el => spec | Promise<spec>}). The tip hook (ADR 0020 §3) is passed through as stored: tooltip.js asks
+   each module in registration order; the first non-null answer renders.
    The buttons are DATA: M.actions (row actions declared in Rust), rendered by actionButtons(). */
-const zw = {
+const zw = window.zw ||= {};   // keys.js created this object early and hung `keys` on it (ADR 0020 §7): reuse it, never replace it
+Object.assign(zw, {
   modules: {},
   registerModule(m) { this.modules[m.id] = m; },
   /** Background work indicator (0.10.13): `busy(key, label, {since, open})` shows the crunching gears behind the
@@ -65,7 +70,7 @@ const zw = {
   flash(ek, list) { const until = Date.now() + 3000; for (const [id, fs] of list) for (const f of fs || []) FLASH.set(`${ek}:${id}:${f}`, until); flashNow(ek, list); },
   /** Extra pages of the app (ADR 0016 shell split): `pages[id] = {title, icon, show}` → address '#<id>', like Start / History. */
   pages: {},
-};
+});
 /** App hooks of the module scripts (ADR 0016 shell split): a registered module may add `side()` (sidebar entries
  *  before History), `foot()` (sidebar footer lines), `detailButtons(ek, d, id)` (record header buttons),
  *  `detailTop(ek, d, id)` (boxes under the record title), `metaRefresh(meta)` (another user changed data).
@@ -644,7 +649,7 @@ function wtRender() {
       onclick: ev => { if (!ev.target.closest('.x')) wtActivate(t.id); },
       onauxclick: ev => { if (ev.button === 1) { ev.preventDefault(); wtClose(t.id); } } },
       h('span', { class: 'ic' }, t.icon || ''), h('span', { class: 'nm' }, t.title || '…'),
-      h('button', { class: 'x', title: window.t('tabs.close') + (TAURI ? ` (${MOD}+W)` : ''), onclick: ev => { ev.stopPropagation(); wtClose(t.id); } }, '✕'));
+      h('button', { class: 'x', title: window.t('tabs.close') + (TAURI ? ` (${zw.keys.display('tabs.close')})` : ''), onclick: ev => { ev.stopPropagation(); wtClose(t.id); } }, '✕'));
     labelDrag(el, () => { wtDrag = t.id; });
     el.addEventListener('dragend', () => { wtDrag = null; $$('#wtabs .dropat').forEach(x => x.classList.remove('dropat')); });
     el.addEventListener('dragenter', e => { if (wtDrag != null) e.preventDefault(); });
@@ -653,7 +658,7 @@ function wtRender() {
     el.addEventListener('drop', e => { e.preventDefault(); el.classList.remove('dropat'); const from = wtDrag; wtDrag = null; if (from != null) wtMove(from, t.id); });
     s.append(el);
   }
-  s.append(h('div', { class: 'wplus', title: t('tabs.new') + (TAURI ? ` (${MOD}+T)` : ''), onclick: wtNew }, '+'));
+  s.append(h('div', { class: 'wplus', title: t('tabs.new') + (TAURI ? ` (${zw.keys.display('tabs.new')})` : ''), onclick: wtNew }, '+'));
 }
 
 document.addEventListener('click', e => {
@@ -673,6 +678,8 @@ async function boot() {
     const s = t(el.dataset.t, vars);
     if (el.dataset.tAttr) el.setAttribute(el.dataset.tAttr, s); else el.textContent = s;
   }
+  // {kb} in static chrome is not static (ADR 0020 §7): the search placeholder's combo comes from the registry
+  { const qsi = $('#qsi'); if (qsi) qsi.placeholder = t('search.placeholder', { kb: zw.keys.display('search.open') }); }
   // module scripts (/modules.js) come after this file: wait until every script ran before the first render
   if (document.readyState === 'loading') await new Promise(r => document.addEventListener('DOMContentLoaded', r, { once: true }));
   if (!ENT(S.entity)) S.entity = ENT(M.app?.home) ? M.app.home : M.entities[0].key;
@@ -694,7 +701,7 @@ async function boot() {
   if (v.get('row')) openDetailPanel(v.get('re') || S.entity, +v.get('row'), false, { trail: bootTrail });   // boot (incl. a new window's own row) stays panel
   if (v.get('wiki')) zw.wiki?.fromHash(bootHash);
   sse();
-  keys(); xrayKeys();
+  appKeys(); xrayKeys();
   $('#menu').addEventListener('click', () => $('#side').classList.toggle('open'));
   $('#gear').addEventListener('click', e => viewSettings(e.currentTarget));
   $('#wikib')?.addEventListener('click', () => zw.wiki?.open(null));
@@ -730,7 +737,7 @@ function renderSide() {
   const goHome = () => { $('#side').classList.remove('open'); if (startSlots().length) showStart(); else { S.review = false; selectEntity(ENT(M.app?.home) ? M.app.home : M.entities[0].key); } };
   const homeHref = startSlots().length ? '#start' : `#e=${ENT(M.app?.home) ? M.app.home : M.entities[0]?.key}`;
   side.append(h('div', { class: 'brand' }, h('a', { class: 'bname', href: homeHref, 'data-href': homeHref, 'data-title': t('start'), title: t('start'), onclick: e => { if (e.button || e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); goHome(); } }, `${M.app?.name || ''}`), h('span', { class: 'ver' }, `v${M.app_version || ''}`),
-    h('button', { class: 'btn sm pull', title: t('side.reload_title', { kb: `${MOD}+R` }), 'aria-label': t('side.reload_aria'), onclick: () => location.reload() }, '⤓')));
+    h('button', { class: 'btn sm pull', title: t('side.reload_title', { kb: zw.keys.display('app.reload') }), 'aria-label': t('side.reload_aria'), onclick: () => location.reload() }, '⤓')));
   paintBusy();
   if (startSlots().length) side.append(h('div', { class: `nav home ${S.start ? 'on' : ''}`, 'data-href': '#start', 'data-title': 'Start', onclick: () => { showStart(); $('#side').classList.remove('open'); } }, h('span', { class: 'ico', html: HOME_SVG }), t('start')));
   const pins = sideSlots().map(sl => [sl, slotTarget(sl)]).filter(x => x[1]);
@@ -752,7 +759,7 @@ function renderSide() {
   if (header) side.append(h('div', { class: 'grow' }));   // header bar: tools + menu sit at the right edge
   zwHook('side').forEach(el => side.append(el));
   side.append(h('div', { class: `nav xr-only ${S.hist ? 'on' : ''}`, 'data-href': '#history', 'data-title': t('history'), onclick: () => { showHistory(); close(); } }, '↺', t('history')));
-  side.append(h('div', { class: 'nav', onclick: () => openQS() }, '⌕', t('search'), h('span', { class: 'n' }, `${MOD} O`)));
+  side.append(h('div', { class: 'nav', onclick: () => openQS() }, '⌕', t('search'), h('span', { class: 'n' }, zw.keys.display('search.open_alt'))));
   const foot = () => h('div', { class: 'foot' },
     h('div', {}, t('side.signed_in', { user: M.user })),
     ...zwHook('foot'),
@@ -1503,7 +1510,7 @@ function editor(anchor, ek, f, cur, commit, row) {
       if (e.key === 'Escape') closeEditor();
       if (e.key === 'Enter' && (!multiline || e.ctrlKey || e.metaKey)) { e.preventDefault(); done(inp.value); }
     });
-    box.append(inp, h('div', { class: 'row' }, h('button', { class: 'btn sm primary', onclick: () => done(inp.value) }, t('save')), h('button', { class: 'btn sm', onclick: () => done(k === 'title' ? '' : null) }, t('ms.clear')), multiline ? h('span', { class: 'muted', style: 'font-size:var(--fs-xs)' }, `${MOD}+Enter`) : null));
+    box.append(inp, h('div', { class: 'row' }, h('button', { class: 'btn sm primary', onclick: () => done(inp.value) }, t('save')), h('button', { class: 'btn sm', onclick: () => done(k === 'title' ? '' : null) }, t('ms.clear')), multiline ? h('span', { class: 'muted', style: 'font-size:var(--fs-xs)' }, zw.keys.display('dialog.submit')) : null));
     document.body.append(box); openEditor = box; inp.focus(); inp.select?.();
     return;
   }
@@ -2485,7 +2492,7 @@ function inlineSection(s, t, cardBtn, gearBtn) {
 
 /* ── quick switcher ──────────────────────────────────────────────────── */
 let qsHits = [], qsHl = 0;
-function openQS() { $('#qs').classList.add('open'); const i = $('#qsi'); i.placeholder = t('qs.placeholder', { kb: `${MOD} O` }); i.value = ''; $('#qsr').innerHTML = ''; i.focus(); }
+function openQS() { $('#qs').classList.add('open'); const i = $('#qsi'); i.placeholder = t('qs.placeholder', { kb: zw.keys.display('search.open_alt') }); i.value = ''; $('#qsr').innerHTML = ''; i.focus(); }
 function closeQS() { $('#qs').classList.remove('open'); }
 $('#qs')?.addEventListener('mousedown', e => { if (e.target.id === 'qs') closeQS(); });
 $('#qsi')?.addEventListener('input', () => { clearTimeout(openQS.t); openQS.t = setTimeout(qsSearch, 120); });
@@ -2656,40 +2663,42 @@ function xrayKeys() {
 }
 
 /* ── keyboard ────────────────────────────────────────────────────────── */
-function keys() {
-  document.addEventListener('keydown', e => {
-    const typing = e.target.closest('input,textarea,[contenteditable="true"]');
-    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key.toLowerCase() === 'k' || e.key.toLowerCase() === 'o')) { e.preventDefault(); openQS(); return; }   // ⌘O / ⌘K = global search (0.11.16)
-    // ⌘R / Strg+R = the ⤓ pull button (new version from the server); the desktop app has no reload key of its own (0.10.36)
-    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'r') { e.preventDefault(); location.reload(); return; }
-    if (TAURI && !MAC && e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); e.key === 'ArrowLeft' ? history.back() : history.forward(); return; }
-    // Mac app: ⌘[ / ⌘] like Safari/Finder — Option+← / → stays word-jump in text fields
-    if (TAURI && MAC && e.metaKey && !e.altKey && (e.key === '[' || e.key === ']')) { e.preventDefault(); e.key === '[' ? history.back() : history.forward(); return; }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f' && TAURI && window.CSS?.highlights) { e.preventDefault(); openFind(); return; }
-    // Cmd/Ctrl+Enter submits the frontmost dialog: inline editor › popover › Image Lab (its [data-submit] button)
-    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !e.defaultPrevented) {
-      const scope = openEditor || openPop || document.querySelector('.lab-overlay');
-      const b = scope && (scope.querySelector('[data-submit]') || scope.querySelector('.btn.primary'));
-      if (b && !b.disabled) { e.preventDefault(); b.click(); }
-      return;
-    }
-    // work tabs (ADR 0012): desktop only — in a browser these keys belong to the browser
-    if (TAURI && S.recWin && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'w') { e.preventDefault(); closeRecWin(); return; }
-    if (TAURI && !S.recWin && (e.ctrlKey || e.metaKey) && !e.altKey) {
-      const k = e.key.toLowerCase();
-      if (k === 't' && !e.shiftKey) { e.preventDefault(); wtNew(); return; }
-      if (k === 'w' && !e.shiftKey) { e.preventDefault(); if (WT.tabs.length < 2) closeRecWin(); else wtClose(WT.active); return; }   // last tab → close the window
-      if (e.key === 'Tab') { e.preventDefault(); wtStep(e.shiftKey ? -1 : 1); return; }
-      if (/^[1-9]$/.test(e.key) && !e.shiftKey) { e.preventDefault(); wtJump(+e.key); return; }
-    }
-    if (typing) return;
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); doUndo(); return; }
-    if (e.key === 'Escape') { if (openEditor) closeEditor(); else if (openPop) closePop(); else if ($('#qs').classList.contains('open')) closeQS(); else if (S.detail) leaveDetail(); else if (S.sel.size) { S.sel.clear(); render(); renderSel(); } }
-    if (S.recWin) return;   // record window: n, /, 1-9 belong to the table page
-    if (e.key === 'n' && !S.review) { e.preventDefault(); newRow(); }
-    if (e.key === '/' && !S.review) { e.preventDefault(); $('#bar input.inp')?.focus(); }
-    if (/^[1-9]$/.test(e.key) && !S.review) { const v = viewsOf(S.entity)[+e.key - 1]; if (v) selectEntity(S.entity, v.id); }
-  });
+/* Every global app-shell binding as a registry entry (ADR 0020 §7) — keys.js owns the mechanism and the bubble-phase
+   dispatcher; this fills it once per boot. The registration SEQUENCE is the sequence of the old keys() if-chain, so
+   the short-circuit semantics are byte-identical: ⌘K/⌘O search, ⌘R pull, desktop nav, ⌘F, ⌘Enter dialog submit before
+   the work-tab keys, then the not-typing half (⌘Z, Escape, bare n / / / 1–9 with their typing, record-window and
+   review guards). App state (TAURI, MAC, S, openEditor, openPop) is referenced inside when/run — those only evaluate
+   at keypress time, long after this file's top level ran. The capture-phase dialog listeners above and the Q/X-Ray/
+   wiki handlers stay untouched: capture runs first and their stopPropagation keeps them winning over this dispatcher.
+   preventDefault stays inside each run body exactly as in the old chain (Escape and the bare view jumps never had one). */
+function appKeys() {
+  const typing = e => e.target.closest?.('input,textarea,[contenteditable="true"]');   // the old line 2661 guard
+  const notTyping = e => !typing(e);
+  const tabbed = () => TAURI && !S.recWin;   // work tabs: desktop only — in a browser these keys belong to the browser
+  zw.keys.register({ id: 'search.open', combo: 'mod+k', run: () => openQS() });
+  zw.keys.register({ id: 'search.open_alt', combo: 'mod+o', run: () => openQS() });   // ⌘O = global search (0.11.16)
+  zw.keys.register({ id: 'app.reload', combo: 'mod+r', run: () => location.reload() });   // the ⤓ pull button (0.10.36)
+  zw.keys.register({ id: 'nav.back', combo: 'alt+ArrowLeft', when: () => TAURI && !MAC, run: () => history.back() });
+  zw.keys.register({ id: 'nav.forward', combo: 'alt+ArrowRight', when: () => TAURI && !MAC, run: () => history.forward() });
+  zw.keys.register({ id: 'nav.back_mac', combo: 'mod+[', when: () => TAURI && MAC, run: () => history.back() });   // ⌘[ / ⌘] like Safari/Finder (Mac app)
+  zw.keys.register({ id: 'nav.forward_mac', combo: 'mod+]', when: () => TAURI && MAC, run: () => history.forward() });
+  zw.keys.register({ id: 'app.find', combo: 'mod+f', when: () => TAURI && window.CSS?.highlights, run: () => openFind() });
+  zw.keys.register({ id: 'dialog.submit', combo: 'mod+Enter', when: e => !e.defaultPrevented, run: e => {   // frontmost dialog: inline editor › popover › Image Lab
+    const scope = openEditor || openPop || document.querySelector('.lab-overlay');
+    const b = scope && (scope.querySelector('[data-submit]') || scope.querySelector('.btn.primary'));
+    if (b && !b.disabled) { e.preventDefault(); b.click(); }
+  } });
+  zw.keys.register({ id: 'tabs.close_rec', combo: 'mod+w', when: () => TAURI && S.recWin, run: () => closeRecWin() });
+  zw.keys.register({ id: 'tabs.new', combo: 'mod+t', label: 'tabs.new', when: tabbed, run: e => { e.preventDefault(); wtNew(); } });
+  zw.keys.register({ id: 'tabs.close', combo: 'mod+w', label: 'tabs.close', when: tabbed, run: () => { if (WT.tabs.length < 2) closeRecWin(); else wtClose(WT.active); } });   // last tab → close the window
+  zw.keys.register({ id: 'tabs.step', combo: 'mod+Tab', when: tabbed, run: e => { e.preventDefault(); wtStep(e.shiftKey ? -1 : 1); } });
+  for (let d = 1; d <= 9; d++) zw.keys.register({ id: `tabs.jump${d}`, combo: `mod+${d}`, when: tabbed, run: e => { e.preventDefault(); wtJump(d); } });
+  zw.keys.register({ id: 'edit.undo', combo: 'mod+z', when: notTyping, run: e => { e.preventDefault(); doUndo(); } });
+  zw.keys.register({ id: 'app.escape', combo: 'Escape', when: notTyping, run: () => { if (openEditor) closeEditor(); else if (openPop) closePop(); else if ($('#qs').classList.contains('open')) closeQS(); else if (S.detail) leaveDetail(); else if (S.sel.size) { S.sel.clear(); render(); renderSel(); } } });
+  const free = e => notTyping(e) && !S.recWin && !S.review;   // record window + review pages: n, /, 1-9 belong to the page
+  zw.keys.register({ id: 'row.new', combo: 'n', when: free, run: e => { e.preventDefault(); newRow(); } });
+  zw.keys.register({ id: 'search.focus', combo: '/', when: free, run: e => { e.preventDefault(); $('#bar input.inp')?.focus(); } });
+  for (let d = 1; d <= 9; d++) zw.keys.register({ id: `view.jump${d}`, combo: `${d}`, when: free, run: () => { const v = viewsOf(S.entity)[d - 1]; if (v) selectEntity(S.entity, v.id); } });
 }
 
 /* ── live refresh ────────────────────────────────────────────────────── */

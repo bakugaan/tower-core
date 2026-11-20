@@ -1,0 +1,27 @@
+/* Kernel tooltip (ADR 0020): the two header kinds (dark 'action' bar / pale 'object' title bar), the kbd
+   chip, label/value rows and sections. Colours come only from the app.css theme tokens (both skins work);
+   sizes in rem off --fs-base. */
+#zwtip { position: fixed; z-index: 2100; max-width: 22rem; background: var(--surface); border: 1px solid var(--line-strong);
+  border-radius: var(--radius); box-shadow: 0 0.25rem 1rem color-mix(in srgb, var(--well) 80%, transparent);
+  color: var(--ink); font-size: var(--fs-sm); line-height: 1.35; pointer-events: none; }
+#zwtip[hidden] { display: none; }
+/* action (tt2): dark header bar — heading left, kbd chip right, 1px divider below the header */
+#zwtip .zwtip-h { display: flex; align-items: center; gap: 0.5rem; background: var(--well); border-bottom: 1px solid var(--line); padding: 0.3rem 0.5rem; }
+#zwtip .zwtip-hh { font-weight: 600; }
+#zwtip .zwtip-k { margin-left: auto; flex: none; font: var(--fs-xs) var(--font-mono); color: var(--ink-2);
+  background: var(--raised); border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: var(--radius);
+  padding: 0.05rem 0.35rem; white-space: nowrap; }
+/* object (tt1): wiki-titlebar look — pale/cream bar (the warm token mixed into the surface works in both skins) */
+#zwtip .zwtip-t { background: color-mix(in srgb, var(--warn) 16%, var(--surface)); color: var(--ink); font-weight: 600;
+  padding: 0.35rem 0.5rem; border-bottom: 1px solid var(--line); }
+#zwtip .zwtip-src { font: var(--fs-2xs) var(--font-mono); color: var(--muted); padding: 0.25rem 0.5rem 0; }
+#zwtip .zwtip-body { padding: 0.35rem 0.5rem; display: flex; flex-direction: column; gap: 0.15rem; }
+#zwtip .zwtip-b { color: var(--ink-2); white-space: pre-line; }
+/* sections: optional icon + small uppercase head, then 'label   value' rows */
+#zwtip .zwtip-sec { border-top: 1px solid var(--line); padding: 0.35rem 0.5rem; display: flex; flex-direction: column; gap: 0.15rem; }
+#zwtip .zwtip-sh { display: flex; align-items: center; gap: 0.35rem; font-size: var(--fs-2xs); font-weight: 600;
+  text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+#zwtip .zwtip-si { font-size: var(--fs-xs); }
+#zwtip .zwtip-row { display: flex; justify-content: space-between; gap: 1rem; }
+#zwtip .zwtip-l { color: var(--muted); }
+#zwtip .zwtip-v { color: var(--ink); text-align: right; }

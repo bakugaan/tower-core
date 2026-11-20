@@ -131,6 +131,12 @@ const LOGIN: &str = include_str!("../ui/login.html");
 /// The de/en string table + `t()` (ADR 0018). Served before app.js; the only kernel UI file allowed to
 /// contain German literals outside the Rust message table (`tower_core::i18n`).
 const I18N_JS: &str = include_str!("../ui/i18n.js");
+/// The shortcut registry (ADR 0020 §7): one source that both dispatches every global app-shell key and supplies
+/// its display string per platform/language. Served after i18n.js, before app.js — it creates window.zw for app.js.
+const KEYS_JS: &str = include_str!("../ui/keys.js");
+/// Kernel tooltip (ADR 0020): one styled element replacing the native title tooltip in both apps.
+const TOOLTIP_JS: &str = include_str!("../ui/tooltip.js");
+const TOOLTIP_CSS: &str = include_str!("../ui/tooltip.css");
 const APP_JS: &str = include_str!("../ui/app.js");
 const APP_CSS: &str = include_str!("../ui/app.css");
 const VIEWS_JS: &str = include_str!("../ui/views.js");
@@ -171,7 +177,7 @@ fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
 
 async fn auth_mw(State(st): S, mut req: Request, next: Next) -> Response {
     let path = req.uri().path().to_string();
-    let public = path.starts_with("/q-icons/") || matches!(path.as_str(), "/health" | "/login" | "/api/login" | "/app.css" | "/i18n.js" | "/app.js" | "/views.js" | "/resolve.js" | "/wiki.js" | "/quickbar.js" | "/manifest.webmanifest" | "/icon.svg" | "/apple-touch-icon.png");
+    let public = path.starts_with("/q-icons/") || matches!(path.as_str(), "/health" | "/login" | "/api/login" | "/app.css" | "/i18n.js" | "/keys.js" | "/tooltip.js" | "/tooltip.css" | "/app.js" | "/views.js" | "/resolve.js" | "/wiki.js" | "/quickbar.js" | "/manifest.webmanifest" | "/icon.svg" | "/apple-touch-icon.png");
     if public {
         return next.run(req).await;
     }
@@ -1003,6 +1009,9 @@ pub fn router(st: Arc<AppState>, app_routes: Router<Arc<AppState>>) -> Router {
         .route("/login", get(move || async move { Html(t.login) }))
         .route("/app.js", get(|| async { asset(APP_JS, "text/javascript; charset=utf-8") }))
         .route("/i18n.js", get(|| async { asset(I18N_JS, "text/javascript; charset=utf-8") }))
+        .route("/keys.js", get(|| async { asset(KEYS_JS, "text/javascript; charset=utf-8") }))
+        .route("/tooltip.js", get(|| async { asset(TOOLTIP_JS, "text/javascript; charset=utf-8") }))
+        .route("/tooltip.css", get(|| async { asset(TOOLTIP_CSS, "text/css; charset=utf-8") }))
         .route("/app.css", get(move || async move { asset(t.css, "text/css; charset=utf-8") }))
         .route("/manifest.webmanifest", get(move || async move { asset(t.manifest, "application/manifest+json") }))
         .route("/icon.svg", get(move || async move { asset(t.icon, "image/svg+xml") }))
