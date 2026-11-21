@@ -243,7 +243,9 @@ async function sysNotify(title, body, onClick) {
   } catch (e) { /* notifications are best effort */ }
 }
 function toast(msg, kind = '', action) {
-  const el = h('div', { class: `t ${kind}`, title: t('click_to_close'), onclick: () => el.remove() }, msg);
+  // left click = copy the message text (errors, results) to the clipboard and close; the action button keeps its own click
+  const text = typeof msg === 'string' ? msg : (msg?.textContent ?? String(msg));
+  const el = h('div', { class: `t ${kind}`, title: t('toast.click_to_copy'), onclick: () => { el.remove(); copyToClipboard(text); } }, msg);
   if (action) el.append(h('button', { class: 'btn sm', onclick: e => { e.stopPropagation(); action[1](); el.remove(); } }, action[0]));
   $('#toast').append(el);
   setTimeout(() => el.remove(), action ? 7000 : 3500);

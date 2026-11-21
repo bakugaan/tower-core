@@ -12,7 +12,7 @@ const I18N = {
     'busy.running': 'Läuft im Hintergrund:\n{lines}\n(Klicken für Details)',
     'busy.pill': '⚙ Läuft im Hintergrund',
     'busy.open_report': 'Bericht öffnen',
-    'click_to_close': 'Klicken zum Schließen',
+    'click_to_close': 'Klicken zum Schließen', 'toast.click_to_copy': 'Klicken zum Kopieren',
     // actions menu
     'actions': 'Aktionen', 'actions.menu': '⚡ Aktionen ▾',
     // confirm dialog
@@ -381,7 +381,7 @@ const I18N = {
     'busy.running': 'Running in background:\n{lines}\n(Click for details)',
     'busy.pill': '⚙ Running in background',
     'busy.open_report': 'Open report',
-    'click_to_close': 'Click to close',
+    'click_to_close': 'Click to close', 'toast.click_to_copy': 'Click to copy',
     'actions': 'Actions', 'actions.menu': '⚡ Actions ▾',
     'ok': 'OK', 'cancel': 'Cancel',
     'conflict.reload': 'Conflict: {msg}. The row was reloaded.',
