@@ -231,6 +231,9 @@ input[type=checkbox]:not([disabled]), input[type=radio]:not([disabled]), label:h
 .card .tt { font-weight: 500; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .card .pv { font-size: var(--fs-sm); color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card .pv .k { color: var(--faint); margin-right: 4px; }
+.card .pv.pck { display: flex; align-items: center; gap: 6px; }
+.card .pv.pck .check { margin: 0; flex: none; }
+.card .pv.pck .pck-l { overflow: hidden; text-overflow: ellipsis; }
 .card .ck { position: absolute; top: 6px; left: 6px; opacity: 0; }
 .card.sel .ck { opacity: 1; }
 .ghead { font-weight: 500; margin: 14px 0 8px; display: flex; gap: 10px; align-items: center; }

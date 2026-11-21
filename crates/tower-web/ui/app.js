@@ -1288,6 +1288,8 @@ function cardEl(ek, r, cols, opts = {}, V = S) {
   for (const f of cols) {
     if (f.key === ENT(ek).title_field) continue;
     const node = renderVal(ek, f, valOf(r, f.key, V)); if (node == null) continue;
+    // Gallery: a checkbox alone says nothing — name the property right of it ("[x] Active").
+    if (f.kind === 'checkbox' && opts.ckLabel) { bd.append(h('div', { class: 'pv pck' }, node, h('span', { class: 'pck-l' }, f.label))); continue; }
     bd.append(h('div', { class: 'pv' }, ...[node].flat()));
   }
   c.append(bd);
@@ -1347,7 +1349,7 @@ function renderGallery(host, V = S) {
   eachBlock(sc, rows => {
     const gal = h('div', { class: `gal ${V.cfg.card_size || 'medium'}` });
     let n = 0; const LIMIT = 300;
-    const more = () => { const frag = document.createDocumentFragment(); rows.slice(n, n + LIMIT).forEach(r => frag.append(cardEl(V.entity, r, cols, {}, V))); gal.append(frag); n += LIMIT; if (n < rows.length) gal.append(h('button', { class: 'btn', onclick: e => { e.target.remove(); more(); } }, t('gallery.load_more', { n: rows.length - n }))); };
+    const more = () => { const frag = document.createDocumentFragment(); rows.slice(n, n + LIMIT).forEach(r => frag.append(cardEl(V.entity, r, cols, { ckLabel: true }, V))); gal.append(frag); n += LIMIT; if (n < rows.length) gal.append(h('button', { class: 'btn', onclick: e => { e.target.remove(); more(); } }, t('gallery.load_more', { n: rows.length - n }))); };
     more(); sc.append(gal);
   }, rerender, V);
   host.append(sc);
