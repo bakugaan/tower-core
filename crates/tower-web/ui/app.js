@@ -1233,7 +1233,7 @@ function headerSort(k) {
 let dragCol = null, colResizing = false;
 /** Move column `from` to the place of column `to` in the view config; saved automatically. */
 function moveCol(from, to) {
-  if (!S.cfg.columns?.length) S.cfg.columns = visibleCols(V).map(c => ({ field: c.key }));
+  if (!S.cfg.columns?.length) S.cfg.columns = visibleCols(S).map(c => ({ field: c.key }));
   const cs = S.cfg.columns; const i = cs.findIndex(c => c.field === from), j = cs.findIndex(c => c.field === to);
   if (i < 0 || j < 0 || i === j) return;
   cs.splice(j, 0, ...cs.splice(i, 1));
@@ -1241,13 +1241,13 @@ function moveCol(from, to) {
 }
 function resizeCol(ev, f) {
   ev.preventDefault(); ev.stopPropagation(); colResizing = true;
-  const x0 = ev.clientX, w0 = width(f, V);
+  const x0 = ev.clientX, w0 = width(f, S);
   const move = e => { setW(f, Math.max(50, w0 + e.clientX - x0)); };
   const up = () => { colResizing = false; dragEndAt = Date.now(); document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up); render(); autoSave(t('col.width_saved')); renderBar(); };
   document.addEventListener('mousemove', move); document.addEventListener('mouseup', up);
 }
 function setW(f, w) {
-  if (!S.cfg.columns?.length) S.cfg.columns = visibleCols(V).map(c => ({ field: c.key }));
+  if (!S.cfg.columns?.length) S.cfg.columns = visibleCols(S).map(c => ({ field: c.key }));
   const c = S.cfg.columns.find(c => c.field === f.key); if (c) c.width = Math.round(w);
   $$(`.tbl .c`).forEach(() => {}); // live resize is cheap enough via full render on mouseup
 }
