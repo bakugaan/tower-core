@@ -579,6 +579,7 @@ body.xray::after { content: "Alt-View"; position: fixed; right: 12px; bottom: 12
 .pop.ctx .mi { display: flex; width: 100%; align-items: center; gap: 18px; justify-content: space-between; padding: 5px 9px; background: none; border: 0; border-radius: 4px; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .pop.ctx .mi:hover, .pop.ctx .mi:focus-visible { background: var(--raised); outline: none; }
 .pop.ctx .mi .kb { color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
+.pop.ctx .mi.danger { color: var(--bad); }
 .pop.ctx .sep { height: 1px; margin: 4px 6px; background: var(--line); }
 
 /* document viewer #doc= (ADR 0013 §4) */

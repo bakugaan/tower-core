@@ -524,8 +524,25 @@ function ctxHints() {
   if (TAURI && MAC) return { tab: t('hint.middle_click'), win: t('hint.double_cmd') };
   return { tab: MAC ? t('hint.middle_click') : t('hint.ctrl_middle'), win: t('hint.double_cmd') };
 }
+/** The record a right-clicked element stands for in the open view (table row/cell, gallery/board card, list item):
+ *  {ek, id} while the view is live (an entity view, not the trash, not a page or a read-only Start widget) — the
+ *  same rows the selection bar's trash button acts on (every logged-in user may trash; `permits` has no roles yet).
+ *  Relation chips and crumbs point at another record and never qualify. */
+function ctxRecord(el) {
+  if (S.review || S.trash || S.recWin || el.closest('.chip.rel,.crumbs')) return null;
+  const rec = el.closest('#view .r[data-id],#view .card[data-id],#view .li[data-id]'); if (!rec) return null;
+  const ek = S.entity, id = +rec.dataset.id;
+  return ek && id && ENT(ek) ? { ek, id } : null;
+}
+async function ctxDelete(rec) {
+  const r = await api(`/api/trash/${rec.ek}`, { body: { ids: [rec.id] } }).catch(fail);
+  if (!r) return;
+  S.sel.delete(rec.id);
+  if (S.detail?.entity === rec.ek && S.detail?.id === rec.id) closeDetail();
+  pushUndo(r.batch, t('row.deleted')); load(true);
+}
 function ctxMenu(el, x, y) {
-  const href = el.dataset.href, title = wtLabel(el), k = ctxHints();
+  const href = el.dataset.href || (ctxRecord(el) ? addrOf(S.entity, +el.closest('[data-id]').dataset.id) : ''), title = wtLabel(el), k = ctxHints();
   const did = docIdOf(href), info = did && DOCS.get(did);
   const items = [];
   if (did) items.push([t('ctx.open'), '', () => info ? openDoc(info.doc, href) : openIn(href, 'tab', title, { activate: true })]);
@@ -534,12 +551,14 @@ function ctxMenu(el, x, y) {
   items.push(null, [t('ctx.copy_link'), '', () => copyToClipboard(absLink(href), t('toast.copied_link'))]);
   const wr = zw.wiki?.ref(el);   // ADR 0014: the same resolver as MOD + middle click
   if (wr) items.push([t('ctx.wiki_explain'), `${MOD}+Mittelklick`, () => zw.wiki.open(wr.key, wr.rec)]);
+  const rec = ctxRecord(el);   // Delete = the kernel soft delete (trash), undo toast like the bulk trash; always last
+  if (rec) items.push(null, [t('ctx.delete'), '', () => ctxDelete(rec), 'danger']);
   const p = pop(el, p => {
     p.classList.add('ctx'); p.dataset.kind = 'ctx'; p.setAttribute('role', 'menu');
     for (const it of items) {
       if (!it) { p.append(h('div', { class: 'sep' })); continue; }
-      const [label, hint, run] = it;
-      p.append(h('button', { class: 'mi', type: 'button', role: 'menuitem', onclick: ev => { ev.stopPropagation(); closePop(); run(); } },
+      const [label, hint, run, cls] = it;
+      p.append(h('button', { class: `mi ${cls || ''}`, type: 'button', role: 'menuitem', onclick: ev => { ev.stopPropagation(); closePop(); run(); } },
         h('span', {}, label), hint ? h('span', { class: 'kb' }, hint) : null));
     }
     p.addEventListener('keydown', ev => {
@@ -553,7 +572,7 @@ function ctxMenu(el, x, y) {
 }
 document.addEventListener('contextmenu', e => {
   if (e.shiftKey || justDragged() || noOpenTarget(e.target) || openEditor) return;
-  const el = e.target.closest('[data-href]'); if (!el || !el.dataset.href) return;
+  const el = e.target.closest('[data-href]') || (ctxRecord(e.target) && e.target.closest('[data-id]')); if (!el || !(el.dataset.href || ctxRecord(el))) return;
   const s = getSelection();
   if (s && !s.isCollapsed && s.toString().trim() && el.contains(s.anchorNode)) return;   // keep native "Copy"
   e.preventDefault(); e.stopPropagation();

@@ -409,7 +409,7 @@ const DE: &[(&str, &str)] = &[
     ("every element with data-href", "jedes Element mit data-href"),
     ("Right-click a row, card, link, document", "Rechtsklick auf Zeile, Karte, Link, Dokument"),
     ("Entries", "Einträge"),
-    ("„In neuem Tab / Fenster öffnen“ · „Link kopieren“ · „Mit Programm öffnen“ / „Herunterladen“ · „Im Wiki erklären“", "In neuem Tab / Fenster öffnen · Link kopieren · Mit Programm öffnen / Herunterladen · Im Wiki erklären"),
+    ("„In neuem Tab / Fenster öffnen“ · „Link kopieren“ · „Mit Programm öffnen“ / „Herunterladen“ · „Im Wiki erklären“ · „Löschen“ (last; a record in the live view → trash, undo toast)", "In neuem Tab / Fenster öffnen · Link kopieren · Mit Programm öffnen / Herunterladen · Im Wiki erklären · Löschen (zuletzt; ein Datensatz der offenen Ansicht → Papierkorb, Rückgängig-Toast)"),
     ("one capture contextmenu listener on [data-href]", "ein capture-contextmenu-Listener auf [data-href]"),
     ("Desktop: open_system (Tauri) · browser: download", "Desktop: open_system (Tauri) · Browser: Download"),
     // ui:start

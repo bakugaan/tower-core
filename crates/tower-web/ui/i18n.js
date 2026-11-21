@@ -75,7 +75,7 @@ const I18N = {
     'doc.open_failed': 'Öffnen fehlgeschlagen: ',
     // context menu + work tabs
     'ctx.open': 'Öffnen', 'ctx.new_tab': 'In neuem Tab öffnen', 'ctx.new_window': 'In neuem Fenster öffnen',
-    'ctx.download': 'Herunterladen', 'ctx.open_with': 'Mit Programm öffnen', 'ctx.copy_link': 'Link kopieren',
+    'ctx.download': 'Herunterladen', 'ctx.delete': 'Löschen', 'ctx.open_with': 'Mit Programm öffnen', 'ctx.copy_link': 'Link kopieren',
     'ctx.wiki_explain': 'Im Wiki erklären', 'ctx.wiki_explain_title': 'Im Wiki erklären ({kb})',
     'hint.middle_click': 'Mittelklick', 'hint.ctrl_middle': 'Strg+Klick · Mittelklick',
     'hint.double_cmd': 'Doppelklick · ⌘+Klick',
@@ -426,7 +426,7 @@ const I18N = {
     'doc.copy_opened': 'Copy opened — please re-upload changes',
     'doc.open_failed': 'Failed to open: ',
     'ctx.open': 'Open', 'ctx.new_tab': 'Open in new tab', 'ctx.new_window': 'Open in new window',
-    'ctx.download': 'Download', 'ctx.open_with': 'Open with program', 'ctx.copy_link': 'Copy link',
+    'ctx.download': 'Download', 'ctx.delete': 'Delete', 'ctx.open_with': 'Open with program', 'ctx.copy_link': 'Copy link',
     'ctx.wiki_explain': 'Explain in the Wiki', 'ctx.wiki_explain_title': 'Explain in the Wiki ({kb})',
     'hint.middle_click': 'Middle click', 'hint.ctrl_middle': 'Ctrl+click · middle click',
     'hint.double_cmd': 'Double click · ⌘+click',

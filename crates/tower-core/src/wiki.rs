@@ -1091,7 +1091,7 @@ pub const CONCEPTS: &[Concept] = &[
     Concept {
         key: "ui:context-menu", name: "Right-click menu", icon: "☰", group: "Navigate", kinds: &["UI"], adrs: &["0013"],
         stats: &[("Where","every element with data-href")],
-        how: &[("Open","Right-click a row, card, link, document"), ("Entries","„In neuem Tab / Fenster öffnen“ · „Link kopieren“ · „Mit Programm öffnen“ / „Herunterladen“ · „Im Wiki erklären“")],
+        how: &[("Open","Right-click a row, card, link, document"), ("Entries","„In neuem Tab / Fenster öffnen“ · „Link kopieren“ · „Mit Programm öffnen“ / „Herunterladen“ · „Im Wiki erklären“ · „Löschen“ (last; a record in the live view → trash, undo toast)")],
         chain: &[("app.js ctxMenu(el, x, y)","one capture contextmenu listener on [data-href]"), ("openIn(…, 'system')","Desktop: open_system (Tauri) · browser: download")],
         src: &[("crates/tower-web/ui/app.js","ctxMenu · ctxHints · openSystem")],
         refs: &["ui:worktabs", "ui:wiki"],
