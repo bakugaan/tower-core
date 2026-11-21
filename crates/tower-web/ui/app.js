@@ -44,7 +44,7 @@ const PAGE = document.currentScript?.dataset.page;
 let M = null;             // meta: entities, options, views, csrf
 let S = {
   entity: null,              // home page: the app's home entity (/api/meta.app.home; a #e= hash overrides)
-  viewId: null, cfg: null, data: null, sel: new Set(), search: '', trash: false,
+  viewId: null, cfg: null, hsort: null, data: null, sel: new Set(), search: '', trash: false,
   collapsed: new Set(), undo: [], detail: null, review: false,
   hist: false,               // History page (Alt-View only, 0.10.41) — shown with review = true
   start: false,              // Start page (ADR 0010) — shown with review = true too: "no data view is open"
@@ -797,6 +797,7 @@ function selectEntity(ek, viewId) {
   const v = vs.find(v => v.id === viewId) || vs.find(v => v.id === remembered) || vs.find(v => !v.owner) || vs[0];
   S.viewId = v?.id ?? null;
   S.cfg = structuredClone(v?.config || {});
+  S.hsort = null;            // a header-click sort lives only while this view stays open
   S.vtype = v?.type || 'table';
   dirty = false; S.collapsed.clear();
   if (openPop) closePop();
@@ -1059,7 +1060,7 @@ async function load(keepScroll = false) {
   const t0 = performance.now();
   const veilT = setTimeout(() => { if (seq === loadSeq && !$('#view > .zw-veil')) $('#view').append(h('div', { class: 'zw-veil' }, loader('lg'))); }, keepScroll ? 400 : 120);
   let d;
-  try { d = await api('/api/query', { body: { entity: S.entity, config: { ...S.cfg }, extra, trash: S.trash } }); }
+  try { d = await api('/api/query', { body: { entity: S.entity, config: { ...S.cfg, ...(S.hsort ? { sorts: S.hsort } : {}) }, extra, trash: S.trash } }); }
   catch (e) { clearTimeout(veilT); if (seq === loadSeq) $('#view > .zw-veil')?.remove(); fail(e); return; }
   clearTimeout(veilT);
   if (seq !== loadSeq) return;
@@ -1140,7 +1141,7 @@ function renderTable(host, V = S) {
   hd.append(V.ro ? h('div', { class: 'c ck frozen', style: 'left:0' }) : h('div', { class: 'c ck frozen', style: 'left:0', onclick: ev => { if (ev.target === ev.currentTarget) ev.currentTarget.querySelector('input')?.click(); } }, h('input', { type: 'checkbox', class: 'check', onchange: ev => { if (ev.target.checked) V.data.rows.forEach(r => V.sel.add(r.id)); else V.sel.clear(); renderRows(true); renderSel(); } })));
   if (hasThumb) hd.append(h('div', { class: 'c th frozen', style: `left:34px;width:${TH_W}px` }));
   cols.forEach((f, i) => {
-    const s = V.cfg.sorts?.find(s => s.field === f.key);
+    const s = (V.hsort || V.cfg.sorts)?.find(s => s.field === f.key);
     const c = h('div', { class: `c ${NUMK.has(f.kind) ? 'num' : ''} ${i < frozenN ? 'frozen' : ''}`, draggable: V.ro ? null : 'true', 'data-f': f.key, style: `width:${width(f, V)}px;${i < frozenN ? `left:${lefts[i]}px` : ''}`, title: V.ro ? null : t('col.hint'), onclick: ev => { if (V.ro || ev.target.classList.contains('rs')) return; headerSort(f.key); } },
       h('span', { class: 'nm' }, FL(f)), s ? (s.dir === 'desc' ? ' ↓' : ' ↑') : '', h('span', { class: 'xr-only xr-key' }, f.key), V.ro ? null : h('div', { class: 'rs', onmousedown: ev => resizeCol(ev, f) }));
     if (V.ro) { hd.append(c); return; }
@@ -1217,13 +1218,17 @@ function renderTable(host, V = S) {
   host._rerender = () => renderRows(true);
   renderRows(true);
 }
+/** Header click = a temporary sort (S.hsort) on top of the saved view: never saved, dropped when the view is
+ *  left (selectEntity) or the saved sort is edited. Cycle per column: asc → desc → off. */
 function headerSort(k) {
-  const s = S.cfg.sorts || (S.cfg.sorts = []);
+  const s = structuredClone(S.hsort || S.cfg.sorts || []);
   const cur = s.find(x => x.field === k);
-  if (!cur) S.cfg.sorts = [{ field: k, dir: 'asc' }];
-  else if (cur.dir === 'asc') cur.dir = 'desc';
-  else S.cfg.sorts = s.filter(x => x !== cur);
-  changed();
+  let next;
+  if (!cur) next = [{ field: k, dir: 'asc' }];
+  else if (cur.dir === 'asc') { cur.dir = 'desc'; next = s; }
+  else next = s.filter(x => x !== cur);
+  S.hsort = JSON.stringify(next) === JSON.stringify(S.cfg.sorts || []) ? null : next;
+  load();
 }
 let dragCol = null, colResizing = false;
 /** Move column `from` to the place of column `to` in the view config; saved automatically. */
@@ -1790,7 +1795,8 @@ function valueInput(ek, f, it) {
   return h('input', { class: 'inp', value: it.value ?? '', style: 'width:140px', inputmode: NUMK.has(k) ? 'decimal' : null, oninput: e => set(NUMK.has(k) ? (e.target.value === '' ? null : +e.target.value.replace(',', '.')) : e.target.value) });
 }
 function renderBarKeepPop() { const p = openPop; openPop = null; renderBar(); openPop = p; }
-function sortEditor(apply) {
+function sortEditor(apply0) {
+  const apply = () => { S.hsort = null; apply0(); };   // editing the saved sort drops a header-click sort
   const ek = S.entity; const fields = ENT(ek).fields.filter(f => f.kind !== 'image');
   const box = h('div', {});
   (S.cfg.sorts || []).forEach((s, i) => box.append(h('div', { class: 'rowf' },
@@ -1801,7 +1807,8 @@ function sortEditor(apply) {
   box.append(h('button', { class: 'btn sm', onclick: () => { (S.cfg.sorts ||= []).push({ field: fields[0].key, dir: 'asc' }); apply(); } }, t('sort.add')));
   return box;
 }
-function sortEditor(apply) {
+function sortEditor(apply0) {
+  const apply = () => { S.hsort = null; apply0(); };   // editing the saved sort drops a header-click sort
   const ek = S.entity; const fields = ENT(ek).fields.filter(f => f.kind !== 'image');
   const box = h('div', {});
   (S.cfg.sorts || []).forEach((s, i) => box.append(h('div', { class: 'rowf' },
