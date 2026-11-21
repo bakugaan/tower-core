@@ -113,7 +113,7 @@
   /* ── quickbar strip (C1): 8 slots bottom-right, user_prefs "quickbar" = {slots: [slot|null × 8]} ──────────
      slot = {kind: view|record|module|action|create, id, label?, icon?}; record id = "<entity>:<id>", action id = "<module>.<action>",
      create id = "<entity>" (click = new row of it, ADR 0021).
-     Q + click a slot = bind (replace) · right-click = clear · click = navigate / pick up the action. */
+     Q + click a slot = bind (replace) · Cmd/Ctrl+right-click = clear · click = navigate / pick up the action. */
   const N = 8;
   const slots = () => { const s = M?.me?.prefs?.quickbar?.slots; return Array.from({ length: N }, (_, i) => s?.[i] || null); };
   async function saveBar(a) {
@@ -174,6 +174,8 @@
       });
       bar.addEventListener('contextmenu', e => {
         const el = e.target.closest('.qslot'); if (!el) return;
+        // clearing a slot takes the mod key (Mac ⌘, else Ctrl) — plain right-click falls through to the native menu
+        if (!(/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? e.metaKey : e.ctrlKey)) return;
         e.preventDefault();
         const a = slots(); const i = +el.dataset.slot; if (!a[i]) return;
         a[i] = null; saveBar(a); toast(t('q.slot_cleared', { n: i + 1 }));
