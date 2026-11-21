@@ -1339,6 +1339,7 @@ function renderList(host, V = S) {
   host.append(sc);
 }
 let dragBoardCol = null;   // gkey of the board column being dragged
+let dragBoardCard = null;  // row id of the board card being dragged (a JS variable: WebKitGTK drops custom dataTransfer types)
 /** Move board column `from` to the place of column `to` (both gkeys); the full order goes to the view's board_order. */
 function moveBoardCol(names, from, to) {
   const all = [...names];
@@ -1389,20 +1390,24 @@ function renderBoard(host, V = S) {
       labelDrag(ch, () => { dragBoardCol = me; });
       ch.addEventListener('dragend', () => { dragBoardCol = null; $$('.board .col.dropat').forEach(x => x.classList.remove('dropat')); });
       col.addEventListener('dragover', e => {
-        e.preventDefault();
-        if (dragBoardCol) { if (dragBoardCol !== me) col.classList.add('dropat'); } else col.classList.add('drop');
+        if (dragBoardCol) { e.preventDefault(); if (dragBoardCol !== me) col.classList.add('dropat'); } else if (dragBoardCard != null) { e.preventDefault(); col.classList.add('drop'); }
       });
       col.addEventListener('dragleave', e => { if (!col.contains(e.relatedTarget)) col.classList.remove('drop', 'dropat'); });
       col.addEventListener('drop', async e => {
         e.preventDefault(); col.classList.remove('drop', 'dropat');
         if (dragBoardCol) { const from = dragBoardCol; dragBoardCol = null; moveBoardCol(names, from, me); return; }
-        const id = +e.dataTransfer.getData('text/zw-id'); const r = V.data.rows.find(r => r.id === id); if (!r) return;
+        // a card dropped on another column writes the board's group field (PATCH, version-checked, audited, undoable;
+        // a 409 toasts and reloads in saveField). Same column → nothing to write.
+        const id = dragBoardCard; dragBoardCard = null; const r = V.data.rows.find(r => r.id === id); if (!r) return;
+        if (gkey(valOf(r, by, V) ?? null) === me) return;
         await saveField(ek, r, by, name || null);
       });
       board.append(col);
     }
     if (V.ro) { sc.append(board); continue; }
-    board.addEventListener('dragstart', e => { const c = e.target.closest('.card'); if (c) e.dataTransfer.setData('text/zw-id', c.dataset.id); });
+    // card drag: id in a JS variable + empty text/plain (WebKitGTK delivers 'drop' only with data, like labelDrag)
+    board.addEventListener('dragstart', e => { const c = e.target.closest('.card'); if (!c || dragBoardCol) return; dragBoardCard = +c.dataset.id; e.dataTransfer.setData('text/plain', ''); e.dataTransfer.effectAllowed = 'move'; });
+    board.addEventListener('dragend', () => { dragBoardCard = null; $$('.board .col.drop').forEach(x => x.classList.remove('drop')); });
     sc.append(board);
   }
   host.append(sc);
