@@ -294,6 +294,22 @@
     if (ghost && !raf) raf = requestAnimationFrame(place);
   }, { passive: true, capture: true });
 
+  /* ── digit keys 1–8 → quickbar slot N: module/view = navigate, everything else = pick up as the pipette ──
+     Registered here (top level, before app.js boot() runs appKeys()), so they precede view.jumpN in the registry;
+     an empty slot returns false from when() and the digit falls through to view.jumpN unchanged. */
+  const NAV = new Set(['module', 'view']);
+  for (let d = 1; d <= N; d++) zw.keys.register({
+    id: `qbar.slot${d}`, combo: `${d}`,
+    when: e => !mq.matches && !S.recWin && !busy(e) && !!slots()[d - 1],
+    run: e => {
+      e.preventDefault();
+      const s = slots()[d - 1], r = resolve(s);
+      if (!r) { toast(t('q.slot_gone', { label: s.label || s.id }), 'warn'); return; }
+      if (NAV.has(s.kind)) { clear(); S.start = false; r.go(); return; }
+      const p = slotPay(s, r); if (p) grab(p);
+    },
+  });
+
   window.addEventListener('keydown', e => {
     if (S.q && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); clear(); return; }
     if (e.key !== 'q' && e.key !== 'Q') return;
