@@ -724,7 +724,8 @@ body[data-layout="header"] #side .nav > span:first-child { flex: none; }
 body[data-layout="header"] #side .nav.pin .pnm { max-width: 160px; }
 body[data-layout="header"] #side .sep { flex: none; width: 1px; height: 18px; margin: 0 6px; }
 body[data-layout="header"] #side .grow { flex: 1 1 0; min-width: 8px; }
-body[data-layout="header"] #side .htools { flex: none; display: flex; align-items: center; gap: 4px; margin-left: 4px; }
+/* 📖 + ☰: pinned at the right edge at every width — when pins + nav overflow the bar scrolls sideways under it */
+body[data-layout="header"] #side .htools { flex: none; display: flex; align-items: center; gap: 4px; margin-left: 4px; position: sticky; right: 0; z-index: 1; background: var(--bg); box-shadow: -8px 0 8px var(--bg); }
 body[data-layout="header"] #side .htools > .btn { flex: none; }
 body[data-layout="header"] #detail[data-mode="full"] { left: 0; }
 .pop.hfoot .foot { display: flex; flex-direction: column; gap: 8px; font-size: var(--fs-sm); color: var(--muted); }
@@ -734,8 +735,4 @@ body[data-layout="header"] #detail[data-mode="full"] { left: 0; }
   body[data-layout="header"] #menu { display: none; }
   body[data-layout="header"] #side .nav .n, body[data-layout="header"] #side .brand .ver { display: none; }
   body[data-layout="header"] #side .brand { font-size: var(--fs-xl); padding-right: 8px; }
-}
-@media (max-width: 820px) {
-  /* narrow: the bar scrolls sideways, the 📖 + ☰ group stays pinned at the right edge */
-  body[data-layout="header"] #side .htools { position: sticky; right: 0; background: var(--bg); box-shadow: -8px 0 8px var(--bg); }
 }
