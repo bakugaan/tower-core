@@ -6,7 +6,7 @@
    recycle under a stationary cursor), its token goes to the clipboard, and a half-transparent ghost of the held thing
    follows the pointer at its bottom-left. While armed, a capture-phase click handler swallows the next click and
    hands it to the drop resolver (C3: bind / link / copy value / run action / app drops via zw.registerDrop). Esc / right-click / a click with no drop
-   target clears and releases the swallow. */
+   target clears and releases the swallow. Cmd/Ctrl+click on a drop target applies it and keeps the pipette armed. */
 'use strict';
 (() => {
   const MOBILE = '(hover: none), (pointer: coarse), (max-width: 820px)';
@@ -64,8 +64,9 @@
     if (S.q) mark();
   }
 
+  let hold = false;   // Cmd/Ctrl+click drop: the verb's own clear() is skipped, the pipette stays armed for the next row
   function clear() {
-    if (!S.q) return;
+    if (!S.q || hold) return;
     S.q = null;
     ghost?.remove(); ghost = null;
     document.body.classList.remove('q-armed', 'q-no');
@@ -325,7 +326,9 @@
     e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
     const verb = dropFor(S.q, e.target);
     if (verb === ILLEGAL) return;   // ✗: the click does nothing, the pipette stays armed
-    if (verb) verb(); else clear();
+    if (!verb) { clear(); return; }
+    hold = e.metaKey || e.ctrlKey;   // Cmd/Ctrl held = apply and keep the pipette (repeat the drop on more rows)
+    try { verb(); } finally { hold = false; }
   }, true);
 
   document.addEventListener('contextmenu', e => {
