@@ -728,7 +728,6 @@ async function boot() {
   appKeys(); xrayKeys();
   $('#menu').addEventListener('click', () => $('#side').classList.toggle('open'));
   $('#gear').addEventListener('click', e => viewSettings(e.currentTarget));
-  $('#wikib')?.addEventListener('click', () => zw.wiki?.open(null));
   $('#peekbg').addEventListener('click', leaveDetail);
   new ResizeObserver(() => requestAnimationFrame(fitTabs)).observe($('#top'));
   addEventListener('hashchange', () => {
@@ -783,6 +782,10 @@ function renderSide() {
   if (header) side.append(h('div', { class: 'grow' }));   // header bar: tools + menu sit at the right edge
   zwHook('side').forEach(el => side.append(el));
   side.append(h('div', { class: `nav xr-only ${S.hist ? 'on' : ''}`, 'data-href': '#history', 'data-title': t('history'), onclick: () => { showHistory(); close(); } }, '↺', t('history')));
+  const wikiTitle = t('wiki.button_title', { app: M.app?.name || '' });
+  const openWiki = () => { close(); zw.wiki?.open(null); };
+  // the Wiki is app-wide → global header, never #top (the view header holds only view-scoped controls)
+  if (!header) side.append(h('div', { class: 'nav', id: 'wikib', title: wikiTitle, 'aria-label': 'Wiki', onclick: openWiki }, '📖', 'Wiki'));
   side.append(h('div', { class: 'nav', onclick: () => openQS() }, '⌕', t('search'), h('span', { class: 'n' }, zw.keys.display('search.open_alt'))));
   const foot = () => h('div', { class: 'foot' },
     h('div', {}, t('side.signed_in', { user: M.user })),
@@ -796,7 +799,8 @@ function renderSide() {
   // header bar: the footer (user, font size, theme, sign out, module foot lines) behind one menu button
   const mb = h('button', { class: 'btn hmenu', title: t('menu'), 'aria-label': t('menu') }, '☰');
   mb.addEventListener('click', e => { e.stopPropagation(); if (openPop?._anchor === mb) { closePop(); return; } const p = pop(mb, p => p.append(foot())); p.classList.add('hfoot'); const r = mb.getBoundingClientRect(); p.style.left = Math.max(4, r.right - p.offsetWidth) + 'px'; });
-  side.append(mb);
+  // 📖 + ☰ share one right-edge group: on a narrow screen the bar scrolls sideways and this group stays pinned
+  side.append(h('div', { class: 'htools' }, h('button', { class: 'btn', id: 'wikib', title: wikiTitle, 'aria-label': 'Wiki', onclick: openWiki }, '📖'), mb));
 }
 
 /* ── views ───────────────────────────────────────────────────────────── */

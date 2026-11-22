@@ -23,12 +23,13 @@
   <aside id="side"></aside>
   <main id="main">
     <div id="wtabs" hidden></div>
+    <!-- #top holds only view-scoped controls (menu on mobile, title/crumbs, tabs, ⚙ view settings).
+         App-wide controls (📖 Wiki, search, history, module tools) go in the global header #side (renderSide / zwHook('side')). -->
     <div id="top">
       <button class="btn" id="menu" data-t="menu" data-t-attr="title" title="Menü">☰</button>
       <h1 id="title">{{APP}}</h1>
       <div id="tabs"></div>
       <button class="btn" id="gear" data-t="view.settings" data-t-attr="title" title="Ansichtseinstellungen" hidden>⚙</button>
-      <button class="btn" id="wikib" data-t="wiki.button_title" data-t-attr="title" data-t-vars='{"app":"{{APP}}"}' title="Wiki — wie {{APP}} gebaut ist (auf etwas: Strg/⌘+Mittelklick)" aria-label="Wiki">📖</button>
     </div>
     <div id="bar"></div>
     <div id="selbar"></div>
