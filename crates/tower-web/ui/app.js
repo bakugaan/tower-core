@@ -1472,8 +1472,15 @@ function toggleSel(id, shift) {
 function renderSel() {
   const bar = $('#selbar'); const n = S.sel.size; bar.classList.toggle('on', n > 0); bar.innerHTML = ''; if (!n) return;
   const ek = S.entity; const editable = ENT(ek).fields.filter(f => f.editable);
-  const fs = h('select', { class: 'inp' }, h('option', { value: '' }, t('sel.set_property')), editable.map(f => h('option', { value: f.key }, FL(f))));
-  fs.addEventListener('change', () => { const f = FLD(ek, fs.value); if (f) bulkEdit(fs, f); fs.value = ''; });
+  // a kernel pop menu, not a native <select>: the WebKitGTK select popup closed as soon as the pointer left an
+  // option, and the SSE reload rebuilds this bar (innerHTML) under an open select — a body-level .pop survives both
+  const fs = h('button', { class: 'btn', type: 'button', 'aria-haspopup': 'menu', onclick: ev => {
+    const b = ev.currentTarget; if (openPop?._anchor === b) { closePop(); return; }
+    pop(b, p => {
+      p.classList.add('ctx'); p.setAttribute('role', 'menu');
+      for (const f of editable) p.append(h('button', { class: 'mi', type: 'button', role: 'menuitem', onclick: e2 => { e2.stopPropagation(); closePop(); bulkEdit(b.isConnected ? b : ($('#selbar [aria-haspopup]') || b), f); } }, h('span', {}, FL(f))));
+    });
+  } }, t('sel.set_property'));
   bar.append(h('b', {}, t('sel.n_selected', { n })), fs,
     ...actionButtons(ek, 'selection', { get ids() { return [...S.sel]; }, n, live: !S.trash, after: () => load(true) }),
     S.trash ? h('button', { class: 'btn', onclick: () => trash(true) }, t('sel.restore')) : h('button', { class: 'btn danger', onclick: () => trash(false) }, t('sel.to_trash')),
