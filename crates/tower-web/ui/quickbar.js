@@ -294,10 +294,10 @@
     if (ghost && !raf) raf = requestAnimationFrame(place);
   }, { passive: true, capture: true });
 
-  /* ── digit keys 1–8 → quickbar slot N: module/view = navigate, everything else = pick up as the pipette ──
-     Registered here (top level, before app.js boot() runs appKeys()), so they precede view.jumpN in the registry;
-     an empty slot returns false from when() and the digit falls through to view.jumpN unchanged. */
-  const NAV = new Set(['module', 'view']);
+  /* ── digit keys 1–8 → quickbar slot N: whatever a click on the slot does when it stands on its own (module/view/record
+     open, create = new row) runs; an action needs a target row, so it is picked up as the pipette instead.
+     Empty slot: when() is false and the digit does nothing (the bare view jumps 1–9 are gone since v0.7.11). */
+  const PICK = new Set(['action']);
   for (let d = 1; d <= N; d++) zw.keys.register({
     id: `qbar.slot${d}`, combo: `${d}`,
     when: e => !mq.matches && !S.recWin && !busy(e) && !!slots()[d - 1],
@@ -305,8 +305,8 @@
       e.preventDefault();
       const s = slots()[d - 1], r = resolve(s);
       if (!r) { toast(t('q.slot_gone', { label: s.label || s.id }), 'warn'); return; }
-      if (NAV.has(s.kind)) { clear(); S.start = false; r.go(); return; }
-      const p = slotPay(s, r); if (p) grab(p);
+      if (PICK.has(s.kind)) { const p = slotPay(s, r); if (p) grab(p); return; }
+      clear(); if (s.kind !== 'create') S.start = false; r.go();   // same as the click handler
     },
   });
 

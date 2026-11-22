@@ -2710,11 +2710,11 @@ function xrayKeys() {
 /* Every global app-shell binding as a registry entry (ADR 0020 §7) — keys.js owns the mechanism and the bubble-phase
    dispatcher; this fills it once per boot. The registration SEQUENCE is the sequence of the old keys() if-chain, so
    the short-circuit semantics are byte-identical: ⌘K/⌘O search, ⌘R pull, desktop nav, ⌘F, ⌘Enter dialog submit before
-   the work-tab keys, then the not-typing half (⌘Z, Escape, bare n / / / 1–9 with their typing, record-window and
+   the work-tab keys, then the not-typing half (⌘Z, Escape, bare n / / with their typing, record-window and
    review guards). App state (TAURI, MAC, S, openEditor, openPop) is referenced inside when/run — those only evaluate
    at keypress time, long after this file's top level ran. The capture-phase dialog listeners above and the Q/X-Ray/
    wiki handlers stay untouched: capture runs first and their stopPropagation keeps them winning over this dispatcher.
-   preventDefault stays inside each run body exactly as in the old chain (Escape and the bare view jumps never had one). */
+   preventDefault stays inside each run body exactly as in the old chain (Escape never had one). Bare 1–8 belong to the quickbar (quickbar.js). */
 function appKeys() {
   const typing = e => e.target.closest?.('input,textarea,[contenteditable="true"]');   // the old line 2661 guard
   const notTyping = e => !typing(e);
@@ -2746,10 +2746,9 @@ function appKeys() {
   for (let d = 1; d <= 9; d++) zw.keys.register({ id: `tabs.jump${d}`, combo: `mod+${d}`, when: tabbed, run: e => { e.preventDefault(); wtJump(d); } });
   zw.keys.register({ id: 'edit.undo', combo: 'mod+z', when: notTyping, run: e => { e.preventDefault(); doUndo(); } });
   zw.keys.register({ id: 'app.escape', combo: 'Escape', when: notTyping, run: () => { if (openEditor) closeEditor(); else if (openPop) closePop(); else if ($('#qs').classList.contains('open')) closeQS(); else if (S.detail) leaveDetail(); else if (S.sel.size) { S.sel.clear(); render(); renderSel(); } } });
-  const free = e => notTyping(e) && !S.recWin && !S.review;   // record window + review pages: n, /, 1-9 belong to the page
+  const free = e => notTyping(e) && !S.recWin && !S.review;   // record window + review pages: n, / belong to the page
   zw.keys.register({ id: 'row.new', combo: 'n', when: free, run: e => { e.preventDefault(); newRow(); } });
   zw.keys.register({ id: 'search.focus', combo: '/', when: free, run: e => { e.preventDefault(); $('#bar input.inp')?.focus(); } });
-  for (let d = 1; d <= 9; d++) zw.keys.register({ id: `view.jump${d}`, combo: `${d}`, when: free, run: () => { const v = viewsOf(S.entity)[d - 1]; if (v) selectEntity(S.entity, v.id); } });
 }
 
 /* ── live refresh ────────────────────────────────────────────────────── */
