@@ -70,6 +70,10 @@ Object.assign(zw, {
   flash(ek, list) { const until = Date.now() + 3000; for (const [id, fs] of list) for (const f of fs || []) FLASH.set(`${ek}:${id}:${f}`, until); flashNow(ek, list); },
   /** Extra pages of the app (ADR 0016 shell split): `pages[id] = {title, icon, show}` → address '#<id>', like Start / History. */
   pages: {},
+  /** Schema entity by key (the /api/meta payload; null before it loaded) — tooltip.js reads `tip_fields` from it. */
+  entity(k) { return M?.entities?.find(e => e.key === k) || null; },
+  /** Plain-text form of a field value as the record page reads it (date, number, relation titles, …). */
+  plainValue(f, v) { return copyText(f, v); },
 });
 /** App hooks of the module scripts (ADR 0016 shell split): a registered module may add `side()` (sidebar entries
  *  before History), `foot()` (sidebar footer lines), `detailButtons(ek, d, id)` (record header buttons),
@@ -2759,7 +2763,7 @@ function sse() {
     let ev; try { ev = JSON.parse(m.data); } catch { return; }
     if (ev.kind === 'views') { api('/api/meta').then(m2 => { M.views = m2.views; M.options = m2.options; M.me = m2.me; if (S.recWin) return; zw.q?.paint(); if (S.start) showStart(); if (!S.review) { if (S.viewId != null && !curView()) { selectEntity(S.entity); return; } renderTabs(); if (vsOpen?.() && vsPage === 'views') drawVS(vsOpen()); openPop?._redraw?.(); } if (ev.options && ev.actor !== M.user && !S.review && !openEditor) load(true); }); return; }
     if (ev.kind !== 'rows') return;
-    (ev.ids || []).forEach(id => XR.cache.delete(`${ev.entity}:${id}`));
+    (ev.ids || []).forEach(id => { XR.cache.delete(`${ev.entity}:${id}`); zw.tip?.forget(ev.entity, id); });   // record tooltip: no TTL, dropped on change
     if (ev.entity === S.entity && !S.review && !S.recWin && !openEditor) { clearTimeout(pending); pending = setTimeout(() => load(true), 150); }
     if (S.detail && ev.entity === S.detail.entity && ev.ids.includes(S.detail.id) && ev.actor && ev.actor !== M.user) {
       toast(t('row.changed_by', { actor: ev.actor }), 'warn'); openDetail(S.detail.entity, S.detail.id, true);

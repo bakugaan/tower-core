@@ -230,7 +230,7 @@ pub(crate) mod test_support {
                 fields: vec![col("name", "Name", Kind::Title), col("price", "Price", Kind::Money), col("tags", "Tags", Kind::Multi),
                     formula("double", "Double", Kind::Money, "t.price * 2"), col("created", "Created", Kind::Created),
                     rel_fk("parent", "Parent", "parent_id", T), rel_join("links", "Links", T, ("thing_links", "a", "b"))],
-                has_images: false, image_table: None, searchable: true, tool_args: &[],
+                has_images: false, image_table: None, searchable: true, tool_args: &[], tip_fields: &[],
             }]
         })
     }

@@ -525,6 +525,17 @@ async fn get_row(State(st): S, Path((entity, id)): Path<(String, i64)>) -> R<Jso
     Ok(Json(Value::Object(row)))
 }
 
+/// The record hover tooltip's light read (ADR 0020 §3): title + the entity's `tip_fields` only. 404 for an
+/// entity without `tip_fields` or a missing / trashed row. Same auth as the row read (router middleware).
+async fn get_tip(State(st): S, Path((entity, id)): Path<(String, i64)>) -> R<Json<Value>> {
+    let e = registry().get(&entity).ok_or_else(|| bad("unknown entity"))?;
+    if e.tip_fields.is_empty() {
+        return Err(ApiError(StatusCode::NOT_FOUND, "no tooltip fields".into()));
+    }
+    let tip = st.db.read(|c| query::get_tip(c, e, id))?.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "not found".into()))?;
+    Ok(Json(tip))
+}
+
 #[derive(Deserialize)]
 struct PatchIn {
     version: Option<i64>,
@@ -1051,6 +1062,7 @@ pub fn router(st: Arc<AppState>, app_routes: Router<Arc<AppState>>) -> Router {
         .route("/api/prefs/{key}", axum::routing::put(put_pref))
         .route("/api/rows/{entity}", post(create_row))
         .route("/api/rows/{entity}/{id}", get(get_row).patch(patch_row))
+        .route("/api/rows/{entity}/{id}/tip", get(get_tip))
         .route("/api/rel/{entity}/{id}", post(add_rel))
         .route("/api/bulk/{entity}", post(bulk))
         .route("/api/trash/{entity}", post(trash))

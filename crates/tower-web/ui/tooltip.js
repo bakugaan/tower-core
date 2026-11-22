@@ -6,21 +6,23 @@
    -body/-kind/-sections attributes) → nav route (§3a: an element whose data-q is {k:'module', id} asks
    zw.pages[id].tip, then zw.modules[id].tip, as tip(el, {id, token}); tipTtl on the same object = cache ms,
    0 = refetch on every show) → module provider hook zw.registerModule({…, tip: el => spec | Promise}) →
-   kernel providers keyed on the element's data-q token (behind the KERNEL_TIPS_ON flag, off in v1) → the
-   hijacked legacy title string. Kernel vocabulary only: entity / wiki / token. Plain ES, no deps, CSP-safe
+   kernel providers keyed on the element's data-q token → the hijacked legacy title string. Record provider
+   (§3, live since kernel 0.8.0): a {k:'record', e, id} token whose entity declares `tip_fields` (schema in
+   /api/meta, read via zw.entity) asks GET /api/rows/<e>/<id>/tip → head = record title, body = the first text
+   field, one section of rows = the rest; an entity with empty tip_fields gets no record tooltip (the old
+   fallback is unchanged). Its answer is cached for the page's life with NO expiry; zw.tip.forget(e, id) —
+   called by app.js on every SSE row event — drops it when that record changes. Kernel vocabulary only: entity / wiki / token. Plain ES, no deps, CSP-safe
    (no inline handlers). Loaded after /keys.js (uses zw.keys.display) and before /app.js. */
 'use strict';
 (() => {
   const SHOW = 250;            // ms resting on an anchor before the first tooltip shows
   const GRACE = 400;           // ms after a tooltip was visible in which the next one shows instantly
   const GAP = 6, EDGE = 8;     // px: gap to the anchor; clamp margin on all four viewport edges
-  const KERNEL_TIPS_ON = false; // provider flag: the entity/wiki kernel providers below exist but answer nothing
-                                // in v1 — the mechanism ships now, the real content (entity detail rows, wiki
-                                // knowledge) lands later, one provider at a time (ADR 0020 §3).
 
   let tip = null, anchor = null, pending = null, timer = 0, lastShown = 0, seq = 0, ariaSet = false;
   const cache = new Map();     // resolved provider specs {v, exp}, keyed by the element's data-q token
   const get = (el, a) => el.getAttribute(a);
+  let epoch = 0;               // bumped by forget(): an answer fetched before a forget is never cached
 
   function ensure() {          // the ONE singleton, created lazily on first show
     if (tip) return tip;
@@ -46,6 +48,8 @@
     const el = e.target.closest('[title],[data-tip]');
     const q = e.target.closest('[data-q]');
     if (q && (!el || el.contains(q)) && navProvider(q)) { if (el === q) hijack(q); return q; }
+    const r = recordAnchor(e.target);   // the nearest record element (a value cell's row, a chip) with tip fields
+    if (r && (!el || el.contains(r))) { if (el === r) hijack(r); return r; }
     return el ? hijack(el) : null;
   };
 
@@ -99,13 +103,48 @@
     const o = [z.pages && z.pages[tok.id], z.modules && z.modules[tok.id]].find(o => o && typeof o.tip === 'function');
     return o ? { o, tok } : null;
   }
-  // Kernel providers, keyed on the element's data-q token (ADR 0020 §3): one for the entity card (the token
-  // names an entity and an id → detail rows), one for the wiki (knowledge about the thing). v1: the flag is
-  // false, both return null — real content lands later, added one provider at a time.
-  function entityTip(tok) { return null; }
+  // the schema entity of a record token when it declares tip fields, else null
+  function tipEntity(tok) {
+    if (!tok || tok.k !== 'record' || tok.e == null || tok.id == null) return null;
+    const z = window.zw || {};
+    const e = typeof z.entity === 'function' ? z.entity(tok.e) : null;
+    return e && Array.isArray(e.tip_fields) && e.tip_fields.length ? e : null;
+  }
+  // walk up from the hovered node to the nearest data-q element carrying a record token with tip fields; the
+  // open record page's own header/body (.dh/.db) are not anchors (the record is on screen already)
+  function recordAnchor(node) {
+    for (let q = node.closest('[data-q]'); q; q = q.parentElement && q.parentElement.closest('[data-q]')) {
+      const tok = tokenOf(q);
+      if (tok && tok.k === 'record') return tipEntity(tok) && !q.matches('.dh,.db') ? q : null;
+    }
+    return null;
+  }
+  const plain = (f, v) => {   // a value as the record page reads it (app.js formatter when loaded)
+    const z = window.zw || {};
+    if (typeof z.plainValue === 'function') { try { return z.plainValue(f, v); } catch { /* fall through */ } }
+    return Array.isArray(v) ? v.map(x => (x && typeof x === 'object' ? x.t ?? '' : x)).join(', ') : String(v);
+  };
+  const blank = v => v == null || v === '' || v === false || (Array.isArray(v) && !v.length);
+  // Kernel providers, keyed on the element's data-q token (ADR 0020 §3): the record provider (entity + id →
+  // title, body and rows from the entity's tip_fields) and the wiki provider (not built yet: null).
+  function entityTip(tok) {
+    const e = tipEntity(tok);
+    if (!e) return null;
+    return fetch(`/api/rows/${encodeURIComponent(tok.e)}/${encodeURIComponent(tok.id)}/tip`, { credentials: 'same-origin' })
+      .then(r => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+      .then(d => {
+        const fs = (d.fields || []).filter(x => !blank(x.value));
+        const bi = fs.findIndex(x => x.kind === 'text');
+        const fld = x => (e.fields || []).find(f => f.key === x.key) || x;
+        const rows = fs.filter((_, i) => i !== bi).map(x => [x.label, plain(fld(x), x.value)]).filter(r => r[1] !== '');
+        const spec = { kind: 'object', head: d.t || tok.t || '' };
+        if (bi >= 0) spec.body = String(fs[bi].value);
+        if (rows.length) spec.sections = [{ rows }];
+        return spec;
+      });
+  }
   function wikiTip(tok) { return null; }
   function kernelTip(el) {
-    if (!KERNEL_TIPS_ON) return null;
     const tok = tokenOf(el);
     if (!tok) return null;
     return tok.k === 'wiki' ? wikiTip(tok) : entityTip(tok);
@@ -113,7 +152,8 @@
   // a resolved provider spec is cached (a second hover is instant) for ttl ms — unset = for the page's life,
   // 0 = never (the caller skips this); an empty answer is not cached
   function cacheProvider(s, key, ttl) {
-    const put = v => { if (!emptySpec(v)) cache.set(key, { v, exp: ttl > 0 ? Date.now() + ttl : Infinity }); };
+    const ep = epoch;
+    const put = v => { if (!emptySpec(v) && ep === epoch) cache.set(key, { v, exp: ttl > 0 ? Date.now() + ttl : Infinity }); };
     if (s && typeof s.then === 'function') s.then(put, () => {});
     else put(s);
   }
@@ -208,7 +248,8 @@
     const raw = resolve(el);
     if (raw != null && typeof raw.then === 'function') {   // async: head now, body when it resolves
       const s = ++seq;
-      const prov = fallbackSpec(el) || { kind: 'action', head: (el.textContent || '').trim().slice(0, 120) };
+      const tok = tokenOf(el);
+      const prov = fallbackSpec(el) || (tok && tok.k === 'record' && tok.t ? { kind: 'object', head: String(tok.t) } : { kind: 'action', head: (el.textContent || '').trim().slice(0, 120) });
       if (!prov.head) return;
       anchor = el; render(prov); paint();
       const fall = () => { const f = fallbackSpec(el); if (f) { render(f); paint(); } else hide(); };
@@ -263,6 +304,16 @@
     hide();
     show(el);
   });
+  // Record-change invalidation (no TTL): drop every cached answer whose token names this record — the same record
+  // appears under several tokens (card with cover, chip without), so match on the parsed {e, id}.
+  function forget(e, id) {
+    epoch++;
+    for (const k of [...cache.keys()]) {
+      let t; try { t = JSON.parse(k); } catch { continue; }
+      if (t && t.k === 'record' && String(t.e) === String(e) && String(t.id) === String(id)) cache.delete(k);
+    }
+  }
+  (window.zw ||= {}).tip = { forget };
   document.addEventListener('scroll', hide, { capture: true, passive: true });
   document.addEventListener('mousedown', hide);
   document.addEventListener('dragstart', hide);

@@ -93,6 +93,9 @@ pub struct Entity {
     /// tools taking them under the entity.
     #[serde(skip)]
     pub tool_args: &'static [&'static str],
+    /// Field keys shown in the record's hover tooltip (kernel tooltip, ADR 0020 §3); the first Text
+    /// field among them is the tooltip body, the rest are rows. Empty = no record tooltip.
+    pub tip_fields: &'static [&'static str],
 }
 
 /// Image table and its owner column for an entity with an image strip (registry lookup).
@@ -267,6 +270,9 @@ pub fn init(entities: Vec<Entity>) -> anyhow::Result<()> {
     let mut seen = std::collections::HashSet::new();
     for e in &entities {
         anyhow::ensure!(seen.insert(e.key), "duplicate entity key {}", e.key);
+        for k in e.tip_fields {
+            anyhow::ensure!(e.field(k).is_some(), "entity {}: tip field {k} is not a field of the entity", e.key);
+        }
     }
     let keys: Vec<&str> = entities.iter().map(|e| e.key).collect();
     let reg = REG.get_or_init(|| Registry { entities });
@@ -278,4 +284,20 @@ pub fn init(entities: Vec<Entity>) -> anyhow::Result<()> {
 /// The entity registry. Panics when called before [`init`].
 pub fn registry() -> &'static Registry {
     REG.get().expect("registry not initialised — call schema::init at startup")
+}
+
+#[cfg(test)]
+mod tip_field_tests {
+    use super::*;
+
+    #[test]
+    fn unknown_tip_field_is_refused() {
+        let e = Entity {
+            key: "tipcheck", label: "T", singular: "T", table: "tipcheck", title_tpl: "{a}.name", title_field: "name", icon: "",
+            fields: vec![col("name", "Name", Kind::Title)], has_images: false, image_table: None, searchable: false, tool_args: &[],
+            tip_fields: &["name", "nope"],
+        };
+        let err = init(vec![e]).unwrap_err().to_string();
+        assert!(err.contains("tip field nope is not a field"), "{err}");
+    }
 }

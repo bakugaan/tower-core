@@ -677,6 +677,24 @@ pub fn get_row(c: &Connection, entity: &Entity, id: i64) -> Result<Option<serde_
     Ok(Some(m))
 }
 
+/// The hover-tooltip read of one live row: its title plus only the entity's `tip_fields`, in their
+/// order, as `{t, fields:[{key,label,kind,value}]}`. None = no such live row. Lighter than
+/// [`get_row`]: no note, images, documents or history.
+pub fn get_tip(c: &Connection, entity: &Entity, id: i64) -> Result<Option<Value>> {
+    let fields: Vec<&Field> = entity.tip_fields.iter().filter_map(|k| entity.field(k)).collect();
+    let mut sel = vec![format!("{} AS _title", entity.title_expr("t"))];
+    sel.extend(fields.iter().map(|f| f.expr.clone()));
+    let sql = format!("SELECT {} FROM {} t WHERE t.id = ? AND t.deleted_at IS NULL", sel.join(", "), entity.table);
+    let mut st = c.prepare_cached(&sql)?;
+    let mut it = st.query([id])?;
+    let Some(r) = it.next()? else { return Ok(None) };
+    let mut out = Vec::with_capacity(fields.len());
+    for (i, f) in fields.iter().enumerate() {
+        out.push(json!({"key": f.key, "label": f.label, "kind": f.kind, "value": sql_to_json(Some(f), r.get::<_, SqlValue>(1 + i)?)}));
+    }
+    Ok(Some(json!({"t": r.get::<_, Option<String>>(0)?, "fields": out})))
+}
+
 /// Relation picker: rows of one entity whose title matches.
 pub fn candidates(c: &Connection, entity: &Entity, text: &str, limit: usize) -> Result<Vec<Value>> {
     let title = entity.title_expr("t");
@@ -756,5 +774,25 @@ mod tests {
         assert_eq!(hits(&c, "plan search"), vec!["other plan".to_string()]); // title word + page word
         assert!(hits(&c, "search nowhere").is_empty());
         assert_eq!(hits(&c, "   ").len(), 2);
+    }
+
+    #[test]
+    fn tip_reads_only_the_tip_fields_of_a_live_row() {
+        crate::test_support::init();
+        let c = Connection::open_in_memory().unwrap();
+        crate::migrate(&c).unwrap();
+        c.execute("INSERT INTO things (created_at, updated_at, name, price, tags) VALUES ('', '', 'Lamp', 12.5, '[\"a\"]')", []).unwrap();
+        let mut e = registry().get("things").unwrap().clone();
+        e.tip_fields = &["tags", "price"];
+        let tip = get_tip(&c, &e, 1).unwrap().unwrap();
+        assert_eq!(tip["t"], json!("Lamp"));
+        let keys: Vec<&str> = tip["fields"].as_array().unwrap().iter().map(|f| f["key"].as_str().unwrap()).collect();
+        assert_eq!(keys, vec!["tags", "price"]); // declared order, nothing else
+        assert_eq!(tip["fields"][0]["value"], json!(["a"]));
+        assert_eq!(tip["fields"][1]["kind"], json!("money"));
+        assert_eq!(tip["fields"][1]["label"], json!("Price"));
+        c.execute("UPDATE things SET deleted_at = 'x' WHERE id = 1", []).unwrap();
+        assert!(get_tip(&c, &e, 1).unwrap().is_none()); // trashed rows answer nothing
+        assert!(get_tip(&c, &e, 99).unwrap().is_none());
     }
 }

@@ -338,7 +338,7 @@ mod registry_tests {
         E.get_or_init(|| {
             vec![Entity {
                 key: "things", label: "Things", singular: "Thing", table: "things", title_tpl: "{a}.name", title_field: "name",
-                icon: "", fields: vec![col("name", "Name", Kind::Title)], has_images: false, image_table: None, searchable: true, tool_args: &[],
+                icon: "", fields: vec![col("name", "Name", Kind::Title)], has_images: false, image_table: None, searchable: true, tool_args: &[], tip_fields: &[],
             }]
         })
     }
