@@ -202,25 +202,32 @@ fn cond_sql(e: &Entity, field: &str, cmp: &str, value: &Value, p: &mut Vec<SqlVa
         return Ok(format!("t.id IN ({})", ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",")));
     }
     if field == "_search" {
-        let s = value.as_str().unwrap_or("").trim().to_lowercase();
-        if s.is_empty() {
+        // Word-wise: every whitespace-separated word must occur somewhere (title, text fields, ids, page) —
+        // "search title" finds the title "search-title-match"; one long substring would not.
+        let s = value.as_str().unwrap_or("").to_lowercase();
+        let words: Vec<&str> = s.split_whitespace().collect();
+        if words.is_empty() {
             return Ok("1".into());
         }
-        let mut pieces = vec![format!("lower({}) LIKE ?", e.title_expr("t"))];
-        p.push(SqlValue::Text(format!("%{s}%")));
-        for f in &e.fields {
-            if matches!(f.kind, Kind::Text | Kind::Email | Kind::Phone | Kind::Url) || (f.kind == Kind::Title && f.col.is_some()) {
-                pieces.push(format!("lower({}) LIKE ?", f.expr));
-                p.push(SqlValue::Text(format!("%{s}%")));
+        let mut per_word = Vec::new();
+        for w in words {
+            let mut pieces = vec![format!("lower({}) LIKE ?", e.title_expr("t"))];
+            p.push(SqlValue::Text(format!("%{w}%")));
+            for f in &e.fields {
+                if matches!(f.kind, Kind::Text | Kind::Email | Kind::Phone | Kind::Url) || (f.kind == Kind::Title && f.col.is_some()) {
+                    pieces.push(format!("lower({}) LIKE ?", f.expr));
+                    p.push(SqlValue::Text(format!("%{w}%")));
+                }
+                if f.kind == Kind::AutoId {
+                    pieces.push(format!("lower('{}' || {}) LIKE ?", f.prefix.unwrap_or("").to_lowercase(), f.expr));
+                    p.push(SqlValue::Text(format!("%{w}%")));
+                }
             }
-            if f.kind == Kind::AutoId {
-                pieces.push(format!("lower('{}' || {}) LIKE ?", f.prefix.unwrap_or("").to_lowercase(), f.expr));
-                p.push(SqlValue::Text(format!("%{s}%")));
-            }
+            pieces.push("lower(t.note_md) LIKE ?".into());
+            p.push(SqlValue::Text(format!("%{w}%")));
+            per_word.push(format!("({})", pieces.join(" OR ")));
         }
-        pieces.push("lower(t.note_md) LIKE ?".into());
-        p.push(SqlValue::Text(format!("%{s}%")));
-        return Ok(format!("({})", pieces.join(" OR ")));
+        return Ok(format!("({})", per_word.join(" AND ")));
     }
     let f = e.field(field).ok_or_else(|| anyhow!("unknown field {field}"))?;
     let x = &f.expr;
@@ -719,4 +726,35 @@ pub fn search(c: &Connection, text: &str, limit: usize) -> Result<Vec<Value>> {
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hits(c: &Connection, q: &str) -> Vec<String> {
+        let e = registry().get("things").unwrap();
+        let mut p = Vec::new();
+        let w = cond_sql(e, "_search", "", &json!(q), &mut p).unwrap();
+        let mut st = c.prepare(&format!("SELECT t.name FROM things t WHERE {w} ORDER BY t.id")).unwrap();
+        st.query_map(rusqlite::params_from_iter(p.iter()), |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap()
+    }
+
+    #[test]
+    fn search_matches_title_word_wise() {
+        crate::test_support::init();
+        let c = Connection::open_in_memory().unwrap();
+        crate::migrate(&c).unwrap();
+        for (n, md) in [("2026-11-22 09:10 CET — search-title-match", ""), ("other plan", "about search")] {
+            c.execute("INSERT INTO things (created_at, updated_at, name, note_md) VALUES ('', '', ?, ?)", [n, md]).unwrap();
+        }
+        let t = "2026-11-22 09:10 CET — search-title-match".to_string();
+        assert_eq!(hits(&c, "title-match"), vec![t.clone()]);
+        assert_eq!(hits(&c, "  Search   TITLE "), vec![t.clone()]); // words in any order / case, split on spaces
+        assert_eq!(hits(&c, "title search"), vec![t.clone()]);
+        assert_eq!(hits(&c, "search"), vec![t.clone(), "other plan".to_string()]); // note_md still counts
+        assert_eq!(hits(&c, "plan search"), vec!["other plan".to_string()]); // title word + page word
+        assert!(hits(&c, "search nowhere").is_empty());
+        assert_eq!(hits(&c, "   ").len(), 2);
+    }
 }
