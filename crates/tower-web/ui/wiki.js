@@ -89,12 +89,12 @@ function wikiBuild() {
   const win = h('div', { class: 'wk', role: 'dialog', 'aria-label': 'Wiki', tabindex: '-1' }, bar,
     h('div', { class: 'wk-main' }, h('div', { class: 'wk-left' }, h('div', { class: 'wk-tabs' }), h('div', { class: 'wk-grid' })), h('div', { class: 'wk-page' })));
   const back = h('div', { id: 'wiki' }, win);
-  back.addEventListener('mousedown', e => { if (e.target === back) wikiClose(); });
+  back.addEventListener('mousedown', e => { if (e.target === back && !S.recWin?.wiki) wikiClose(); });
   win.addEventListener('mouseup', e => { if (e.button === 3 || e.button === 4) { e.preventDefault(); wikiStep(e.button === 3 ? -1 : 1); } });
   win.addEventListener('click', e => {
     if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;   // modifier clicks: tab / window via data-href
     const o = e.target.closest('.wk-open[data-open]');
-    if (o && win.contains(o)) { e.preventDefault(); if (!WK.pinned) wikiClose(); openIn(o.dataset.open, 'here'); return; }   // [[open:]] = Ausprobieren
+    if (o && win.contains(o)) { e.preventDefault(); if (!wikiKeep()) wikiClose(); openIn(o.dataset.open, wikiHere()); return; }   // [[open:]] = Ausprobieren
     const s = e.target.closest('[data-wiki]'); if (!s || !win.contains(s)) return;
     e.preventDefault();
     wikiGo(s.dataset.wiki, recOf(s.dataset.wikiRec) || carryRec(s.dataset.wiki));
@@ -152,7 +152,11 @@ async function wikiOpen(key, rec = null, push = true) {
   else { wikiTabs(); wikiGrid(); if (!WK.page) wikiEmpty(); }
   if (!WK.pinned) $('.wk', WK.el).focus({ preventScroll: true });
 }
+/** Wiki window (0.8.1, S.recWin.wiki): the wiki IS the window — leaving it for a record/page never closes it. */
+const wikiKeep = () => WK.pinned || !!S.recWin?.wiki;
+const wikiHere = () => S.recWin?.wiki ? 'window' : 'here';   // a wiki window opens records/pages in their own window
 function wikiClose() {
+  if (S.recWin?.wiki) { closeRecWin(); return; }   // ✕ / Esc in a wiki window close the window
   if (!WK.open) return;
   WK.open = false; WK.el.classList.remove('open'); document.body.classList.remove('wiki-pinned');
   if (/(^#|&)wiki=/.test(location.hash)) history.replaceState(null, '', WK.restoreHash && !/wiki=/.test(WK.restoreHash) ? WK.restoreHash : baseHash());
@@ -173,6 +177,7 @@ async function wikiGo(key, rec = null, push = true) {
   if (seq !== WK.seq) return;
   p.rec = withRec && p.record ? rec : null;
   WK.page = p;
+  if (S.recWin?.wiki) document.title = `Wiki · ${p.name} · ${M.app?.name || ''}`;
   if (p.category && !WK.q) WK.cat = p.category;
   wikiTabs(); wikiGrid(); wikiPage(p); wikiPaintBar();
 }
@@ -253,7 +258,7 @@ function wikiPage(p) {
     h('div', { class: 'wk-head' }, h('span', { class: 'wk-hic' }, p.icon), h('div', {},
       h('div', { class: 'wk-name' }, p.name, h('span', { class: 'wk-kinds' }, ` (${(p.kinds || []).join('/')})`)),
       h('div', { class: 'wk-key mono' }, p.key))),
-    rec ? h('div', { class: 'wk-rec' }, WT_('Opened from '), h('span', { class: 'chip', 'data-href': addrOf(rec.entity, rec.id), 'data-title': rec.title || '', title: WT_('To the record'), onclick: () => { if (!WK.pinned) wikiClose(); openIn(addrOf(rec.entity, rec.id), 'here'); } }, `${ENT(rec.entity)?.icon || ''} ${rec.title || '#' + rec.id}`), h('span', { class: 'muted' }, ` · id ${rec.id} · ${WT_('Version')} ${rec.version}`)) : null,
+    rec ? h('div', { class: 'wk-rec' }, WT_('Opened from '), h('span', { class: 'chip', 'data-href': addrOf(rec.entity, rec.id), 'data-title': rec.title || '', title: WT_('To the record'), onclick: () => { if (!wikiKeep()) wikiClose(); openIn(addrOf(rec.entity, rec.id), wikiHere()); } }, `${ENT(rec.entity)?.icon || ''} ${rec.title || '#' + rec.id}`), h('span', { class: 'muted' }, ` · id ${rec.id} · ${WT_('Version')} ${rec.version}`)) : null,
     p.stats?.length ? h('div', { class: 'wk-stats' }, h('div', { class: 'wk-sh' }, WT_('Key facts')), h('dl', {}, p.stats.flatMap(s => [h('dt', { class: s.deep ? 'deep' : '' }, s.label), h('dd', { class: s.deep ? 'deep mono' : '' }, String(s.value))]))) : null,
     ...(p.sections || []).map(s => h('section', { class: `wk-sec wk-${s.id} ${s.items.every(i => i.deep) ? 'deep' : ''}` }, h('h3', {}, s.title), h('div', { class: 'wk-items' }, s.items.map(wikiItem))))]));
   box.scrollTop = 0;
@@ -276,9 +281,9 @@ document.addEventListener('keydown', e => {
 
 /* ── address #wiki=<key>[&rec=<ek>:<id>] ─────────────────────────────── */
 function wikiFromHash(hash = location.hash) {
-  const p = new URLSearchParams(hash.slice(1)); const k = p.get('wiki');
-  if (!k) return false;
-  wikiOpen(k, recOf(p.get('rec')));
+  const p = new URLSearchParams(hash.slice(1));
+  if (!p.has('wiki')) return false;
+  wikiOpen(p.get('wiki') || null, recOf(p.get('rec')));   // #wiki= (no key) = the index
   return true;
 }
 addEventListener('hashchange', e => {
