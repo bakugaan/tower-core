@@ -2722,6 +2722,13 @@ function appKeys() {
   zw.keys.register({ id: 'nav.forward', combo: 'alt+ArrowRight', when: () => TAURI && !MAC, run: () => history.forward() });
   zw.keys.register({ id: 'nav.back_mac', combo: 'mod+[', when: () => TAURI && MAC, run: () => history.back() });   // ⌘[ / ⌘] like Safari/Finder (Mac app)
   zw.keys.register({ id: 'nav.forward_mac', combo: 'mod+]', when: () => TAURI && MAC, run: () => history.forward() });
+  // the same on a German Mac keyboard: '[' / ']' are ⌥5 / ⌥6 there, so ⌘[ arrives as ⌘⌥5 (e.altKey set) and the
+  // ⌘[ binding above never matches; plus the US '[' key position (⌘ü on German) — what a Logi Options+ shortcut
+  // recorded on a US-mapped device may play back (0.7.7)
+  zw.keys.register({ id: 'nav.back_mac_de', combo: 'mod+alt+Digit5', when: () => TAURI && MAC, run: () => history.back() });
+  zw.keys.register({ id: 'nav.forward_mac_de', combo: 'mod+alt+Digit6', when: () => TAURI && MAC, run: () => history.forward() });
+  zw.keys.register({ id: 'nav.back_mac_pos', combo: 'mod+BracketLeft', when: () => TAURI && MAC, run: () => history.back() });
+  zw.keys.register({ id: 'nav.forward_mac_pos', combo: 'mod+BracketRight', when: () => TAURI && MAC, run: () => history.forward() });
   zw.keys.register({ id: 'app.find', combo: 'mod+f', when: () => TAURI && window.CSS?.highlights, run: () => openFind() });
   zw.keys.register({ id: 'dialog.submit', combo: 'mod+Enter', when: e => !e.defaultPrevented, run: e => {   // frontmost dialog: inline editor › popover › Image Lab
     const scope = openEditor || openPop || document.querySelector('.lab-overlay');

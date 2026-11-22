@@ -3,7 +3,7 @@
    i18n.js and before app.js: it owns nothing but the mechanism, computes the platform from navigator itself and
    creates window.zw so app.js can reuse it (app.js: `const zw = window.zw ||= {…}` — same object, `keys` kept).
    register({id, combo, label?, when?, run?}): combo 'mod+k' | 'mod+shift+ArrowLeft' | 'alt+ArrowLeft' | 'n' |
-   'mod+Enter' …; label is an i18n key; when(e) returning false = guard not met → no preventDefault, no run, the
+   'mod+Enter' | 'mod+alt+Digit5' (a KeyboardEvent.code name = the physical key, any layout) …; label is an i18n key; when(e) returning false = guard not met → no preventDefault, no run, the
    next candidate binding gets its chance (the old keys() if-chain, where each condition guarded its own action).
    A binding without run is display-only (gesture hints in labels): it never dispatches and never preventDefaults.
    Registration sequence IS dispatch sequence: app.js registers the shell bindings in the exact order of the old
@@ -22,11 +22,14 @@
     const seg = combo.toLowerCase().split('+'), key = seg.pop();
     return { mod: seg.includes('mod'), shift: seg.includes('shift'), alt: seg.includes('alt'), key };
   }
-  const NAMED = { arrowleft: '←', arrowright: '→', arrowup: '↑', arrowdown: '↓', tab: '⇥', enter: 'Enter', escape: 'Esc' };
+  const NAMED = { arrowleft: '←', arrowright: '→', arrowup: '↑', arrowdown: '↓', tab: '⇥', enter: 'Enter', escape: 'Esc',
+    bracketleft: '[', bracketright: ']', digit5: '5', digit6: '6' };
 
   function matches(b, e) {
     const c = b.combo, k = String(e.key).toLowerCase();
-    if (k !== c.key) return false;
+    // the key segment matches the produced character (e.key) OR the physical key (e.code: 'digit5', 'bracketleft'),
+    // so a layout-dependent chord can be pinned to a key position (German Mac: '[' is ⌥5 — e.key alone can't say it)
+    if (k !== c.key && String(e.code).toLowerCase() !== c.key) return false;
     if (c.mod ? !(e.ctrlKey || e.metaKey) : e.ctrlKey || e.metaKey) return false;
     if (c.alt ? !e.altKey : e.altKey) return false;
     // a binding without `shift` must not catch a shift-decorated variant; the gate is the character keys —

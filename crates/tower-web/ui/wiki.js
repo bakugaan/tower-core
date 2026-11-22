@@ -83,8 +83,8 @@ function wikiBuild() {
     h('button', { class: 'btn sm wk-deep', type: 'button', title: WT_('Depth: show architecture details (tables, sources, schemas)'), onclick: wikiToggleDeep }, WT_('Depth')),
     h('button', { class: 'btn sm wk-lang', type: 'button', title: WT_('Language: English / German (remembered per user)'), onclick: wikiToggleLang }, WK.lang.toUpperCase()),
     h('button', { class: 'btn sm wk-pin', type: 'button', title: WT_('Pin: as a side panel, follows the open record'), onclick: () => wikiPin(!WK.pinned) }, WT_('Pin')),
-    h('button', { class: 'btn sm wk-back', type: 'button', title: `${WT_('Back')} (${MAC ? '⌘[' : 'Alt+←'})`, onclick: () => wikiStep(-1) }, '◀'),
-    h('button', { class: 'btn sm wk-fwd', type: 'button', title: `${WT_('Forward')} (${MAC ? '⌘]' : 'Alt+→'})`, onclick: () => wikiStep(1) }, '▶'),
+    h('button', { class: 'btn sm wk-back', type: 'button', title: `${WT_('Back')} (${MAC ? '⌘[ / ⌘⌥5' : 'Alt+←'})`, onclick: () => wikiStep(-1) }, '◀'),
+    h('button', { class: 'btn sm wk-fwd', type: 'button', title: `${WT_('Forward')} (${MAC ? '⌘] / ⌘⌥6' : 'Alt+→'})`, onclick: () => wikiStep(1) }, '▶'),
     h('button', { class: 'btn sm wk-x', type: 'button', title: WT_('Close (Esc)'), onclick: wikiClose }, '✕'));
   const win = h('div', { class: 'wk', role: 'dialog', 'aria-label': 'Wiki', tabindex: '-1' }, bar,
     h('div', { class: 'wk-main' }, h('div', { class: 'wk-left' }, h('div', { class: 'wk-tabs' }), h('div', { class: 'wk-grid' })), h('div', { class: 'wk-page' })));
@@ -266,8 +266,11 @@ document.addEventListener('keydown', e => {
   if (!WK.open) return;
   const inWiki = !WK.pinned || WK.el.contains(document.activeElement);
   if (!inWiki) return;
-  const back = MAC ? (e.metaKey && !e.altKey && (e.key === '[' || e.key === ']')) : (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight'));
-  if (back) { e.preventDefault(); e.stopPropagation(); wikiStep(e.key === '[' || e.key === 'ArrowLeft' ? -1 : 1); return; }
+  // Mac: ⌘[ / ⌘] by character (US), by key position (BracketLeft/Right) or as ⌘⌥5 / ⌘⌥6 (German layout) — as app.js nav.*_mac
+  const macDir = !e.metaKey ? 0 : (!e.altKey && e.key === '[') || e.code === 'BracketLeft' || (e.altKey && e.code === 'Digit5') ? -1
+    : (!e.altKey && e.key === ']') || e.code === 'BracketRight' || (e.altKey && e.code === 'Digit6') ? 1 : 0;
+  const dir = MAC ? macDir : !e.altKey ? 0 : e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
+  if (dir) { e.preventDefault(); e.stopPropagation(); wikiStep(dir); return; }
   if (e.key === 'Escape' && !WK.pinned && !openPop) { e.preventDefault(); e.stopPropagation(); wikiClose(); }
 }, true);
 
