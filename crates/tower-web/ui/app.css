@@ -689,6 +689,10 @@ body.wiki-pinned #detail.open { right: min(560px, 100vw); }
 body.record-window #app, body.record-window #peekbg { display: none !important; }
 body.record-window #detail, body.record-window #detail[data-mode], body.record-window.has-wt #detail:not([data-mode="center"]), body.record-window.wiki-pinned #detail.open { top: 0; right: 0; bottom: 0; left: 0; width: auto; transform: none; border: none; border-radius: 0; box-shadow: none; }
 body.record-window #detail .modes { display: none !important; }
+/* Wiki window (0.8.1): the wiki fills the window — no backdrop, no modal frame, no Pin (it already is its own window) */
+body.wiki-window #wiki { background: var(--bg); }
+body.wiki-window #wiki .wk { width: 100%; height: 100%; border: 0; border-radius: 0; box-shadow: none; }
+body.wiki-window #wiki .wk-pin { display: none; }
 /* Hover-reveal controls (0.11.5). iOS/iPadOS Safari swallows the first tap when it makes content appear through
    :hover (display / visibility / opacity 0) and only fires the click on the second tap — so a card or tile needed two
    taps to open. Reveal on hover only where a real hover exists; on touch screens the controls are simply shown.

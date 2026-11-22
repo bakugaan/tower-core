@@ -419,15 +419,17 @@ document.addEventListener('click', e => {
 const DBL_MS = 300;
 let clickOpenAt = 0, pendingOpen = null;
 const isRecHref = href => /(^#|&)row=\d/.test(href || '');
+/* 0.8.1: the Wiki opens like any page — its address (#wiki=<key>, #wiki= = the index) double-clicks into a window too */
+const isWinHref = href => isRecHref(href) || /^#wiki=/.test(href || '');
 document.addEventListener('click', e => {
   if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || noOpenTarget(e.target)) return;
-  const el = e.target.closest('[data-href]'); if (!el || !isRecHref(el.dataset.href)) return;
+  const el = e.target.closest('[data-href]'); if (!el || !isWinHref(el.dataset.href)) return;
   if (e.detail < 2) { clickOpenAt = Date.now(); return; }
   e.preventDefault(); e.stopImmediatePropagation();
   clearTimeout(pendingOpen); pendingOpen = null;
   if (e.detail === 2) openIn(el.dataset.href, 'window', wtLabel(el));
 }, true);
-document.addEventListener('mousedown', e => { if (e.button === 0 && e.detail > 1 && !noOpenTarget(e.target) && isRecHref(e.target.closest('[data-href]')?.dataset.href)) e.preventDefault(); }, true);   // no word selection on a record double click
+document.addEventListener('mousedown', e => { if (e.button === 0 && e.detail > 1 && !noOpenTarget(e.target) && isWinHref(e.target.closest('[data-href]')?.dataset.href)) e.preventDefault(); }, true);   // no word selection on a record / wiki double click
 /* ── breadcrumbs (0.11.14, ADR 0015) ─────────────────────────────────────
    Two trails, both AFTER the existing header text (never replacing it), never with a Start crumb:
    - page crumbs in #top (#pcrumbs): a pure function of S (crumbsPage), re-rendered wherever #title is set;
@@ -714,6 +716,9 @@ async function boot() {
   /* Record window (0.11.4): a fresh window opened FOR a record (`&wt=new` + row=, openIn 'window') shows only the
      detail — body.record-window hides #app (sidebar, top bar, work tabs). Read from bootHash: wtInit strips the flag. */
   if (/&wt=new$/.test(bootHash) && /(^#|&)row=\d+/.test(bootHash)) { S.recWin = { shown: false }; document.body.classList.add('record-window'); }
+  /* Wiki window (0.8.1): a fresh window opened for a #wiki= address shows only the wiki — the record-window rules
+     (no page under it, no tabs, other opens go to a window, ⌘W/Esc close it) apply unchanged. */
+  else if (/&wt=new$/.test(bootHash) && /(^#|&)wiki=/.test(bootHash)) { S.recWin = { shown: true, wiki: true }; document.body.classList.add('record-window', 'wiki-window'); }
   wtInit();
   if (!S.recWin) renderSide();
   if (!S.recWin) zw.q?.paint();   // quickbar strip (ADR 0011 C1)
@@ -727,7 +732,7 @@ async function boot() {
   else if (pg === 'start' || (!v.get('e') && startSlots().length)) showStart();
   else selectEntity(S.entity, v.get('v') ? +v.get('v') : null);
   if (v.get('row')) openDetailPanel(v.get('re') || S.entity, +v.get('row'), false, { trail: bootTrail });   // boot (incl. a new window's own row) stays panel
-  if (v.get('wiki')) zw.wiki?.fromHash(bootHash);
+  if (v.has('wiki')) zw.wiki?.fromHash(bootHash);
   sse();
   appKeys(); xrayKeys();
   $('#menu').addEventListener('click', () => $('#side').classList.toggle('open'));
@@ -736,7 +741,7 @@ async function boot() {
   new ResizeObserver(() => requestAnimationFrame(fitTabs)).observe($('#top'));
   addEventListener('hashchange', () => {
     const q = new URLSearchParams(location.hash.slice(1));
-    if (q.get('wiki')) return;   // the Wiki overlay (wiki.js) — the page under it stays
+    if (q.has('wiki')) return;   // the Wiki overlay (wiki.js) — the page under it stays
     if (q.get('doc')) { showDoc(); return; }
     const pg = pageOf(location.hash);
     if (pg) {
@@ -788,8 +793,12 @@ function renderSide() {
   side.append(h('div', { class: `nav xr-only ${S.hist ? 'on' : ''}`, 'data-href': '#history', 'data-title': t('history'), onclick: () => { showHistory(); close(); } }, '↺', t('history')));
   const wikiTitle = t('wiki.button_title', { app: M.app?.name || '' });
   const openWiki = () => { close(); zw.wiki?.open(null); };
+  // 0.8.1: the button carries the wiki's address (Ctrl/⌘/middle/right click = tab/window via the global listeners);
+  // a plain click waits DBL_MS so a double click opens a window instead (the overlay would cover the second click)
+  const wikiClick = () => { clearTimeout(pendingOpen); pendingOpen = setTimeout(() => { pendingOpen = null; openWiki(); }, DBL_MS); };
+  const wikiAttrs = { id: 'wikib', 'data-href': '#wiki=', 'data-title': 'Wiki', title: wikiTitle, 'aria-label': 'Wiki', onclick: wikiClick };
   // the Wiki is app-wide → global header, never #top (the view header holds only view-scoped controls)
-  if (!header) side.append(h('div', { class: 'nav', id: 'wikib', title: wikiTitle, 'aria-label': 'Wiki', onclick: openWiki }, '📖', 'Wiki'));
+  if (!header) side.append(h('div', { class: 'nav', ...wikiAttrs }, '📖', 'Wiki'));
   side.append(h('div', { class: 'nav', onclick: () => openQS() }, '⌕', t('search'), h('span', { class: 'n' }, zw.keys.display('search.open_alt'))));
   const foot = () => h('div', { class: 'foot' },
     h('div', {}, t('side.signed_in', { user: M.user })),
@@ -804,7 +813,7 @@ function renderSide() {
   const mb = h('button', { class: 'btn hmenu', title: t('menu'), 'aria-label': t('menu') }, '☰');
   mb.addEventListener('click', e => { e.stopPropagation(); if (openPop?._anchor === mb) { closePop(); return; } const p = pop(mb, p => p.append(foot())); p.classList.add('hfoot'); const r = mb.getBoundingClientRect(); p.style.left = Math.max(4, r.right - p.offsetWidth) + 'px'; });
   // 📖 + ☰ share one right-edge group: on a narrow screen the bar scrolls sideways and this group stays pinned
-  side.append(h('div', { class: 'htools' }, h('button', { class: 'btn', id: 'wikib', title: wikiTitle, 'aria-label': 'Wiki', onclick: openWiki }, '📖'), mb));
+  side.append(h('div', { class: 'htools' }, h('button', { class: 'btn', ...wikiAttrs }, '📖'), mb));
 }
 
 /* ── views ───────────────────────────────────────────────────────────── */
