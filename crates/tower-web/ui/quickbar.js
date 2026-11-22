@@ -204,18 +204,18 @@
   function registerDrop(pe, te, fn) { DROPS.set(`${pe}→${te}`, fn); }
 
   const pq = el => { try { return JSON.parse(el.dataset.q); } catch { return null; } };
-  /** The record a click target belongs to: a table row / card / list item, or the open record panel. */
+  /** The record a click target belongs to: a table row / card / list item / linked row of the record panel, or the open record panel. */
   function recordAt(el) {
-    const r = el.closest('.r[data-q], .card[data-q], .li[data-q]'); const p = r && pq(r);
+    const r = el.closest('.r[data-q], .card[data-q], .li[data-q], .lr[data-q]'); const p = r && pq(r);
     if (p?.k === 'record') return { entity: p.e, id: +p.id, el: r };
     const d = el.closest('#detail');
     if (d && S.detail) return { entity: S.detail.entity, id: +S.detail.id, el: d };
     return null;
   }
   /** After a drop wrote into `entity #id`: refresh what shows it. */
-  function refresh(entity, id) {
+  function refresh(entity, id, el) {
     if (entity === S.entity) load(true);
-    if (S.detail && S.detail.entity === entity && +S.detail.id === id) openDetail(entity, id, true);
+    if (S.detail && ((S.detail.entity === entity && +S.detail.id === id) || el?.closest?.('#detail'))) openDetail(S.detail.entity, S.detail.id, true);   // a linked row redraws with its panel
   }
   async function link(tg, f, p) {
     try {
@@ -227,12 +227,23 @@
   }
   async function putValue(tg, f, p) {
     try {
-      const r = await api(`/api/rows/${tg.entity}/${tg.id}`, { method: 'PATCH', body: { version: null, changes: { [f.key]: p.v } } });
-      syncNewOptions(tg.entity, f.key, p.v);
+      let v = p.v;
+      if (f.kind === 'multi') {   // one option onto a multi field = add it (once), never replace the set
+        const cur = (await api(`/api/rows/${tg.entity}/${tg.id}`)).values?.[f.key];
+        const have = Array.isArray(cur) ? cur : cur != null && cur !== '' ? [cur] : [];
+        if (have.includes(p.v)) { toast(t('q.link_exists', { label: label(p), field: f.label })); return; }
+        v = [...have, p.v];
+      }
+      const r = await api(`/api/rows/${tg.entity}/${tg.id}`, { method: 'PATCH', body: { version: null, changes: { [f.key]: v } } });
+      syncNewOptions(tg.entity, f.key, v);
       pushUndo(r.batch, t('q.value_set', { field: f.label, value: label(p) }));
-      refresh(tg.entity, tg.id);
+      refresh(tg.entity, tg.id, tg.el);
     } catch (e) { fail(e); }
   }
+  /** Option set a select/multi field draws from (`options_from` or its own). */
+  const optSet = (ek, f) => (f.options_from ? f.options_from.join('.') : `${ek}.${f.key}`);
+  /** Held value kind → target field kind: same kind, or a single option (select / one multi chip) onto a multi field of the same option set. */
+  const fits = (src, se, f, te) => f.kind === src.kind ? true : f.kind === 'multi' && src.kind === 'select' && optSet(se, src) === optSet(te, f);
   /** Run the held action on one record, through the module's own handler (same call as its row button). */
   function runOn(p, tg) {
     const act = (M.actions || []).find(x => x.module === p.m && x.id === p.a && !x.hidden);
@@ -271,11 +282,11 @@
       return () => { clear(); link(tg, f, p); };
     }
     if (p.k === 'value') {
-      const cell = target.closest('.c[data-f], .pv[data-f]');
+      const cell = target.closest('.c[data-f], .pv[data-f], .pvi[data-f]');
       if (!cell) return ILLEGAL;
       const f = ent?.fields.find(x => x.key === cell.dataset.f);
       const src = FLD(p.e, p.f);
-      if (!f || !src || !live || !cell.classList.contains('ed') || f.computed || f.kind !== src.kind) return ILLEGAL;
+      if (!f || !src || !live || !cell.classList.contains('ed') || f.computed || !fits(src, p.e, f, tg.entity)) return ILLEGAL;
       return () => { clear(); putValue(tg, f, p); };
     }
     if (p.k === 'action') {

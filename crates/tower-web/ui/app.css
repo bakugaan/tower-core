@@ -263,6 +263,8 @@ input[type=checkbox]:not([disabled]), input[type=radio]:not([disabled]), label:h
 .list .li img, .list .li .ph { width: 40px; height: 30px; object-fit: cover; border-radius: 2px; background: var(--well); flex: none; }
 .list .li .tt { font-weight: 500; min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .list .li .pv { display: flex; gap: 4px; overflow: hidden; max-width: 55%; font-size: var(--fs-sm); color: var(--ink-2); white-space: nowrap; }
+.list .li .pvi, .linked .lr .pvi { display: contents; }   /* one pipette value per field (data-q/data-f carrier) — no box of its own, so the values flow exactly as before */
+.list .li .pvi:has(> .check), .linked .lr .pvi:has(> .check) { display: flex; align-items: center; }   /* a read-only checkbox is pointer-events: none — its wrapper needs a box to catch Q */
 
 #detail { position: fixed; top: 0; right: 0; bottom: 0; width: min(780px, 100vw); background: var(--bg); border-left: 1px solid var(--line-strong); z-index: 20; display: none; flex-direction: column; box-shadow: -10px 0 40px rgba(0,0,0,.35); }
 #detail.open { display: flex; }

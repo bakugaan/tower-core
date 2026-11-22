@@ -204,9 +204,12 @@ const NUMK = new Set(['number', 'money', 'auto_id']);
 /* Pipette payloads (ADR 0011, `platform/quickbar-contract.md`): grabbable elements carry `data-q` = this JSON; quickbar.js
    reads it at Q-press time. Q_VALK = the field kinds whose cell is a grabbable value. */
 const qPay = p => JSON.stringify(p);
-const Q_VALK = new Set(['select', 'status', 'text', 'number', 'money', 'date', 'checkbox', 'email', 'phone', 'url']);
+const Q_VALK = new Set(['select', 'status', 'text', 'number', 'money', 'date', 'created', 'edited', 'checkbox', 'email', 'phone', 'url']);   // multi: per chip (renderVal)
 const qRec = (ek, id, title, cover) => qPay({ k: 'record', e: ek, id, t: title || '', ...(cover ? { c: cover } : {}) });
 const qVal = (ek, f, v, id) => (Q_VALK.has(f.kind) && v != null && v !== '' ? qPay({ k: 'value', e: ek, id, f: f.key, v }) : null);   // id = the row it was read from (token v2, ADR 0021)
+/** The payload of one property value wherever it is shown (table cell, card line, list value, detail row, linked row):
+ *  auto_id → a plain `token` ("AD-123"), else qVal. The one place this rule lives. */
+const qCell = (ek, f, v, id) => (f.kind === 'auto_id' ? (v != null && v !== '' ? qPay({ k: 'token', t: `${f.prefix || ''}${v}` }) : null) : qVal(ek, f, v, id));
 /** `create` payload (ADR 0021): the toolbar "+ New" button; a quickbar slot of it creates a row of `ek` from any page. */
 const newLabel = ek => `+ ${NEW_LABEL[ek] || ENT(ek)?.singular || t('new')}`;
 const qCreate = ek => qPay({ k: 'create', e: ek, t: newLabel(ek), ...(ENT(ek)?.icon ? { i: ENT(ek).icon } : {}) });
@@ -298,7 +301,7 @@ const waitBox = () => h('div', { class: 'zw-wait' }, loader('lg'));
 function thumb(name, w = 160) { return name ? `/f/${name}?w=${w}&v=2` : null; }
 
 /** Render a cell value into a node. */
-function renderVal(ek, f, v, compact = true) {
+function renderVal(ek, f, v, compact = true, id) {   // id = the row (multi chips carry their own value payload)
   const k = f.kind;
   if (v == null || v === '' || (Array.isArray(v) && !v.length)) return null;
   switch (k) {
@@ -308,7 +311,7 @@ function renderVal(ek, f, v, compact = true) {
     case 'checkbox': return h('input', { type: 'checkbox', class: 'check', checked: !!v, disabled: true });
     case 'date': case 'created': case 'edited': return fmtDate(v);
     case 'select': case 'status': return chip(ek, f.key, v);
-    case 'multi': return (Array.isArray(v) ? v : [v]).map(x => chip(ek, f.key, x));
+    case 'multi': return (Array.isArray(v) ? v : [v]).map(x => { const c = chip(ek, f.key, x); c.dataset.q = qPay({ k: 'value', e: ek, id, f: f.key, v: x }); return c; });
     case 'relation': return v.map(r => h('span', { class: 'chip rel', 'data-e': f.rel.target, 'data-id': r.id, 'data-href': addrOf(f.rel.target, r.id), 'data-title': r.t || '', 'data-q': qRec(f.rel.target, r.id, r.t) }, r.t || '#' + r.id));
     case 'url': return h('a', { href: v, onclick: ev => { ev.preventDefault(); ev.stopPropagation(); openIn(v, 'window'); } }, v);
     case 'email': return h('a', { href: `mailto:${v}` }, v);
@@ -1227,10 +1230,10 @@ function renderTable(host, V = S) {
       const isTitle = f.key === e.title_field;
       const opens = isTitle || f.kind === 'auto_id';   // AD-/OR- number opens the page too
       const cls = `c ${NUMK.has(f.kind) ? 'num' : ''} ${i < frozenN ? 'frozen' : ''} ${isTitle ? 'title' : ''} ${opens && !isTitle ? 'open' : ''} ${f.editable && !isTitle ? 'ed' : ''} ${wrapCol(f) ? 'w' : ''}`;
-      const q = isTitle ? null : f.kind === 'auto_id' && v != null ? qPay({ k: 'token', t: `${f.prefix || ''}${v}` }) : qVal(ek, f, v, r.id);
+      const q = isTitle ? null : qCell(ek, f, v, r.id);
       const c = h('div', { class: cls, 'data-f': f.key, 'data-href': opens ? addrOf(ek, r.id) : null, 'data-q': q, style: `width:${width(f, V)}px;${i < frozenN ? `left:${lefts[i]}px` : ''}` });
       if (FLASH.size && flashed(ek, r.id, f.key)) c.classList.add('zw-flash');
-      const node = isTitle ? (v || r.t || h('span', { class: 'muted' }, t('table.no_title'))) : renderVal(ek, f, v);
+      const node = isTitle ? (v || r.t || h('span', { class: 'muted' }, t('table.no_title'))) : renderVal(ek, f, v, true, r.id);
       if (node != null) c.append(...[node].flat());
       if (opens) c.addEventListener('click', ev => { if (ev.target.closest('.chip.rel')) return; openDetail(ek, r.id); });
       else if (f.editable && !V.trash && !V.ro) c.addEventListener('click', ev => { if (ev.target.closest('.chip.rel,a')) return; editCell(c, ek, r, f); });
@@ -1304,10 +1307,12 @@ function cardEl(ek, r, cols, opts = {}, V = S) {
   const bd = h('div', { class: 'bd' }, h('div', { class: 'tt' }, r.t || t('table.no_title')));
   for (const f of cols) {
     if (f.key === ENT(ek).title_field) continue;
-    const node = renderVal(ek, f, valOf(r, f.key, V)); if (node == null) continue;
+    const v = valOf(r, f.key, V); const node = renderVal(ek, f, v, true, r.id); if (node == null) continue;
+    // each property line is its own pipette value + drop target (contract: value payload)
+    const pa = { 'data-f': f.key, 'data-q': qCell(ek, f, v, r.id) }; const ed = f.editable && !V.trash && !V.ro ? ' ed' : '';
     // Gallery: a checkbox alone says nothing — name the property right of it ("[x] Active").
-    if (f.kind === 'checkbox' && opts.ckLabel) { bd.append(h('div', { class: 'pv pck' }, node, h('span', { class: 'pck-l' }, f.label))); continue; }
-    bd.append(h('div', { class: 'pv' }, ...[node].flat()));
+    if (f.kind === 'checkbox' && opts.ckLabel) { bd.append(h('div', { class: 'pv pck' + ed, ...pa }, node, h('span', { class: 'pck-l' }, f.label))); continue; }
+    bd.append(h('div', { class: 'pv' + ed, ...pa }, ...[node].flat()));
   }
   c.append(bd);
   return c;
@@ -1377,7 +1382,7 @@ function renderList(host, V = S) {
   eachBlock(sc, rows => {
     for (const r of rows) {
       const cov = valOf(r, 'cover', V);
-      const pv = h('div', { class: 'pv' }); cols.forEach(f => { if (f.key === ENT(V.entity).title_field) return; const n = renderVal(V.entity, f, valOf(r, f.key, V)); if (n != null) pv.append(...[n].flat()); });
+      const pv = h('div', { class: 'pv' }); cols.forEach(f => { if (f.key === ENT(V.entity).title_field) return; const v = valOf(r, f.key, V); const n = renderVal(V.entity, f, v, true, r.id); if (n != null) pv.append(h('span', { class: `pvi${f.editable && !V.trash && !V.ro ? ' ed' : ''}`, 'data-f': f.key, 'data-q': qCell(V.entity, f, v, r.id) }, ...[n].flat())); });
       sc.append(h('div', { class: `li ${r.col ? 'o-' + r.col + ' tint' : ''}`, 'data-id': r.id, 'data-href': addrOf(V.entity, r.id), 'data-title': r.t || '', 'data-q': qRec(V.entity, r.id, r.t, cov), onclick: () => openDetail(V.entity, r.id) }, colIdx('cover', V) >= 0 ? (cov ? h('img', { src: thumb(cov), loading: 'lazy', alt: '' }) : h('div', { class: 'ph' })) : null, h('div', { class: 'tt' }, r.t || t('table.no_title')), pv));
     }
   }, rerender, V);
@@ -1998,10 +2003,10 @@ async function openDetailPanel(ek, id, refresh = false, opt = {}) {
       if (!groups.has(f.group)) groups.set(f.group, { grid: h('div', { class: 'props' }), filled: 0 });
       const g = groups.get(f.group); into = g.grid; if (v != null && v !== '') g.filled++;
     }
-    const node = renderVal(ek, f, v, false);
+    const node = renderVal(ek, f, v, false, id);
     // a filled relation row (key + value) is tinted in the target database's tone, so links stand out in the list
     const relRow = f.kind === 'relation' && node != null ? f.rel.target : null;
-    const pv = h('div', { class: `pv ${f.editable && !d.deleted_at ? 'ed' : ''} ${node == null ? 'empty' : ''} ${relRow ? 'relrow' : ''}`, 'data-f': f.key, 'data-re': relRow, 'data-q': qVal(ek, f, v, id) });
+    const pv = h('div', { class: `pv ${f.editable && !d.deleted_at ? 'ed' : ''} ${node == null ? 'empty' : ''} ${relRow ? 'relrow' : ''}`, 'data-f': f.key, 'data-re': relRow, 'data-q': qCell(ek, f, v, id) });
     if (node != null) pv.append(...[node].flat());
     const ct = node != null && copyText(f, v); if (ct) pv.append(copyBtn(ct));
     // a filled relation is all chips (click = open the linked record) — this pencil opens its editor (change / remove)
@@ -2089,8 +2094,8 @@ async function linkedView(sec, te, fk, id, label, cols) {
   for (const r of d.rows.slice(0, 100)) {
     const cov = d.fields.includes('cover') ? r.c[d.fields.indexOf('cover')] : undefined;
     const pv = h('span', { class: 'pv' });
-    cols.forEach(k => { const f = FLD(te, k); const n = f && renderVal(te, f, r.c[d.fields.indexOf(k)]); if (n != null) { pv.append(...[n].flat()); pv.append(' '); } });
-    box.append(h('div', { class: 'lr', 'data-href': addrOf(te, r.id), 'data-title': r.t || '', onclick: ev => { if (!ev.target.closest('.chip.rel')) openDetail(te, r.id, false, r.t || '', { chain: true }); } }, cov !== undefined ? (cov ? h('img', { src: thumb(cov), alt: '' }) : h('div', { class: 'ph' })) : null, h('span', { class: 'tt' }, r.t), pv));
+    cols.forEach(k => { const f = FLD(te, k); const v = f && r.c[d.fields.indexOf(k)]; const n = f && renderVal(te, f, v, true, r.id); if (n != null) { pv.append(h('span', { class: `pvi${f.editable ? ' ed' : ''}`, 'data-f': k, 'data-q': qCell(te, f, v, r.id) }, ...[n].flat())); pv.append(' '); } });
+    box.append(h('div', { class: 'lr', 'data-href': addrOf(te, r.id), 'data-title': r.t || '', 'data-q': qRec(te, r.id, r.t, cov || null), onclick: ev => { if (!ev.target.closest('.chip.rel')) openDetail(te, r.id, false, r.t || '', { chain: true }); } }, cov !== undefined ? (cov ? h('img', { src: thumb(cov), alt: '' }) : h('div', { class: 'ph' })) : null, h('span', { class: 'tt' }, r.t), pv));
   }
   const agg = Object.entries(d.aggs).map(([k, v]) => `${t('agg.sum')} ${eur.format(v || 0)}`).join(' · ');
   box.append(h('div', { class: 'lf' }, t('rows.n', { n: d.rows.length }) + (agg ? ' · ' + agg : '')));
