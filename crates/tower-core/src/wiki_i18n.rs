@@ -119,6 +119,7 @@ const DE: &[(&str, &str)] = &[
     ("MCP", "MCP"),
     ("Architecture", "Architektur"),
     ("Background", "Hintergrund"),
+    ("Module {0} — {1}", "Modul {0} — {1}"),
     ("Mentioned in", "Erwähnt in"),
     // entity page
     ("Key", "Schlüssel"),

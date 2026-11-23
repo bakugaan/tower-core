@@ -555,7 +555,12 @@ impl Wiki {
             }
             // module leads are automatic (modules/<id>.md): a doc for a module this build does not link is fine
             let auto = k.strip_prefix("module:").is_some_and(|id| self.docs.prose[k].iter().all(|(src, _)| *src == format!("modules/{id}.md")));
-            if !auto && self.page(None, k, None).ok().flatten().is_none() {
+            // the docs root is shared by several apps: a marker inside `modules/<id>.md` of a module this build does
+            // not link belongs to another app's build — not dead here
+            let foreign = self.docs.prose[k].iter().all(|(src, _)| {
+                src.strip_prefix("modules/").and_then(|f| f.strip_suffix(".md")).is_some_and(|id| self.module(id).is_none())
+            });
+            if !auto && !foreign && self.page(None, k, None).ok().flatten().is_none() {
                 dead.push(format!("marker for unknown key {k} ({})", self.docs.prose[k][0].0));
             }
         }
@@ -575,6 +580,16 @@ impl Wiki {
             }
         }
         miss
+    }
+
+    /// The guard both apps assert empty: every `entity:` / `module:` index key of the real build without
+    /// authored prose. (Actions / jobs fall back to their module's prose, so they need none of their own.)
+    pub fn prose_required_missing(&self) -> Vec<String> {
+        self.prose_missing()
+            .into_iter()
+            .flat_map(|(_, keys)| keys)
+            .filter(|k| k.starts_with("entity:") || k.starts_with("module:"))
+            .collect()
     }
 
     /// Is `addr` an app address the UI can open (`[[open:…]]` targets)? Same grammar as app.js' hash router:
@@ -1325,8 +1340,20 @@ impl Wiki {
             }
             "guide" => {}
             _ => {
-                for (src, md) in self.docs.prose_of(key) {
+                let own = self.docs.prose_of(key);
+                let had_own = own.iter().any(|(_, md)| !md.trim().is_empty());
+                for (src, md) in own {
                     push(&src, &md, &mut items);
+                }
+                // an action / job without its own prose shows its module's text (`module:<mid>` from the key),
+                // labelled as the module's, so MOD+middle-click on a module's button still explains the module
+                if !had_own && matches!(kind, "action" | "job") {
+                    if let Some((mid, _)) = key.split_once(':').and_then(|(_, rest)| rest.split_once('.')) {
+                        let label = self.module(mid).map(|m| m.label).unwrap_or(mid);
+                        for (src, md) in self.docs.prose_of(&format!("module:{mid}")) {
+                            push(&fill(tr(self.lang, "Module {0} — {1}"), &[&label, &src]), &md, &mut items);
+                        }
+                    }
                 }
             }
         }
@@ -1439,5 +1466,84 @@ pub fn key_for(entity: Option<&str>, field: Option<&str>, action: Option<(&str, 
     match field {
         Some(f) if e.field(f).is_some() => Some(format!("field:{}.{f}", e.key)),
         _ => Some(format!("entity:{}", e.key)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::module::{ActionKind, ActionScope, JobKind, Module, RowAction};
+    use crate::schema::Entity;
+
+    struct Paint;
+    const ACTS: &[RowAction] = &[RowAction {
+        id: "paint", module: "paint", entity: "things", scope: ActionScope::Row, icon: "🎨", label: "Paint", title: "Paint it",
+        kind: ActionKind::Job, target: "paint", permission: None, visible_if: None, group: false, hidden: false, params: &[],
+    }, RowAction {
+        id: "own", module: "paint", entity: "things", scope: ActionScope::Row, icon: "", label: "Own", title: "Own prose",
+        kind: ActionKind::Ui, target: "own", permission: None, visible_if: None, group: false, hidden: false, params: &[],
+    }];
+    const JOBS: &[JobKind] = &[JobKind { kind: "paint", label: "Painting" }];
+    impl Module for Paint {
+        fn id(&self) -> &'static str {
+            "paint"
+        }
+        fn label(&self) -> &'static str {
+            "Paint shop"
+        }
+        fn entities(&self) -> &'static [Entity] {
+            &[]
+        }
+        fn row_actions(&self) -> &'static [RowAction] {
+            ACTS
+        }
+        fn job_kinds(&self) -> &'static [JobKind] {
+            JOBS
+        }
+    }
+
+    fn bg(page: &Value) -> Vec<Value> {
+        page["sections"].as_array().unwrap().iter().find(|s| s["id"] == "hintergrund").map(|s| s["items"].as_array().unwrap().clone()).unwrap_or_default()
+    }
+
+    /// An action / job page without prose of its own carries the owning module's prose, labelled as the
+    /// module's (ADR slots still follow); one with its own prose shows only that.
+    #[test]
+    fn action_and_job_pages_fall_back_to_module_prose() {
+        crate::test_support::init();
+        let dir = std::env::temp_dir().join(format!("towerwiki-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("modules")).unwrap();
+        std::fs::create_dir_all(dir.join("decisions")).unwrap();
+        std::fs::write(dir.join("modules/paint.md"), "# Module `paint`\n\n## What it does\nPaints things (ADR 0042).\n\n<!-- wiki:action:paint.own -->\n### Own\nOwn words.\n").unwrap();
+        std::fs::write(dir.join("decisions/0042-paint.md"), "# ADR 0042 — Paint\n\nStatus: accepted\n\nBody\n").unwrap();
+        let mods: Vec<Arc<dyn Module>> = vec![Arc::new(crate::test_support::Things), Arc::new(Paint)];
+        let w = Wiki::new(&mods, &[], "philip").with_docs(Docs::load(&dir));
+        for key in ["action:paint.paint", "job:paint.paint"] {
+            let items = bg(&w.page(None, key, None).unwrap().unwrap());
+            assert_eq!(items[0]["name"], "Module Paint shop — modules/paint.md", "{key}: {items:?}");
+            assert!(items[0]["md"].as_str().unwrap().contains("Paints things"), "{key}");
+            assert!(items.iter().any(|i| i["ref"] == "adr:0042"), "{key}: ADR slot kept: {items:?}");
+        }
+        let own = bg(&w.page(None, "action:paint.own", None).unwrap().unwrap());
+        assert_eq!(own.len(), 1, "{own:?}");
+        assert_eq!(own[0]["name"], "modules/paint.md");
+        assert!(own[0]["md"].as_str().unwrap().contains("Own words"));
+        // German label
+        let wd = Wiki::new(&mods, &[], "philip").with_docs(Docs::load(&dir)).with_lang(Lang::De);
+        assert_eq!(bg(&wd.page(None, "action:paint.paint", None).unwrap().unwrap())[0]["name"], "Modul Paint shop — modules/paint.md");
+        // the guard helper: module:paint has prose, entity:things / module:things have none
+        let miss = w.prose_required_missing();
+        assert!(miss.contains(&"entity:things".to_string()) && miss.contains(&"module:things".to_string()), "{miss:?}");
+        assert!(!miss.iter().any(|k| k == "module:paint" || !(k.starts_with("entity:") || k.starts_with("module:"))), "{miss:?}");
+        // shared docs root: a marker in another app's module doc (`modules/<id>.md`, module not linked here) is
+        // not dead in this build; an unknown marker anywhere else still is
+        std::fs::write(dir.join("modules/elsewhere.md"), "# Module `elsewhere`\n\nThere.\n\n<!-- wiki:entity:ghosts -->\n### Ghosts\nBoo.\n").unwrap();
+        std::fs::create_dir_all(dir.join("platform")).unwrap();
+        std::fs::write(dir.join("platform/x.md"), "# X\n<!-- wiki:entity:typo -->\n## T\nt\n").unwrap();
+        let dead = Wiki::new(&mods, &[], "philip").with_docs(Docs::load(&dir)).dead_links();
+        assert!(!dead.iter().any(|d| d.contains("entity:ghosts")), "{dead:?}");
+        assert!(dead.iter().any(|d| d.contains("entity:typo")), "{dead:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
