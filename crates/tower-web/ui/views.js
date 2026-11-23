@@ -255,7 +255,7 @@ function viewLink() { return `${location.origin}/#e=${S.entity}&v=${S.viewId}`; 
 function copyViewLink() {
   const url = viewLink();
   const manual = () => prompt(t('view.link_prompt'), url);
-  if (navigator.clipboard?.writeText) navigator.clipboard.writeText(url).then(() => toast(t('view.link_copied')), manual);
+  if (navigator.clipboard?.writeText) navigator.clipboard.writeText(url).then(() => toast(t('view.link_copied'), '', null, false), manual);
   else manual();
 }
 async function deleteView(target) {
