@@ -377,6 +377,7 @@ const I18N = {
     'view.delete_confirm': 'Ansicht „{name}“ löschen?', 'view.deleted': 'Ansicht „{name}“ gelöscht',
     // Image Lab tool labels (shared mod-lab module)
     'lab.tool.freisteller': 'Freisteller', 'lab.tool.bearbeiten': 'Bearbeiten', 'lab.tool.umfaerben': 'Umfärben',
+    'lab.tool.factorize': 'Faktorisieren',
   },
   en: {
     'size.large': 'Large', 'size.medium': 'Medium', 'size.small': 'Small',
@@ -710,6 +711,7 @@ const I18N = {
     'view.delete_confirm': 'Delete view “{name}”?', 'view.deleted': 'View “{name}” deleted',
     // Image Lab tool labels (shared mod-lab module)
     'lab.tool.freisteller': 'Cutout', 'lab.tool.bearbeiten': 'Edit', 'lab.tool.umfaerben': 'Recolor',
+    'lab.tool.factorize': 'Factorize',
   },
 };
 
