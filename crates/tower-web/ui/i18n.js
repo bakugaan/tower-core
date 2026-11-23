@@ -373,6 +373,8 @@ const I18N = {
     'views.new': '+ Neue Ansicht', 'view.duplicate_copy': '{name} (Kopie)', 'view.duplicated': 'Ansicht dupliziert',
     'view.link_prompt': 'Link zur Ansicht:', 'view.link_copied': 'Link zur Ansicht kopiert',
     'view.delete_confirm': 'Ansicht „{name}“ löschen?', 'view.deleted': 'Ansicht „{name}“ gelöscht',
+    // Image Lab tool labels (shared mod-lab module)
+    'lab.tool.freisteller': 'Freisteller', 'lab.tool.bearbeiten': 'Bearbeiten', 'lab.tool.umfaerben': 'Umfärben',
   },
   en: {
     'size.large': 'Large', 'size.medium': 'Medium', 'size.small': 'Small',
@@ -702,6 +704,8 @@ const I18N = {
     'views.new': '+ New view', 'view.duplicate_copy': '{name} (copy)', 'view.duplicated': 'View duplicated',
     'view.link_prompt': 'Link to view:', 'view.link_copied': 'Link to view copied',
     'view.delete_confirm': 'Delete view “{name}”?', 'view.deleted': 'View “{name}” deleted',
+    // Image Lab tool labels (shared mod-lab module)
+    'lab.tool.freisteller': 'Cutout', 'lab.tool.bearbeiten': 'Edit', 'lab.tool.umfaerben': 'Recolor',
   },
 };
 
