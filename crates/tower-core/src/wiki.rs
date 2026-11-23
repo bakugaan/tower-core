@@ -1067,7 +1067,7 @@ pub const CONCEPTS: &[Concept] = &[
         key: "ui:search", name: "Quick search (Ctrl/⌘+K)", icon: "⌕", group: "Navigate", kinds: &["UI"], adrs: &[],
         stats: &[("Key (keyboard)","Ctrl+K / ⌘K")],
         how: &[("Search","Ctrl/⌘+K, type: records, databases, views and wiki entries in groups"), ("Open","↑/↓ and Enter, or click")],
-        chain: &[("app.js openQS() / qsSearch()","Databases + views from /api/meta, records from GET /api/search?q="), ("tower_core::query::search","Full text over the title/search fields"), ("zw.wiki.search","Wiki index as the group „Wiki“")],
+        chain: &[("app.js openQS() / qsSearch()","Databases + views from /api/meta, module pages (zw.pages) + module tools (hook commands()), records from GET /api/search?q="), ("tower_core::query::search","Full text over the title/search fields"), ("zw.wiki.search","Wiki index as the group „Wiki“")],
         src: &[("crates/tower-web/ui/app.js","openQS · qsSearch · drawQS")],
         refs: &["ui:wiki", "ui:detail"],
     },
