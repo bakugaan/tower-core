@@ -555,7 +555,12 @@ impl Wiki {
             }
             // module leads are automatic (modules/<id>.md): a doc for a module this build does not link is fine
             let auto = k.strip_prefix("module:").is_some_and(|id| self.docs.prose[k].iter().all(|(src, _)| *src == format!("modules/{id}.md")));
-            if !auto && self.page(None, k, None).ok().flatten().is_none() {
+            // the docs root is shared by several apps: a marker inside `modules/<id>.md` of a module this build does
+            // not link belongs to another app's build — not dead here
+            let foreign = self.docs.prose[k].iter().all(|(src, _)| {
+                src.strip_prefix("modules/").and_then(|f| f.strip_suffix(".md")).is_some_and(|id| self.module(id).is_none())
+            });
+            if !auto && !foreign && self.page(None, k, None).ok().flatten().is_none() {
                 dead.push(format!("marker for unknown key {k} ({})", self.docs.prose[k][0].0));
             }
         }
@@ -1531,6 +1536,14 @@ mod tests {
         let miss = w.prose_required_missing();
         assert!(miss.contains(&"entity:things".to_string()) && miss.contains(&"module:things".to_string()), "{miss:?}");
         assert!(!miss.iter().any(|k| k == "module:paint" || !(k.starts_with("entity:") || k.starts_with("module:"))), "{miss:?}");
+        // shared docs root: a marker in another app's module doc (`modules/<id>.md`, module not linked here) is
+        // not dead in this build; an unknown marker anywhere else still is
+        std::fs::write(dir.join("modules/elsewhere.md"), "# Module `elsewhere`\n\nThere.\n\n<!-- wiki:entity:ghosts -->\n### Ghosts\nBoo.\n").unwrap();
+        std::fs::create_dir_all(dir.join("platform")).unwrap();
+        std::fs::write(dir.join("platform/x.md"), "# X\n<!-- wiki:entity:typo -->\n## T\nt\n").unwrap();
+        let dead = Wiki::new(&mods, &[], "philip").with_docs(Docs::load(&dir)).dead_links();
+        assert!(!dead.iter().any(|d| d.contains("entity:ghosts")), "{dead:?}");
+        assert!(dead.iter().any(|d| d.contains("entity:typo")), "{dead:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
