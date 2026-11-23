@@ -673,7 +673,7 @@ function wtMove(from, to) {
 }
 function wtRender() {
   const s = $('#wtabs'); if (!s) return;
-  s.hidden = WT.tabs.length < 2; s.innerHTML = '';
+  s.hidden = !!S.recWin; s.innerHTML = '';   // always shown (also with one tab) — only record/wiki windows run tab-less
   document.body.classList.toggle('has-wt', !s.hidden);
   if (s.hidden) return;
   requestAnimationFrame(() => document.body.style.setProperty('--wt-h', s.offsetHeight + 'px'));
@@ -682,7 +682,7 @@ function wtRender() {
       onclick: ev => { if (!ev.target.closest('.x')) wtActivate(t.id); },
       onauxclick: ev => { if (ev.button === 1) { ev.preventDefault(); wtClose(t.id); } } },
       h('span', { class: 'ic' }, t.icon || ''), h('span', { class: 'nm' }, t.title || '…'),
-      h('button', { class: 'x', title: window.t('tabs.close') + (TAURI ? ` (${zw.keys.display('tabs.close')})` : ''), onclick: ev => { ev.stopPropagation(); wtClose(t.id); } }, '✕'));
+      WT.tabs.length < 2 ? null : h('button', { class: 'x', title: window.t('tabs.close') + (TAURI ? ` (${zw.keys.display('tabs.close')})` : ''), onclick: ev => { ev.stopPropagation(); wtClose(t.id); } }, '✕'));
     labelDrag(el, () => { wtDrag = t.id; });
     el.addEventListener('dragend', () => { wtDrag = null; $$('#wtabs .dropat').forEach(x => x.classList.remove('dropat')); });
     el.addEventListener('dragenter', e => { if (wtDrag != null) e.preventDefault(); });
