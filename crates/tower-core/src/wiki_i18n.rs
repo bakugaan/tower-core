@@ -353,7 +353,7 @@ const DE: &[(&str, &str)] = &[
     ("Ctrl+K / ⌘K", "Strg+K / ⌘K"),
     ("Ctrl/⌘+K, type: records, databases, views and wiki entries in groups", "Strg/⌘+K, tippen: Datensätze, Datenbanken, Ansichten und Wiki-Einträge in Gruppen"),
     ("↑/↓ and Enter, or click", "↑/↓ und Enter, oder Klick"),
-    ("Databases + views from /api/meta, records from GET /api/search?q=", "Datenbanken + Ansichten aus /api/meta, Datensätze aus GET /api/search?q="),
+    ("Databases + views from /api/meta, module pages (zw.pages) + module tools (hook commands()), records from GET /api/search?q=", "Datenbanken + Ansichten aus /api/meta, Modulseiten (zw.pages) + Modul-Werkzeuge (Hook commands()), Datensätze aus GET /api/search?q="),
     ("Full text over the title/search fields", "Volltext über die Titel-/Suchfelder"),
     ("Wiki index as the group „Wiki“", "Wiki-Index als Gruppe „Wiki“"),
     // ui:views

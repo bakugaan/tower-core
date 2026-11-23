@@ -77,7 +77,9 @@ Object.assign(zw, {
 });
 /** App hooks of the module scripts (ADR 0016 shell split): a registered module may add `side()` (sidebar entries
  *  before History), `foot()` (sidebar footer lines), `detailButtons(ek, d, id)` (record header buttons),
- *  `detailTop(ek, d, id)` (boxes under the record title), `metaRefresh(meta)` (another user changed data).
+ *  `detailTop(ek, d, id)` (boxes under the record title), `metaRefresh(meta)` (another user changed data),
+ *  `commands()` (tools for the ⌘O switcher: `[{id, title, icon?, sub?, keywords?, run}]`; module pages in `zw.pages` are
+ *  listed there on their own — `keywords` adds match words, `search: false` hides one).
  *  Results in registration order (/modules.js: the app's domain module first); null entries are skipped. */
 const zwHook = (name, ...a) => Object.values(zw.modules).flatMap(m => typeof m[name] === 'function' ? [m[name](...a)].flat() : []).filter(x => x != null && x !== false);
 /** App data the domain module fills (its script runs before the first render): "+ Neu" labels per entity, the
@@ -2576,7 +2578,13 @@ async function qsSearch() {
   const nav = [];
   const ql = q.toLowerCase();
   for (const e of M.entities) if (!ql || e.label.toLowerCase().includes(ql)) nav.push({ t: `${e.icon} ${e.label}`, e: t('qs.database'), href: `#e=${e.key}`, go: () => { S.review = false; selectEntity(e.key); } });
+  // module pages (`zw.pages`) and module tools (hook `commands()`) register themselves here, so ⌘O reaches every
+  // module page and tool without a sidebar click; match on title, id and optional `keywords`
+  const hit = (...xs) => !ql || xs.some(x => String(x || '').toLowerCase().includes(ql));
+  const lbl = (icon, title) => icon && !String(title).startsWith(icon) ? `${icon} ${title}` : title;
+  for (const [id, pg] of Object.entries(zw.pages)) if (pg.search !== false && hit(pg.title, id, pg.keywords) && !M.entities.some(e => e.label === pg.title)) nav.push({ t: lbl(pg.icon, pg.title), e: t('qs.module'), href: `#${id}`, go: () => pg.show() });
   for (const v of M.views) if (ql && v.name.toLowerCase().includes(ql)) nav.push({ t: v.name, e: t('qs.view', { label: ENT(v.entity).label }), href: `#e=${v.entity}&v=${v.id}`, go: () => { S.review = false; selectEntity(v.entity, v.id); } });
+  for (const c of zwHook('commands')) if (c?.title && c.run && hit(c.title, c.id, c.keywords)) nav.push({ t: lbl(c.icon, c.title), e: c.sub || t('qs.tool'), go: () => c.run() });
   const rows = q.length >= 2 ? await api(`/api/search?q=${encodeURIComponent(q)}`).catch(() => []) : [];
   const wk = (await zw.wiki?.search(q, 6).catch(() => [])) || [];   // ADR 0014: group "Wiki"
   if ($('#qsi').value.trim() !== q) return;   // a newer keystroke won
