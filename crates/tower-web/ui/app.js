@@ -251,10 +251,12 @@ async function sysNotify(title, body, onClick) {
     n.onclick = () => { window.focus(); n.close(); onClick?.(); };
   } catch (e) { /* notifications are best effort */ }
 }
-function toast(msg, kind = '', action) {
-  // left click = copy the message text (errors, results) to the clipboard and close; the action button keeps its own click
+function toast(msg, kind = '', action, copy = true) {
+  // left click = copy the message text (errors, results) to the clipboard and close; the action button keeps its own click.
+  // copy=false: a copy CONFIRMATION ("Copied") — it lands where the clicked toast was, so a second click would
+  // otherwise copy the word "Copied" over the error just copied. Those only close on click.
   const text = typeof msg === 'string' ? msg : (msg?.textContent ?? String(msg));
-  const el = h('div', { class: `t ${kind}`, title: t('toast.click_to_copy'), onclick: () => { el.remove(); copyToClipboard(text); } }, msg);
+  const el = h('div', { class: `t ${kind}`, title: t(copy ? 'toast.click_to_copy' : 'click_to_close'), onclick: () => { el.remove(); if (copy) copyToClipboard(text); } }, msg);
   if (action) el.append(h('button', { class: 'btn sm', onclick: e => { e.stopPropagation(); action[1](); el.remove(); } }, action[0]));
   $('#toast').append(el);
   setTimeout(() => el.remove(), action ? 7000 : 3500);
@@ -336,8 +338,8 @@ function copyText(f, v) {
   }
 }
 function copyToClipboard(text, label = t('toast.copied')) {
-  const fallback = () => { const ta = h('textarea', { style: 'position:fixed;opacity:0' }); ta.value = text; document.body.append(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove(); ok ? toast(label) : prompt(t('copy.prompt'), text); };
-  if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(() => toast(label), fallback); else fallback();
+  const fallback = () => { const ta = h('textarea', { style: 'position:fixed;opacity:0' }); ta.value = text; document.body.append(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove(); ok ? toast(label, '', null, false) : prompt(t('copy.prompt'), text); };
+  if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(() => toast(label, '', null, false), fallback); else fallback();
 }
 /* Side bar Start icon (0.10.49): line house, currentColor, same box as the emoji icons. */
 const HOME_SVG = '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 7.2 8 2l6 5.2"/><path d="M3.5 6v7.5h9V6"/><path d="M6.6 13.5V9.6h2.8v3.9"/></svg>';
@@ -1965,7 +1967,7 @@ async function openDetailPanel(ek, id, refresh = false, opt = {}) {
     d.deleted_at ? h('span', { class: 'chip o-red' }, t('detail.in_trash')) : null,
     ...actionButtons(ek, 'row', { get ids() { return [id]; }, live: !d.deleted_at, after: () => openDetail(ek, id, true) }),
     ...zwHook('detailButtons', ek, d, id),
-    h('button', { class: 'btn sm', title: t('ctx.copy_link'), onclick: () => { navigator.clipboard?.writeText(`${location.origin}/#e=${S.entity}&re=${ek}&row=${id}`); toast(t('toast.copied_link')); } }, '🔗'),
+    h('button', { class: 'btn sm', title: t('ctx.copy_link'), onclick: () => { navigator.clipboard?.writeText(`${location.origin}/#e=${S.entity}&re=${ek}&row=${id}`); toast(t('toast.copied_link'), '', null, false); } }, '🔗'),
     d.deleted_at ? h('button', { class: 'btn sm', onclick: async () => { const r = await api(`/api/trash/${ek}`, { body: { ids: [id], restore: true } }).catch(fail); if (r) { pushUndo(r.batch, t('row.restored')); openDetail(ek, id, true); load(true); } } }, t('sel.restore'))
       : h('button', { class: 'btn sm danger', onclick: async () => { if (!await ask(t('sel.to_trash_q'), t('sel.to_trash'))) return; const r = await api(`/api/trash/${ek}`, { body: { ids: [id] } }).catch(fail); if (r) { if (S.recWin) { pushUndo(r.batch, t('row.deleted')); closeRecWin(t('row.trashed')); return; } pushUndo(r.batch, t('row.deleted')); closeDetail(); load(true); } } }, t('delete')));
   const body = h('div', { class: 'db', 'data-q': qRec(ek, id, d.title, d.images?.[0]?.name) });
