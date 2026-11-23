@@ -785,7 +785,7 @@ function renderSide() {
   const close = () => $('#side').classList.remove('open');
   const nav = k => {
     const pg = !ENT(k) && zw.pages[k];
-    if (pg) return h('div', { class: `nav ${S.review && S.page === k && !S.start && !S.hist && !S.doc ? 'on' : ''}`, 'data-href': `#${k}`, 'data-title': pg.title, 'data-q': qPay({ k: 'module', id: k, t: pg.title }), onclick: () => { pg.show(); close(); } }, h('span', {}, pg.icon || ''), pg.title);
+    if (pg) return h('div', { class: `nav ${S.review && S.page === k && !S.start && !S.hist && !S.doc ? 'on' : ''}`, 'data-href': `#${k}`, 'data-wiki': `module:${k}`, 'data-title': pg.title, 'data-q': qPay({ k: 'module', id: k, t: pg.title }), onclick: () => { pg.show(); close(); } }, h('span', {}, pg.icon || ''), pg.title);
     const e = ENT(k); return h('div', { class: `nav ${S.entity === k && !S.review ? 'on' : ''}`, 'data-href': `#e=${k}`, 'data-title': e.label, 'data-q': qPay({ k: 'module', id: k, t: e.label }), onclick: () => { S.review = false; selectEntity(k); close(); } }, h('span', {}, e.icon), e.label);
   };
   main.forEach(k => side.append(nav(k)));
