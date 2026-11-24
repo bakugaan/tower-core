@@ -423,7 +423,7 @@ body.has-wt #detail:not([data-mode="center"]) { top: var(--wt-h, 0px); }
 .scard .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .scard .grow { min-width: 0; flex: 1; }
 .scard .n { font: var(--fs-sm2) var(--font-mono); }
-.scard .sgear, .sinline .sgear { visibility: hidden; }
+.scard .sgear, .sinline .sgear { opacity: .55; }   /* widget settings: always visible, like .scardbtn */
 .sinline .sih .scardbtn { opacity: .55; }   /* inline → card, always visible */
 .sinline .sih .scardbtn:hover { opacity: 1; }
 #side .brand .bname { color: inherit; text-decoration: none; cursor: pointer; }   /* app name = home link */
@@ -706,11 +706,12 @@ body.wiki-window #wiki .wk-pin { display: none; }
   .imgs .im:hover .ia { display: flex; }
   .docs .doc.drag:hover::after { opacity: 1; }
   .docs .doc:hover .dx { display: block; }
-  .scard:hover .sgear, .sinline:hover .sgear { visibility: visible; }
+  .scard:hover .sgear, .sinline:hover .sgear { opacity: 1; }
   .imgs.dragging .im .ia { display: none; }   /* after the hover rule: same specificity, order decides */
 }
 @media (hover: none) {
-  #wtabs .wt .x, .scard .sgear, .sinline .sgear { visibility: visible; }
+  #wtabs .wt .x { visibility: visible; }
+  .scard .sgear, .sinline .sgear { opacity: 1; }
   .card .ck { opacity: 1; }
   .imgs .im .ia { display: flex; }
   .docs .doc .dx { display: block; }
