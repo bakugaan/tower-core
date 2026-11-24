@@ -348,7 +348,8 @@ const copyBtn = text => h('button', { class: 'pcopy', type: 'button', title: t('
 /* ── windows + work tabs (0.10.19, ADR 0012) ─────────────────────────────
    openIn(href, target) is the ONE place that decides how "open elsewhere" happens; every element that can be
    opened carries its address in data-href (rows, cards, linked records, relation chips, search hits, documents).
-   Ctrl-click or middle-click = new work tab (background), Cmd/⌘-click (metaKey) = new window (0.10.22). Desktop: a window is a
+   Modifier map (ADR 0012, amended 2026-11-24): **window** = Cmd/⌘-click on a Mac, Ctrl+click on the Tower / in any
+   browser; **work tab** = Shift+click (or middle-click) on every platform. Desktop: a window is a
    second app window (desktop app on_new_window), a foreign URL goes to the system browser. Browser: window =
    browser tab/window. A work tab = one address + title + scroll; switching navigates to the stored address.
    0.11.1 desktop rule: under TAURI a PLAIN record click also goes through openIn(...,'window') (openDetail guard) —
@@ -413,12 +414,14 @@ function openDoc(doc, url) {
 const wtLabel = el => (el.dataset.title || el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 60);
 const noOpenTarget = t => t.closest('input,textarea,select,[contenteditable="true"],.check,.ck,.dx');
 document.addEventListener('click', e => {
-  // ⌘-click = window everywhere (0.11.13; the Mac app had ⌘ = tab, ⌘⇧ = window since 0.10.27); Strg-click = tab (not in the Mac app: Ctrl-click is the context menu there)
-  const macApp = TAURI && MAC;
-  if (e.button !== 0 || !(macApp ? e.metaKey : (e.ctrlKey || e.metaKey)) || noOpenTarget(e.target)) return;
+  // ADR 0012 (amended 2026-11-24): window = ⌘-click on a Mac (Ctrl-click is the context menu there), Ctrl+click on
+  // the Tower and in any browser; work tab = Shift+click everywhere (0.11.13; middle-click and the record double click stay).
+  if (e.button !== 0 || noOpenTarget(e.target)) return;
   const el = e.target.closest('[data-href]'); if (!el) return;
+  const win = e.metaKey || (!MAC && e.ctrlKey), tab = e.shiftKey;
+  if (!win && !tab) return;
   e.preventDefault(); e.stopImmediatePropagation();
-  openIn(el.dataset.href, e.metaKey ? 'window' : 'tab', wtLabel(el));   // 0.11.13: ⌘-click = window in the Mac app too
+  openIn(el.dataset.href, win ? 'window' : 'tab', wtLabel(el));
 }, true);
 /* 0.11.13 record clicks: a plain click opens the record in THIS window (full page by default, openMode); a double
    click opens it in a new window. The plain open waits DBL_MS (openDetail) so the second click of a double click
@@ -437,6 +440,7 @@ document.addEventListener('click', e => {
   if (e.detail === 2) openIn(el.dataset.href, 'window', wtLabel(el));
 }, true);
 document.addEventListener('mousedown', e => { if (e.button === 0 && e.detail > 1 && !noOpenTarget(e.target) && isWinHref(e.target.closest('[data-href]')?.dataset.href)) e.preventDefault(); }, true);   // no word selection on a record / wiki double click
+document.addEventListener('mousedown', e => { if (e.button === 0 && (e.shiftKey || (!MAC && e.ctrlKey)) && !noOpenTarget(e.target) && e.target.closest('[data-href]')) e.preventDefault(); }, true);   // no text selection while a modifier click opens a window / work tab (same scope as the click verbs)
 /* ── breadcrumbs (0.11.14, ADR 0015) ─────────────────────────────────────
    Two trails, both AFTER the existing header text (never replacing it), never with a Start crumb:
    - page crumbs in #top (#pcrumbs): a pure function of S (crumbsPage), re-rendered wherever #title is set;
@@ -532,10 +536,9 @@ document.addEventListener('auxclick', e => {
    one element clicked, never on the row selection; every item is openIn() or a clipboard write. */
 const absLink = href => href.startsWith('/') ? location.origin + href : `${location.origin}/${href}`;
 function ctxHints() {
-  // Mac app: ⌘-click = tab, ⌘⇧-click = window (0.10.27). Mac browser: Ctrl-click is the context menu, so only the
-  // middle click opens a tab; ⌘-click = window as everywhere else.
-  if (TAURI && MAC) return { tab: t('hint.middle_click'), win: t('hint.double_cmd') };
-  return { tab: MAC ? t('hint.middle_click') : t('hint.ctrl_middle'), win: t('hint.double_cmd') };
+  // ADR 0012 (amended 2026-11-24): the tab hint is Shift+click (or middle-click) everywhere; the window hint names
+  // the platform's key — ⌘ on a Mac (Ctrl-click is the context menu there), Ctrl+click on the Tower / in a browser.
+  return { tab: t('hint.shift_click'), win: MAC ? t('hint.double_cmd') : t('hint.double_ctrl') };
 }
 /** The record a right-clicked element stands for in the open view (table row/cell, gallery/board card, list item):
  *  {ek, id} while the view is live (an entity view, not the trash, not a page or a read-only Start widget) — the
@@ -678,6 +681,9 @@ function wtMove(from, to) {
 function wtRender() {
   const s = $('#wtabs'); if (!s) return;
   s.hidden = !!S.recWin; s.innerHTML = '';   // always shown (also with one tab) — only record/wiki windows run tab-less
+  // Deliberate (ADR 0012 §3, amended 2026-11-24): a window opened FOR a record (`&wt=new` + `row=`) is tab-less by
+  // design, and inside one openIn converts 'tab' → 'window'. Do NOT "fix" that case — every tab opened by
+  // Shift+click elsewhere in the app lands in a normal window and shows up here.
   document.body.classList.toggle('has-wt', !s.hidden);
   if (s.hidden) return;
   requestAnimationFrame(() => document.body.style.setProperty('--wt-h', s.offsetHeight + 'px'));
