@@ -3,7 +3,7 @@
    i18n.js and before app.js: it owns nothing but the mechanism, computes the platform from navigator itself and
    creates window.zw so app.js can reuse it (app.js: `const zw = window.zw ||= {…}` — same object, `keys` kept).
    register({id, combo, label?, when?, run?}): combo 'mod+k' | 'mod+shift+ArrowLeft' | 'alt+ArrowLeft' | 'n' |
-   'mod+Enter' | 'mod+alt+Digit5' (a KeyboardEvent.code name = the physical key, any layout) …; label is an i18n key; when(e) returning false = guard not met → no preventDefault, no run, the
+   'mod+Enter' | 'mod+alt+Digit5' (a KeyboardEvent.code name = the physical key, any layout) …; label is an i18n key; when(e) returning falsy = guard not met → no preventDefault, no run, the
    next candidate binding gets its chance (the old keys() if-chain, where each condition guarded its own action).
    A binding without run is display-only (gesture hints in labels): it never dispatches and never preventDefaults.
    Registration sequence IS dispatch sequence: app.js registers the shell bindings in the exact order of the old
@@ -65,7 +65,10 @@
   document.addEventListener('keydown', e => {
     for (const b of SEQ) {
       if (!matches(b, e)) continue;
-      if (b.when && b.when(e) === false) continue;   // guard not met → the next candidate (old chain semantics)
+      // guard not met → the next candidate (old chain semantics). ANY falsy result fails the guard: guards are
+      // written as `TAURI && S.recWin`, which yields undefined/null, not false — `=== false` let ⌘W's
+      // record-window binding (tabs.close_rec) win in every normal window and close it whatever the tab count.
+      if (b.when && !b.when(e)) continue;
       b.run(e);
       return;   // one binding per keypress — every hit in the old chain ended it
     }
