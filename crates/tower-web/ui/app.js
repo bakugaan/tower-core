@@ -83,10 +83,13 @@ Object.assign(zw, {
  *  Results in registration order (/modules.js: the app's domain module first); null entries are skipped. */
 const zwHook = (name, ...a) => Object.values(zw.modules).flatMap(m => typeof m[name] === 'function' ? [m[name](...a)].flat() : []).filter(x => x != null && x !== false);
 /** App data the domain module fills (its script runs before the first render): "+ Neu" labels per entity, the
- *  linked lists of a record page, entities with a documents strip, the human user names (history tint). */
+ *  linked lists of a record page, entities WITHOUT a documents strip (every record page has one unless its entity
+ *  is in NO_DOCS — e.g. tiny line items), the human user names (history tint). DOC_ENTITIES is the retired opt-in
+ *  list (kernel ≤ 0.8.18); it stays declared so older module scripts that push into it keep loading, and is ignored. */
 const NEW_LABEL = {};
 const LINKED = {};
 const DOC_ENTITIES = [];
+const NO_DOCS = [];
 const HUMANS = [];
 const BUSY = new Map(), FLASH = new Map();
 function flashed(ek, id, f) { const t = FLASH.get(`${ek}:${id}:${f}`); if (t == null) return false; if (t > Date.now()) return true; FLASH.delete(`${ek}:${id}:${f}`); return false; }
@@ -2054,8 +2057,8 @@ async function openDetailPanel(ek, id, refresh = false, opt = {}) {
     const sec = h('div', {}); body.append(sec);
     linkedView(sec, te, fk, id, label, cols);
   }
-  // documents (any file type) — Kunden, Produkte, Aufträge
-  if (DOC_ENTITIES.includes(ek)) body.append(docsSection(ek, id, d));
+  // documents (any file type) — on every record page unless the app opted the entity out (NO_DOCS)
+  if (!NO_DOCS.includes(ek)) body.append(docsSection(ek, id, d));
   // note
   const note = h('div', { class: 'note' });
   // empty: a dashed "+ Notiz schreiben" box; filled: ✎ Bearbeiten in the heading (0.10.40 — a note full of pictures had no free spot to click)
