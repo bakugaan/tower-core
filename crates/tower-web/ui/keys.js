@@ -77,3 +77,84 @@
   // an embedder may have set before this script ran.
   (window.zw ||= {}).keys = keys;
 })();
+
+/* ── WASD hold-to-scroll (shared by every app; lifted from an app module, plan 2026-11-25 kernel-wasd-scroll) ──
+   Hold W/A/S/D (physical keys, e.code — any layout) to scroll smoothly like a game camera: a rAF loop moves
+   the box under the mouse (per axis: the nearest ancestor that scrolls that way), falling back to the main
+   view (#view .tbl / #view .scroll), then the document. Two keys = diagonal (normalised), Shift = sprint.
+   Inert while typing, with any Ctrl/Cmd/Alt chord, and while a surface owns the keyboard.
+   CONTRACT for app/module overlays: a surface that owns the keyboard marks itself with the attribute
+   `data-keys-own` or, for a modal, the standard `aria-modal="true"` — then WASD stays off while it is in the
+   DOM. Kernel surfaces (.cell-editor, .ask-bg, .lightbox, #qs.open) are listed by class. Capture phase +
+   preventDefault on w/a/s/d pre-empts any bare w/a/s/d binding registered above — grep 'KeyW' before adding one. */
+(function () {
+  'use strict';
+  const BASE = 1100, SPRINT = 3, RAMP_MS = 150, RAMP_MIN = 0.25;   // px/s, ×, ms
+  const DIR = { KeyW: [0, -1], KeyS: [0, 1], KeyA: [-1, 0], KeyD: [1, 0] };
+  const held = new Set();
+  let shift = false, px = -1, py = -1, raf = 0, last = 0, start = 0, remX = 0, remY = 0;
+
+  document.addEventListener('pointermove', e => { px = e.clientX; py = e.clientY; }, { passive: true, capture: true });
+
+  const EDIT = 'input,textarea,select,[contenteditable="true"],[contenteditable=""]';
+  /** True when the keyboard belongs to someone else (typing, editor, dialog, data-keys-own overlay, chord). */
+  function blocked(e) {
+    if (e && (e.ctrlKey || e.metaKey || e.altKey)) return true;
+    if (e?.target?.closest?.(EDIT)) return true;
+    const a = document.activeElement;
+    if (a && (a.isContentEditable || a.closest?.(EDIT))) return true;
+    return !!document.querySelector('.cell-editor, .ask-bg, .lightbox, #qs.open, [aria-modal="true"], [data-keys-own]');
+  }
+
+  const scrolls = (el, ax) => {
+    const cs = getComputedStyle(el), ov = ax === 'x' ? cs.overflowX : cs.overflowY;
+    return (ov === 'auto' || ov === 'scroll') &&
+      (ax === 'x' ? el.scrollWidth > el.clientWidth + 1 : el.scrollHeight > el.clientHeight + 1);
+  };
+  /** The box to move along one axis: under the pointer first, then the main view, then the page. */
+  function target(ax) {
+    let el = px >= 0 ? document.elementFromPoint(px, py) : null;
+    for (; el && el !== document.body && el !== document.documentElement; el = el.parentElement)
+      if (scrolls(el, ax)) return el;
+    for (const m of document.querySelectorAll('#view .tbl, #view .scroll')) if (scrolls(m, ax)) return m;
+    return document.scrollingElement;
+  }
+
+  function stop() { held.clear(); if (raf) cancelAnimationFrame(raf); raf = 0; remX = remY = 0; }
+
+  function tick(now) {
+    raf = 0;
+    if (!held.size || blocked(null)) { stop(); return; }
+    const dt = Math.min(now - last, 50); last = now;
+    let dx = 0, dy = 0;
+    for (const c of held) { dx += DIR[c][0]; dy += DIR[c][1]; }
+    const n = Math.hypot(dx, dy);
+    if (n) {
+      const ramp = RAMP_MIN + (1 - RAMP_MIN) * Math.min(1, (now - start) / RAMP_MS);
+      const v = BASE * (shift ? SPRINT : 1) * ramp / 1000;           // px per ms
+      remX += dx / n * v * dt; remY += dy / n * v * dt;
+      const mx = Math.trunc(remX), my = Math.trunc(remY);
+      remX -= mx; remY -= my;
+      if (mx) target('x').scrollBy({ left: mx, behavior: 'instant' });
+      if (my) target('y').scrollBy({ top: my, behavior: 'instant' });
+    }
+    raf = requestAnimationFrame(tick);
+  }
+
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Shift') { shift = true; return; }
+    if (!DIR[e.code]) return;
+    if (blocked(e)) { if (held.size) stop(); return; }   // never preventDefault when blocked — the letter types
+    e.preventDefault();
+    if (e.repeat || held.has(e.code)) return;
+    if (!held.size) { start = last = performance.now(); remX = remY = 0; }
+    held.add(e.code);
+    if (!raf) raf = requestAnimationFrame(tick);
+  }, true);
+  document.addEventListener('keyup', e => {
+    if (e.key === 'Shift') { shift = false; return; }
+    if (DIR[e.code]) held.delete(e.code);                // always, so no key ever sticks
+  }, true);
+  window.addEventListener('blur', () => { shift = false; stop(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { shift = false; stop(); } });
+})();
