@@ -984,6 +984,38 @@ function moveView(from, to) {
 function openMode() { const m = S.cfg?.open_in; return ['side', 'center', 'full'].includes(m) ? m : 'full'; }   // 0.11.13: default full page
 /** In-app text prompt (Promise<string|null>). Replaces window.prompt(): suppressed browser dialogs and the
  *  desktop WebView return null at once, so "+ Neues Produkt" / "+ Neuer Kunde" silently did nothing (0.10.39). */
+/** searchPicker — THE row search list (relation editor, app popups like zwerk's 💶 Verkaufen). One rule everywhere:
+ *  results AND the "+ Neu …" entry are redrawn by the same search() on every keystroke (150 ms debounce), so the
+ *  create entry shows the moment nothing matches — never only after a re-focus.
+ *  opts: entity · placeholder (default „<Singular> suchen…“) · onPick(r) with r = {id, t} · limit
+ *        create: false | true (kernel default: POST the row with title = typed text, then onPick) | fn(name) (app's own form)
+ *        createLabel: text of the entry (default NEW_LABEL[entity] + „typed“) · clearOnPick (false = multi-pick keeps list)
+ *  Returns { inp, list, search }. */
+function searchPicker({ entity, placeholder, onPick, create = false, createLabel, limit = 0, clearOnPick = true }) {
+  const te = ENT(entity);
+  const inp = h('input', { class: 'inp', placeholder: placeholder || t('rel.search', { noun: te?.singular || entity }) });
+  const list = h('div', { class: 'opts picker' }); let tmr, seq = 0;
+  const pick = r => { if (clearOnPick) { list.innerHTML = ''; inp.value = ''; } onPick(r); };
+  const search = async () => {
+    const my = ++seq, q = inp.value;
+    let res = await api(`/api/candidates/${entity}?q=${encodeURIComponent(q)}`).catch(() => []);
+    if (my !== seq) return;   // a newer keystroke already searched
+    if (limit) res = res.slice(0, limit);
+    list.innerHTML = '';
+    res.forEach(r => list.append(h('div', { class: 'opt', onclick: () => pick(r) }, r.cover ? h('img', { src: thumb(r.cover), alt: '' }) : null, r.t || '#' + r.id)));
+    const name = q.trim();
+    const canCreate = typeof create === 'function' || (create && FLD(entity, te?.title_field)?.editable);
+    if (canCreate) list.append(h('div', { class: 'opt opt-new', onclick: async () => {
+      if (typeof create === 'function') { list.innerHTML = ''; return create(name); }
+      const nm = name || await askText(t('name.prompt', { singular: te.singular })); if (!nm) return;
+      const c = await api(`/api/rows/${entity}`, { body: { values: { [te.title_field]: nm } } }).catch(fail); if (!c) return;
+      pushUndo(c.batch, t('row.created', { singular: te.singular })); pick({ id: c.id, t: nm });
+    } }, createLabel || `+ ${NEW_LABEL[entity] || t('new')}${name ? ` „${name}“` : ''}`));
+  };
+  inp.addEventListener('input', () => { clearTimeout(tmr); tmr = setTimeout(search, 150); });
+  return { inp, list, search };
+}
+
 function askText(title, value = '', ok = t('view.new_ok')) {
   return new Promise(res => {
     const prev = document.activeElement;
@@ -1690,24 +1722,9 @@ function editor(anchor, ek, f, cur, commit, row) {
     const many = f.rel.many;
     let cur2 = (cur || []).map(r => ({ id: r.id, t: r.t }));
     const chosen = h('div', {});
-    const inp = h('input', { class: 'inp', placeholder: t('rel.search', { noun: ENT(f.rel.target).singular }) });
-    const list = h('div', { class: 'opts' });
     const drawChosen = () => { chosen.innerHTML = ''; cur2.forEach(r => chosen.append(h('span', { class: 'chip', style: 'cursor:pointer', title: t('ms.remove'), onclick: () => { if (!many) return done(null); cur2 = cur2.filter(x => x.id !== r.id); drawChosen(); } }, r.t || '#' + r.id, ' ✕'))); };   // single: ✕ = remove + save (no Übernehmen there)
-    let tmr;
-    const search = async () => {
-      const res = await api(`/api/candidates/${f.rel.target}?q=${encodeURIComponent(inp.value)}`);
-      list.innerHTML = '';
-      const take = r => { if (many) { if (!cur2.some(x => x.id === r.id)) cur2.push(r); drawChosen(); } else done(r.id); };
-      res.forEach(r => list.append(h('div', { class: 'opt', onclick: () => take(r) }, r.cover ? h('img', { src: thumb(r.cover), alt: '' }) : null, r.t || '#' + r.id)));
-      // "+ Neuer Kunde „…"": create the target row on the fly (title = the typed text) and link it
-      const te = ENT(f.rel.target), name = inp.value.trim();
-      if (FLD(f.rel.target, te.title_field)?.editable) list.append(h('div', { class: 'opt opt-new', onclick: async () => {
-        const nm = name || await askText(t('name.prompt', { singular: te.singular })); if (!nm) return;
-        const c = await api(`/api/rows/${f.rel.target}`, { body: { values: { [te.title_field]: nm } } }).catch(fail); if (!c) return;
-        pushUndo(c.batch, t('row.created', { singular: te.singular })); take({ id: c.id, t: nm });
-      } }, `+ ${NEW_LABEL[f.rel.target] || t('new')}${name ? ` „${name}“` : ''}`));
-    };
-    inp.addEventListener('input', () => { clearTimeout(tmr); tmr = setTimeout(search, 150); });
+    const take = r => { if (many) { if (!cur2.some(x => x.id === r.id)) cur2.push(r); drawChosen(); } else done(r.id); };
+    const { inp, list, search } = searchPicker({ entity: f.rel.target, onPick: take, create: true, clearOnPick: false });
     inp.addEventListener('keydown', e => { if (e.key === 'Escape') closeEditor(); });
     box.append(chosen, inp, list, h('div', { class: 'row' }, many ? h('button', { class: 'btn sm primary', onclick: () => done(cur2.map(r => r.id)) }, t('ms.apply')) : null, h('button', { class: 'btn sm', onclick: () => done(many ? [] : null) }, t('ms.clear'))));
     document.body.append(box); openEditor = box; drawChosen(); search(); inp.focus();
