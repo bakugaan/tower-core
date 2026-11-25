@@ -245,15 +245,17 @@ input[type=checkbox]:not([disabled]), input[type=radio]:not([disabled]), label:h
 .ghead.lane { border-top: 1px solid var(--line); padding-top: 10px; }
 .board.laned { height: auto; margin-bottom: 8px; }
 .board.laned .col { max-height: none; }
-/* columns grow with their cards; the view (.scroll) scrolls, like table/gallery */
-.board { display: flex; gap: 10px; align-items: flex-start; }
+/* columns stretch to the board; an un-laned board fills the view, so the whole column band is a drop target.
+   Taller boards still scroll in the view (.scroll), like table/gallery */
+.board { display: flex; gap: 10px; align-items: stretch; }
+.board:not(.laned) { min-height: 100%; }
 .col { flex: 0 0 var(--col-w, 270px); background: var(--well); border-radius: var(--radius); padding: 8px; display: flex; flex-direction: column; gap: 8px; }
 .col.drop { outline: 2px dashed var(--accent); }
 .col .ch[draggable] { cursor: grab; }
 .col.dropat { box-shadow: inset 3px 0 0 var(--accent-ink); }
 .col .ch { display: flex; align-items: center; gap: 6px; font-weight: 500; padding: 2px 2px 4px; }
 .col .ch .n { margin-left: auto; font: var(--fs-sm) var(--font-mono); color: var(--muted); }
-.col .cards { display: flex; flex-direction: column; gap: 8px; min-height: 30px; }
+.col .cards { display: flex; flex-direction: column; gap: 8px; min-height: 30px; flex: 1 1 auto; }
 .col .cards > *, .col .ch { flex-shrink: 0; }
 .col .card .cov { aspect-ratio: 16/9; }
 /* Kartengröße on boards: column width follows the view's card_size (gallery does the same via --card-w) */
