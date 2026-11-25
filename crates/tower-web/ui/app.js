@@ -984,7 +984,7 @@ function moveView(from, to) {
 function openMode() { const m = S.cfg?.open_in; return ['side', 'center', 'full'].includes(m) ? m : 'full'; }   // 0.11.13: default full page
 /** In-app text prompt (Promise<string|null>). Replaces window.prompt(): suppressed browser dialogs and the
  *  desktop WebView return null at once, so "+ Neues Produkt" / "+ Neuer Kunde" silently did nothing (0.10.39). */
-/** searchPicker — THE row search list (relation editor, app popups like zwerk's 💶 Verkaufen). One rule everywhere:
+/** searchPicker — THE row search list (relation editor, app-module popups). One rule everywhere:
  *  results AND the "+ Neu …" entry are redrawn by the same search() on every keystroke (150 ms debounce), so the
  *  create entry shows the moment nothing matches — never only after a re-focus.
  *  opts: entity · placeholder (default „<Singular> suchen…“) · onPick(r) with r = {id, t} · limit
