@@ -8,7 +8,7 @@
 //! - `<prefix>_DATA`      = data dir (default: found next to the binary, like the server).
 //! - `<prefix>_DB`        = database file (default `<data>/<App::db_file>`).
 //!
-//! The kernel's tools ([`core_tools`]: list_databases, find, get, history, create, update) work on any registry;
+//! The kernel's tools ([`core_tools`]: list_databases, find, get, history, create, update, attach) work on any registry;
 //! an app adds its domain module's and feature modules' `Module::mcp_tools()` and fixes the `tools/list` order.
 //! The app's wording (server instructions, the database list) comes from [`McpTexts`] ([`set_texts`]).
 //! Every write goes through `tower_core::write`, i.e. the same version check, audit log and undo batches as the
@@ -24,6 +24,7 @@ use tower_core::write::Conflict;
 use tower_core::module::{McpTool, ToolCtx};
 use tower_core::{Db, Kind, load_options, registry};
 use tower_files::Store;
+use rusqlite::OptionalExtension;
 
 const PROTOCOL: &str = "2025-06-18";
 
@@ -85,6 +86,7 @@ pub fn core_tools() -> Vec<McpTool> {
         McpTool { name: "history", writer: false, def: def_history, call: |c, a| Core::of(c).history(a) },
         McpTool { name: "create", writer: true, def: def_create, call: call_create },
         McpTool { name: "update", writer: true, def: def_update, call: call_update },
+        McpTool { name: "attach", writer: true, def: def_attach, call: call_attach },
     ]
 }
 
@@ -205,6 +207,19 @@ fn def_update() -> Value {
     )
 }
 
+fn def_attach() -> Value {
+    tool(
+        "attach",
+        "Attach a local file (PDF, image, mail, any type) as a document on one row of any database — the same documents strip as the record page. Stored once by content hash; the same file on the same row again is a no-op. Logged in the audit log; undo from the web UI.",
+        json!({"type": "object", "properties": {
+            "database": {"type": "string", "enum": db_enum()},
+            "id": {"type": "integer"},
+            "path": {"type": "string", "description": "absolute path of the file"},
+            "name": {"type": "string", "description": "display name; defaults to the file name"}
+        }, "required": ["database", "id", "path"]}),
+    )
+}
+
 fn entity(a: &Value) -> Result<&'static tower_core::Entity> {
     let k = a["database"].as_str().ok_or_else(|| anyhow!("database required"))?;
     registry().get(k).ok_or_else(|| anyhow!("unknown database {k}"))
@@ -234,6 +249,60 @@ fn call_update(x: &ToolCtx, a: &Value) -> Result<Value> {
     let changes = a["changes"].as_object().cloned().ok_or_else(|| anyhow!("changes (object) required"))?;
     let (v, batch) = x.db.write(|c| tower_core::write::update(c, x.actor, e.key, id, a["version"].as_i64(), &changes))?;
     Ok(json!({"id": id, "version": v, "batch": batch}))
+}
+
+fn call_attach(x: &ToolCtx, a: &Value) -> Result<Value> {
+    let e = entity(a)?;
+    let id = id_arg(a, "id")?;
+    let path = a["path"].as_str().map(str::trim).filter(|s| !s.is_empty()).ok_or_else(|| anyhow!("path required (absolute path of the file)"))?;
+    let bytes = std::fs::read(path).map_err(|err| anyhow!("cannot read {path}: {err}"))?;
+    if bytes.is_empty() {
+        bail!("file is empty (0 bytes): {path}");
+    }
+    let fname = std::path::Path::new(path).file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string());
+    let name: String = a["name"].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or(&fname).chars().filter(|c| !c.is_control()).take(200).collect();
+    let store = Store::new(x.data);
+    x.db.write(|c| {
+        let table = e.table;
+        let live: Option<Option<String>> = c.query_row(&format!("SELECT deleted_at FROM {table} WHERE id = ?"), [id], |r| r.get(0)).optional()?;
+        match live {
+            None => bail!("{} #{id} not found", e.singular),
+            Some(Some(_)) => bail!("{} #{id} is in the trash", e.singular),
+            Some(None) => {}
+        }
+        let stored = store.put_document(c, &bytes, Some(&name))?;
+        let tx = c.transaction()?;
+        let existing: Option<i64> = tx
+            .query_row("SELECT id FROM documents WHERE entity = ? AND row_id = ? AND file_id = ? AND deleted_at IS NULL", rusqlite::params![e.key, id, stored.id], |r| r.get(0))
+            .optional()?;
+        if let Some(doc) = existing {
+            return Ok(json!({"database": e.key, "id": id, "document": doc, "deduped": true, "batch": null, "file": stored.sha}));
+        }
+        let batch = tower_core::write::new_batch(&tx, x.actor, &format!("document {} #{id}", e.key))?;
+        let doc = tower_core::write::add_document(&tx, batch, x.actor, e.key, id, stored.id, &name)?;
+        tx.commit()?;
+        Ok(json!({"database": e.key, "id": id, "document": doc, "deduped": false, "batch": batch, "file": stored.sha, "name": name}))
+    })
+}
+
+/// Live documents of one row (any entity), with local file paths — `get` returns them like images.
+fn row_documents(db: &Db, store: &Store, ekey: &str, id: i64) -> Result<Value> {
+    let docs = db.read(|c| {
+        let mut s = c.prepare(
+            "SELECT d.id, d.name, f.sha256, f.ext, f.bytes, d.created_at FROM documents d JOIN files f ON f.id = d.file_id \
+             WHERE d.entity = ? AND d.row_id = ? AND d.deleted_at IS NULL ORDER BY d.position, d.id",
+        )?;
+        let v = s
+            .query_map(rusqlite::params![ekey, id], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, i64>(4)?, r.get::<_, String>(5)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(v)
+    })?;
+    Ok(json!(docs
+        .iter()
+        .map(|(did, name, sha, ext, bytes, created)| json!({"id": did, "name": name, "path": store.original_path(sha, ext).display().to_string(), "bytes": bytes, "created": created}))
+        .collect::<Vec<_>>()))
 }
 
 /// The read side of the core tools, over one tool call's context.
@@ -383,6 +452,10 @@ impl<'a> Core<'a> {
         }
         if e.has_images {
             row.insert("images".into(), self.images(e.key, id)?);
+        }
+        let docs = row_documents(self.db, &self.store, e.key, id)?;
+        if docs.as_array().is_some_and(|d| !d.is_empty()) {
+            row.insert("documents".into(), docs);
         }
         row.insert("history".into(), self.history(&json!({"database": e.key, "id": id, "limit": 15}))?);
         Ok(Value::Object(row))
