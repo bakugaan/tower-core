@@ -913,8 +913,8 @@ const footBox = (font = true) => h('div', { class: 'foot' },
    #corner: fixed top-right like #qbar at the bottom, app chrome of the base window only (ADR 0029). Gauges
    (zwHook('cornerGauges')) on top, tool buttons below — kernel 📖 (0) · F (10) · ☰ (90) plus the modules'
    cornerTools() sorted by `order`. Tool buttons are built once (an open pop keeps its anchor); gauges are re-collected
-   on every call (zw.corner.refresh() after a module's gauge set changed). --corner-w / --corner-h tell the top band
-   how much room to keep free on its right. */
+   on every call (zw.corner.refresh() after a module's gauge set changed). It overlays the page (displaces nothing).
+   Off per app (AppSpec.corner) and per user (AppSpec.corner_off): /api/meta.app.corner is already resolved for M.user. */
 const cornerOn = () => !!M?.app?.corner && !S.win;
 const cornerRank = x => (x.kernel ? x.rank : x.order ?? 50);   // module tools sort by their `order` field (ADR 0030 hook contract)
 function cornerPop(btn, build, cls) {
@@ -960,26 +960,13 @@ function cornerFold() {
   $('.cbody', c).hidden = f && $('.cg', c).hidden;   // folded + no gauges → the toggle alone
   cornerSize();
 }
-/** --corner-w = room the top band keeps free on its right (panel width + its 12 px inset + a gap), --corner-h = the
- *  panel's bottom edge; both 0 while the corner is off or in a utility window. */
-const CORNER_BAND = ['#side', '#wtabs', '#top', '#bar', '#detail .dh'];
+/** --corner-w / --corner-h = the panel's footprint from the top-right edge (0 while off or in a utility window) —
+ *  informational only: the panel floats over the page and no kernel bar reserves room for it. */
 function cornerSize() {
   const c = $('#corner'), root = document.documentElement.style;
   const r = c && !c.hidden ? c.getBoundingClientRect() : null;
-  const w = r && r.width ? Math.ceil(innerWidth - r.left + 6) : 0, hh = r && r.height ? Math.ceil(r.bottom) : 0;
-  root.setProperty('--corner-w', w + 'px');
-  root.setProperty('--corner-h', hh + 'px');
-  // a bar keeps --corner-w free while its top edge lies within the panel's height and it reaches under it
-  for (const sel of CORNER_BAND) for (const el of $$(sel)) {
-    const b = el.getBoundingClientRect(), own = el.classList.contains('cres') && getComputedStyle(el).marginRight !== '0px' ? w : 0;   // a reserving margin already shrank the rect: measure the un-reserved edge (no flip-flop)
-    el.classList.toggle('cres', !!w && b.height > 0 && b.top < hh && b.right + own > innerWidth - w);
-  }
-  if (!cornerSize.ro && w) {   // the band changes with the page (work tabs, a view's bar, an opened record): re-measure
-    let q = 0; const later = () => { if (!q) q = requestAnimationFrame(() => { q = 0; cornerSize(); }); };
-    cornerSize.ro = new ResizeObserver(later);
-    for (const sel of ['#side', '#wtabs', '#top', '#bar', '#detail', '#main']) { const el = $(sel); if (el) cornerSize.ro.observe(el); }
-    new MutationObserver(later).observe($('#detail'), { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'data-mode'] });
-  }
+  root.setProperty('--corner-w', (r && r.width ? Math.ceil(innerWidth - r.left + 6) : 0) + 'px');
+  root.setProperty('--corner-h', (r && r.height ? Math.ceil(r.bottom) : 0) + 'px');
 }
 
 /* ── views ───────────────────────────────────────────────────────────── */

@@ -773,8 +773,8 @@ body.wiki-window #wiki .wk-pin { display: none; }
 
 /* ── Corner panel (ADR 0030): fixed top-right like #qbar bottom-right (same inset + layer), base window only.
    Gauges on top (label · thin bar · value), square tool slots below, 6 per row; ▾/▸ folds it to the gauges (or to
-   the toggle alone). Bars in the top band reserve --corner-w on their right while they sit under it (.cres, set by
-   cornerSize() in app.js); content further down may pass under the panel. */
+   the toggle alone). It floats OVER the page and displaces nothing: every bar and the content lay out exactly as
+   without it (they may pass under the panel). */
 #corner { position: fixed; top: 12px; right: 12px; z-index: 25; display: flex; align-items: stretch; gap: 4px; padding: 5px;
   background: var(--raised); border: 1px solid; border-color: var(--line-strong) var(--well) var(--well) var(--line-strong);
   border-radius: var(--radius); box-shadow: 0 6px 24px rgba(0,0,0,.35), inset 1px 1px 0 var(--line); }
@@ -809,8 +809,3 @@ body.wiki-window #wiki .wk-pin { display: none; }
 .pop.cpop { min-width: 0; }
 .pop.cfont .fsz { gap: 6px; }
 .pop.cfont .fsz .btn.sm { min-width: 34px; padding: 4px 8px; }
-/* the top band keeps the corner's footprint free (cornerSize() marks the bars that sit under it) */
-/* scrolling bars (header nav, work tabs) shrink — padding inside a scroll container would scroll under the panel */
-#side.cres, #wtabs.cres { margin-right: var(--corner-w, 0px); }
-#top.cres, #bar.cres { padding-right: var(--corner-w, 0px); }
-#detail .dh.cres { padding-right: var(--corner-w, 0px); }
