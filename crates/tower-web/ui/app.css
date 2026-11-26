@@ -688,15 +688,6 @@ body.wiki-pinned #detail.open { right: min(560px, 100vw); }
 .xr-key .xr-wiki { margin-left: 6px; color: var(--accent-ink); text-decoration: none; }
 .xr-key .xr-wiki:hover { text-decoration: underline; }
 
-/* Record window (0.11.4): a window opened for one record shows only its detail — no sidebar, top bar, work tabs.
-   Last in the file so it beats has-wt, the center/full modes, the mobile block and wiki-pinned. */
-body.record-window #app, body.record-window #peekbg { display: none !important; }
-body.record-window #detail, body.record-window #detail[data-mode], body.record-window.has-wt #detail:not([data-mode="center"]), body.record-window.wiki-pinned #detail.open { top: 0; right: 0; bottom: 0; left: 0; width: auto; transform: none; border: none; border-radius: 0; box-shadow: none; }
-body.record-window #detail .modes { display: none !important; }
-/* Wiki window (0.8.1): the wiki fills the window — no backdrop, no modal frame, no Pin (it already is its own window) */
-body.wiki-window #wiki { background: var(--bg); }
-body.wiki-window #wiki .wk { width: 100%; height: 100%; border: 0; border-radius: 0; box-shadow: none; }
-body.wiki-window #wiki .wk-pin { display: none; }
 /* Hover-reveal controls (0.11.5). iOS/iPadOS Safari swallows the first tap when it makes content appear through
    :hover (display / visibility / opacity 0) and only fires the click on the second tap — so a card or tile needed two
    taps to open. Reveal on hover only where a real hover exists; on touch screens the controls are simply shown.
@@ -737,6 +728,11 @@ body[data-layout="header"] #side .grow { flex: 1 1 0; min-width: 8px; }
 body[data-layout="header"] #side .htools { flex: none; display: flex; align-items: center; gap: 4px; margin-left: 4px; position: sticky; right: 0; z-index: 1; background: var(--bg); box-shadow: -8px 0 8px var(--bg); }
 body[data-layout="header"] #side .htools > .btn { flex: none; }
 body[data-layout="header"] #detail[data-mode="full"] { left: 0; }
+/* ADR 0029 §5: in the base window the full/side record detail starts below the header nav (--nav-h, measured by
+   navHeight() in app.js; 0 in the sidebar layout / a utility window / the mobile drawer) — never over it. Work tabs
+   sit inside #main below the nav, so both heights add up. */
+body[data-layout="header"] #detail[data-mode="full"], body[data-layout="header"] #detail[data-mode="side"] { top: var(--nav-h, 0px); }
+body[data-layout="header"].has-wt #detail[data-mode="full"], body[data-layout="header"].has-wt #detail[data-mode="side"] { top: calc(var(--nav-h, 0px) + var(--wt-h, 0px)); }
 .pop.hfoot .foot { display: flex; flex-direction: column; gap: 8px; font-size: var(--fs-sm); color: var(--muted); }
 .pop.hfoot { min-width: 220px; }
 @media (max-width: 820px) {
@@ -758,3 +754,19 @@ body[data-layout="header"] #detail[data-mode="full"] { left: 0; }
   .wk-page { padding: 12px 12px 32px; }
   .wk-pin { display: none; }
 }
+
+/* Utility window (ADR 0029): any window opened via openIn(…,'window') shows the page header and everything below it —
+   never the main nav, work tabs, quickbar or ☰. Modules never style #side / #app themselves. */
+body.util-window #side, body.util-window #wtabs, body.util-window #menu, body.util-window #qbar { display: none !important; }
+body.util-window #app { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr); }
+body.util-window #detail[data-mode="full"], body.util-window #detail[data-mode="side"] { top: 0; }
+body.util-window #detail[data-mode="full"] { left: 0; }
+/* Record window (0.11.4): a window opened for one record shows only its detail — no sidebar, top bar, work tabs.
+   Last in the file so it beats has-wt, the center/full modes, the header layout, the mobile blocks and wiki-pinned. */
+body.record-window #app, body.record-window #peekbg { display: none !important; }
+body.record-window #detail, body.record-window #detail[data-mode], body.record-window.has-wt #detail:not([data-mode="center"]), body.record-window.wiki-pinned #detail.open { top: 0; right: 0; bottom: 0; left: 0; width: auto; transform: none; border: none; border-radius: 0; box-shadow: none; }
+body.record-window #detail .modes { display: none !important; }
+/* Wiki window (0.8.1): the wiki fills the window — no backdrop, no modal frame, no Pin (it already is its own window) */
+body.wiki-window #wiki { background: var(--bg); }
+body.wiki-window #wiki .wk { width: 100%; height: 100%; border: 0; border-radius: 0; box-shadow: none; }
+body.wiki-window #wiki .wk-pin { display: none; }

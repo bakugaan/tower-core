@@ -89,7 +89,7 @@ function wikiBuild() {
   const win = h('div', { class: 'wk', role: 'dialog', 'aria-label': 'Wiki', tabindex: '-1' }, bar,
     h('div', { class: 'wk-main' }, h('div', { class: 'wk-left' }, h('div', { class: 'wk-tabs' }), h('div', { class: 'wk-grid' })), h('div', { class: 'wk-page' })));
   const back = h('div', { id: 'wiki' }, win);
-  back.addEventListener('mousedown', e => { if (e.target === back && !S.recWin?.wiki) wikiClose(); });
+  back.addEventListener('mousedown', e => { if (e.target === back && S.win?.kind !== 'wiki') wikiClose(); });
   win.addEventListener('mouseup', e => { if (e.button === 3 || e.button === 4) { e.preventDefault(); wikiStep(e.button === 3 ? -1 : 1); } });
   win.addEventListener('click', e => {
     if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;   // modifier clicks: tab / window via data-href
@@ -152,11 +152,11 @@ async function wikiOpen(key, rec = null, push = true) {
   else { wikiTabs(); wikiGrid(); if (!WK.page) wikiEmpty(); }
   if (!WK.pinned) $('.wk', WK.el).focus({ preventScroll: true });
 }
-/** Wiki window (0.8.1, S.recWin.wiki): the wiki IS the window — leaving it for a record/page never closes it. */
-const wikiKeep = () => WK.pinned || !!S.recWin?.wiki;
-const wikiHere = () => S.recWin?.wiki ? 'window' : 'here';   // a wiki window opens records/pages in their own window
+/** Wiki window (0.8.1, S.win.kind 'wiki', ADR 0029): the wiki IS the window — leaving it for a record/page never closes it. */
+const wikiKeep = () => WK.pinned || S.win?.kind === 'wiki';
+const wikiHere = () => S.win?.kind === 'wiki' ? 'window' : 'here';   // a wiki window opens records/pages in their own window
 function wikiClose() {
-  if (S.recWin?.wiki) { closeRecWin(); return; }   // ✕ / Esc in a wiki window close the window
+  if (S.win?.kind === 'wiki') { closeRecWin(); return; }   // ✕ / Esc in a wiki window close the window
   if (!WK.open) return;
   WK.open = false; WK.el.classList.remove('open'); document.body.classList.remove('wiki-pinned');
   if (/(^#|&)wiki=/.test(location.hash)) history.replaceState(null, '', WK.restoreHash && !/wiki=/.test(WK.restoreHash) ? WK.restoreHash : baseHash());
@@ -177,7 +177,7 @@ async function wikiGo(key, rec = null, push = true) {
   if (seq !== WK.seq) return;
   p.rec = withRec && p.record ? rec : null;
   WK.page = p;
-  if (S.recWin?.wiki) document.title = `Wiki · ${p.name} · ${M.app?.name || ''}`;
+  if (S.win?.kind === 'wiki') document.title = `Wiki · ${p.name} · ${M.app?.name || ''}`;
   if (p.category && !WK.q) WK.cat = p.category;
   wikiTabs(); wikiGrid(); wikiPage(p); wikiPaintBar();
 }
