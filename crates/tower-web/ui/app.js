@@ -70,8 +70,8 @@ Object.assign(zw, {
    *  version number for as long as any key is busy; `open(anchor)` reopens the job's report from the gear list. */
   busy(key, label, o = {}) { BUSY.set(key, { label, since: o.since ? Date.parse(o.since) || Date.now() : Date.now(), open: o.open }); paintBusy(); },
   idle(key) { if (BUSY.delete(key)) paintBusy(); },
-  /** The brand motor (bio-motor sprite in the ⤓ slot): `zw.work(+1)` / `zw.work(-1)` around work that does not go
-   *  through api() — it turns while any api() call, busy() job or work count is open. */
+  /** The brand motor (bio-motor logo in front of the app name): `zw.work(+1)` / `zw.work(-1)` around work that does
+   *  not go through api() — it turns while any api() call, busy() job or work count is open. */
   work(d) { MOTOR.n = Math.max(0, MOTOR.n + d); paintMotor(); },
   /** Mark cells/properties as freshly filled: `flash(ek, [[id, [fieldKeys…]], …])` → violet glow for ~3 s. */
   flash(ek, list) { const until = Date.now() + 3000; for (const [id, fs] of list) for (const f of fs || []) FLASH.set(`${ek}:${id}:${f}`, until); flashNow(ek, list); },
@@ -135,10 +135,9 @@ function paintBusy() {
   brand.insertBefore(g, brand.querySelector('.pull'));   // gears stay next to the version, ⤓ keeps the right edge
   paintMotor();
 }
-/* ── brand motor: the bio-motor sprite sits in the ⤓ slot and turns while work is open (in-flight api() calls, busy()
-   jobs, zw.work) — the veil/loader stay as they are. A newer server version (/health polled once a minute + on
-   focus) swaps it for the ⤓ pull button. Sprite: ui/motor.webp, 48 frames of 48 px in one row. */
-const MOTOR = { n: 0, until: 0, t: 0, newer: null };
+/* ── brand motor: the bio-motor sprite is the logo in front of the app name and turns while work is open (in-flight
+   api() calls, busy() jobs, zw.work) — the veil/loader stay as they are. Sprite: ui/motor.webp, 48 frames × 48 px. */
+const MOTOR = { n: 0, until: 0, t: 0 };
 function paintMotor() {
   const m = $('#side .brand .motor'); if (!m) return;
   clearTimeout(MOTOR.t);
@@ -146,19 +145,6 @@ function paintMotor() {
   const left = MOTOR.until - Date.now();
   if (left > 0) MOTOR.t = setTimeout(paintMotor, left); else m.classList.remove('run');
 }
-function pullButton() {
-  if (MOTOR.newer) return h('button', { class: 'btn sm pull', title: t('side.reload_title', { kb: zw.keys.display('app.reload') }), 'aria-label': t('side.reload_aria'), onclick: () => location.reload() }, '⤓');
-  return h('span', { class: 'pull motor', role: 'button', tabindex: '0', title: t('side.reload_title', { kb: zw.keys.display('app.reload') }), 'aria-label': t('side.reload_aria'), onclick: () => location.reload() });
-}
-async function checkVersion() {
-  if (MOTOR.newer || document.hidden) return;
-  const j = await fetch('/health', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null);
-  if (!j?.version || !M?.app_version || j.version === M.app_version) return;
-  MOTOR.newer = j.version;
-  $('#side .brand .pull')?.replaceWith(pullButton());
-}
-setInterval(checkVersion, 60000);
-document.addEventListener('visibilitychange', checkVersion);
 /* ── sound + celebration (0.10.13): a job that filled fields ends with a crunch + chime and a short card ──
    Sound is synthesized (WebAudio, no asset); `localStorage['zw-sound'] = 'off'` silences it. sndPrime() must run
    inside a click (autoplay policy) — job starters call it, the finish sound reuses that context later. */
@@ -860,8 +846,8 @@ function renderSide() {
   // the app name is the home link: Start when the user has slots, else the app's home entity (AppSpec.home)
   const goHome = () => { $('#side').classList.remove('open'); if (startSlots().length) showStart(); else { S.review = false; selectEntity(ENT(M.app?.home) ? M.app.home : M.entities[0].key); } };
   const homeHref = startSlots().length ? '#start' : `#e=${ENT(M.app?.home) ? M.app.home : M.entities[0]?.key}`;
-  side.append(h('div', { class: 'brand' }, h('a', { class: 'bname', href: homeHref, 'data-href': homeHref, 'data-title': t('start'), title: t('start'), onclick: e => { if (e.button || e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); goHome(); } }, `${M.app?.name || ''}`), h('span', { class: 'ver' }, `v${M.app_version || ''}`),
-    pullButton()));
+  side.append(h('div', { class: 'brand' }, h('a', { class: 'bname', href: homeHref, 'data-href': homeHref, 'data-title': t('start'), title: t('start'), onclick: e => { if (e.button || e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); goHome(); } }, h('span', { class: 'motor', 'aria-hidden': 'true' }), `${M.app?.name || ''}`), h('span', { class: 'ver' }, `v${M.app_version || ''}`),
+    h('button', { class: 'btn sm pull', title: t('side.reload_title', { kb: zw.keys.display('app.reload') }), 'aria-label': t('side.reload_aria'), onclick: () => location.reload() }, '⤓')));
   paintBusy();
   if (startSlots().length) side.append(h('div', { class: `nav home ${S.start ? 'on' : ''}`, 'data-href': '#start', 'data-title': 'Start', onclick: () => { showStart(); $('#side').classList.remove('open'); } }, h('span', { class: 'ico', html: HOME_SVG }), t('start')));
   const pins = sideSlots().map(sl => [sl, slotTarget(sl)]).filter(x => x[1]);
@@ -2903,7 +2889,6 @@ function sse() {
     }
     if (ev.actor && ev.actor !== M.user) api('/api/meta').then(m2 => { M.options = m2.options; zwHook('metaRefresh', m2); });
   };
-  es.onopen = () => checkVersion();   // a reconnect after a server restart = likely a new version
   es.onerror = () => { es.close(); setTimeout(sse, 3000); };
 }
 
