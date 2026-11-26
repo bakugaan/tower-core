@@ -971,8 +971,8 @@ function cornerSize() {
   root.setProperty('--corner-h', hh + 'px');
   // a bar keeps --corner-w free while its top edge lies within the panel's height and it reaches under it
   for (const sel of CORNER_BAND) for (const el of $$(sel)) {
-    const b = el.getBoundingClientRect();
-    el.classList.toggle('cres', !!w && b.height > 0 && b.top < hh && b.right > innerWidth - w);
+    const b = el.getBoundingClientRect(), own = el.classList.contains('cres') && getComputedStyle(el).marginRight !== '0px' ? w : 0;   // a reserving margin already shrank the rect: measure the un-reserved edge (no flip-flop)
+    el.classList.toggle('cres', !!w && b.height > 0 && b.top < hh && b.right + own > innerWidth - w);
   }
   if (!cornerSize.ro && w) {   // the band changes with the page (work tabs, a view's bar, an opened record): re-measure
     let q = 0; const later = () => { if (!q) q = requestAnimationFrame(() => { q = 0; cornerSize(); }); };
