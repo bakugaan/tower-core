@@ -59,6 +59,9 @@ pub struct AppSpec {
     /// Frame layout: the classic left sidebar, or the same entries as one bar above the page (`<body
     /// data-layout>` + `/api/meta.app.layout`; module `side()`/`foot()` hooks render into whichever is used).
     pub layout: Layout,
+    /// Corner panel (ADR 0030): the fixed top-right `#corner` with status gauges + tool buttons (📖 / F / ☰ and the
+    /// modules' `cornerTools()`), base window only. Off (`false`) = the old homes (header `.htools`, sidebar footer).
+    pub corner: bool,
 }
 
 /// Where the navigation sits (`AppSpec.layout`).
@@ -305,7 +308,7 @@ async fn meta(State(st): S, axum::Extension(u): axum::Extension<User>) -> R<Json
         "options": options,
         "views": views_json(&st.db, Some(&u.name))?,
         "me": {"name": u.name, "prefs": st.db.read(|c| tower_core::prefs::all(c, &u.name))?},
-        "app": {"name": st.spec.app.name, "home": st.spec.home, "nav": st.spec.nav, "lang": st.spec.lang, "layout": st.spec.layout.as_str()},
+        "app": {"name": st.spec.app.name, "home": st.spec.home, "nav": st.spec.nav, "lang": st.spec.lang, "layout": st.spec.layout.as_str(), "corner": st.spec.corner},
         "lang": st.spec.lang,
         "app_version": st.spec.app.version,
         "modules": modules_json(&st, &u.name),
