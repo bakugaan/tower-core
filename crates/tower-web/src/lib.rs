@@ -139,6 +139,8 @@ const TOOLTIP_JS: &str = include_str!("../ui/tooltip.js");
 const TOOLTIP_CSS: &str = include_str!("../ui/tooltip.css");
 const APP_JS: &str = include_str!("../ui/app.js");
 const APP_CSS: &str = include_str!("../ui/app.css");
+/// The brand motor sprite (bio-motor, 48 frames × 48 px, one row) shown in the ⤓ slot.
+const MOTOR_WEBP: &[u8] = include_bytes!("../ui/motor.webp");
 const VIEWS_JS: &str = include_str!("../ui/views.js");
 const WIKI_JS: &str = include_str!("../ui/wiki.js");
 /// Pipette (Q), cursor ghost, clipboard token (ADR 0011 C2/C4); its CSS is appended to `/app.css`.
@@ -178,7 +180,7 @@ fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
 
 async fn auth_mw(State(st): S, mut req: Request, next: Next) -> Response {
     let path = req.uri().path().to_string();
-    let public = path.starts_with("/q-icons/") || matches!(path.as_str(), "/health" | "/login" | "/api/login" | "/app.css" | "/i18n.js" | "/keys.js" | "/tooltip.js" | "/tooltip.css" | "/app.js" | "/views.js" | "/resolve.js" | "/wiki.js" | "/quickbar.js" | "/manifest.webmanifest" | "/icon.svg" | "/apple-touch-icon.png");
+    let public = path.starts_with("/q-icons/") || matches!(path.as_str(), "/health" | "/login" | "/api/login" | "/app.css" | "/i18n.js" | "/keys.js" | "/tooltip.js" | "/tooltip.css" | "/app.js" | "/views.js" | "/resolve.js" | "/wiki.js" | "/quickbar.js" | "/manifest.webmanifest" | "/icon.svg" | "/apple-touch-icon.png" | "/motor.webp");
     if public {
         return next.run(req).await;
     }
@@ -1051,6 +1053,7 @@ pub fn router(st: Arc<AppState>, app_routes: Router<Arc<AppState>>) -> Router {
         .route("/wiki.js", get(|| async { asset(WIKI_JS, "text/javascript; charset=utf-8") }))
         .route("/quickbar.js", get(|| async { asset(QUICKBAR_JS, "text/javascript; charset=utf-8") }))
         .route("/q-icons/{name}", get(q_icon))
+        .route("/motor.webp", get(|| async { ([(header::CONTENT_TYPE, "image/webp"), (header::CACHE_CONTROL, "max-age=86400")], MOTOR_WEBP).into_response() }))
         .route("/apple-touch-icon.png", get(move || async move { ([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "max-age=86400")], touch).into_response() }))
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
