@@ -165,7 +165,7 @@
     return null;
   }
   function paint() {
-    if (!M || S.recWin) return;
+    if (!M || S.win) return;   // utility windows (ADR 0029) have no quickbar
     let bar = document.getElementById('qbar');
     if (!bar) {
       bar = h('div', { id: 'qbar', role: 'toolbar', 'aria-label': t('q.bar') });
@@ -312,7 +312,7 @@
   const PICK = new Set(['action']);
   for (let d = 1; d <= N; d++) zw.keys.register({
     id: `qbar.slot${d}`, combo: `${d}`,
-    when: e => !mq.matches && !S.recWin && !busy(e) && !!slots()[d - 1],
+    when: e => !mq.matches && !S.win && !busy(e) && !!slots()[d - 1],
     run: e => {
       e.preventDefault();
       const s = slots()[d - 1], r = resolve(s);

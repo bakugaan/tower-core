@@ -51,6 +51,10 @@ let S = {
   doc: null,                 // document viewer #doc= (ADR 0013) — {id, of, name}; shown with review = true
 };
 const ENT = k => M.entities.find(e => e.key === k);
+/* Window kind (ADR 0029): S.win = null in the base window (the app chrome is always there); in a utility window
+   (opened via openIn(…,'window')) S.win = { kind: 'page' | 'record' | 'wiki', shown, key }. 'record' / 'wiki' are
+   detail windows (the detail / wiki IS the window); 'page' shows #top/#bar/#view of one page or entity, no nav. */
+const detailWin = () => !!S.win && S.win.kind !== 'page';
 
 /* ── modules (ADR 0006) ─────────────────────────────────────────────────
    Each module crate ships ui/<id>.js, served in /modules.js after this file. It calls
@@ -68,7 +72,9 @@ Object.assign(zw, {
   idle(key) { if (BUSY.delete(key)) paintBusy(); },
   /** Mark cells/properties as freshly filled: `flash(ek, [[id, [fieldKeys…]], …])` → violet glow for ~3 s. */
   flash(ek, list) { const until = Date.now() + 3000; for (const [id, fs] of list) for (const f of fs || []) FLASH.set(`${ek}:${id}:${f}`, until); flashNow(ek, list); },
-  /** Extra pages of the app (ADR 0016 shell split): `pages[id] = {title, icon, show}` → address '#<id>', like Start / History. */
+  /** Extra pages of the app (ADR 0016 shell split): `pages[id] = {title, icon, show}` → address '#<id>', like Start / History.
+   *  Optional: `addr()` = the page's full own address when it carries parameters ('#<id>&k=v', the base a record opens on),
+   *  `ownsEsc` = the page handles Esc itself (a page utility window then does not close on Esc, ADR 0029). */
   pages: {},
   /** Schema entity by key (the /api/meta payload; null before it loaded) — tooltip.js reads `tip_fields` from it. */
   entity(k) { return M?.entities?.find(e => e.key === k) || null; },
@@ -361,7 +367,7 @@ const addrOf = (ek, id) => `#e=${ek}&re=${ek}&row=${id}`;
 /* Page addresses (0.10.47): Start, Prüfliste, History are '#start' / '#review' / '#history'; a detail opened on one of
    them carries the page in front ('#review&re=products&row=5'), so closing it / Back returns to that page, not Start. */
 const pageOf = hash => { const p = (/^#([a-z]+)(&|$)/.exec(hash || '') || [])[1]; return p && (p === 'start' || p === 'history' || zw.pages[p]) ? p : null; };
-const baseHash = () => S.start ? '#start' : S.hist ? '#history' : S.doc ? `#doc=${S.doc.id}${S.doc.of ? '&of=' + S.doc.of : ''}` : S.review ? `#${S.page}` : `#e=${S.entity}&v=${S.viewId ?? ''}`;
+const baseHash = () => S.start ? '#start' : S.hist ? '#history' : S.doc ? `#doc=${S.doc.id}${S.doc.of ? '&of=' + S.doc.of : ''}` : S.review ? (zw.pages[S.page]?.addr?.() || `#${S.page}`) : `#e=${S.entity}&v=${S.viewId ?? ''}`;
 /** A page shows itself: push a history entry (Back returns to the previous page); replace only a bare first address. */
 function pageHash(h) {
   if (pageOf(location.hash) === h.slice(1) && !/[&]row=/.test(location.hash)) return;
@@ -380,12 +386,27 @@ function openIn(href, target = 'here', title = '', opt = {}) {
   const did = docIdOf(abs.pathname);
   if (target === 'system') { if (did) openSystem(abs.pathname, did); return; }
   if (did) href = docAddr(did);
-  if (S.recWin && (target === 'tab' || (target === 'here' && !/(^#|&)row=\d/.test(href)))) target = 'window';   // record window: no tabs, no page under it
+  if (S.win && (target === 'tab' || (target === 'here' && leavesWin(href)))) target = 'window';   // utility window: no tabs; another page/entity → its own window (ADR 0029 §3)
   const addr = href.startsWith('#');
   if (addr && target === 'tab') { wtAdd(href, title, !!opt.activate); return; }
   if (addr && target === 'here') { location.hash = href.slice(1); return; }
   if (addr) { const u = new URL(location.href); u.hash = href.slice(1) + '&wt=new'; window.open(u.href, '_blank'); }
   else window.open(abs.href, '_blank');
+}
+/** The page/entity a utility window is bound to: '<page id>' / 'e=<entity>' / 'doc=<id>' (a record address stays). */
+function winKey(h) {
+  const q = new URLSearchParams((h || '').replace(/^#/, '')), pg = pageOf(h);
+  if (pg) return pg;
+  if (q.get('doc')) return `doc=${q.get('doc')}`;
+  return `e=${q.get('e') || q.get('re') || ''}`;
+}
+/** Would `href` (opened 'here') leave this utility window's page? Detail windows: anything but a record; a page
+ *  window: another page or entity — records and view changes of the same entity stay. */
+function leavesWin(href) {
+  const rec = /(^#|&)row=\d/.test(href);
+  if (S.win.kind !== 'page') return !rec;
+  if (!href.startsWith('#') || rec) return false;
+  return winKey(href) !== S.win.key;
 }
 /** Target `system` (ADR 0013 §3). Desktop: the page fetches the bytes (it holds the cookie; the server may be remote)
  *  and the app's `open_system` writes a temp copy under the real name and opens it with the system's program — a
@@ -482,7 +503,7 @@ function crumbsMore(btn, nav) {
 }
 /** Page crumbs = the levels above / the current view; empty on Start, Prüfliste, History and an entity's default view. */
 function crumbsPage() {
-  if (S.recWin || S.start || S.hist) return [];
+  if (detailWin() || S.start || S.hist) return [];
   const go = href => () => openIn(href, 'here');
   if (S.doc) {   // 📄 rechnung.pdf › 📦 Produkte › AD-1234 Stuhl
     const [ek, rid] = (S.doc.of || '').split(':'), E = ENT(ek);
@@ -516,7 +537,7 @@ function nextTrail(ek, id, opt = {}) {
 /** Record crumbs for the detail head (after the kind label). Record window: the page crumb comes first. */
 function crumbsRec(trail) {
   const items = [];
-  if (S.recWin && ENT(S.entity)) { const E = ENT(S.entity), href = `#e=${S.entity}`; items.push({ t: `${E.icon} ${E.label}`, href, go: () => openIn(href, 'here') }); }
+  if (detailWin() && ENT(S.entity)) { const E = ENT(S.entity), href = `#e=${S.entity}`; items.push({ t: `${E.icon} ${E.label}`, href, go: () => openIn(href, 'here') }); }
   const fold = Math.max(0, trail.length - CRUMB_MAX);
   trail.forEach((x, i) => {
     const E = ENT(x.ek), t = x.t || `${E?.singular || x.ek} #${x.id}`;
@@ -548,7 +569,7 @@ function ctxHints() {
  *  same rows the selection bar's trash button acts on (every logged-in user may trash; `permits` has no roles yet).
  *  Relation chips and crumbs point at another record and never qualify. */
 function ctxRecord(el) {
-  if (S.review || S.trash || S.recWin || el.closest('.chip.rel,.crumbs')) return null;
+  if (S.review || S.trash || detailWin() || el.closest('.chip.rel,.crumbs')) return null;
   const rec = el.closest('#view .r[data-id],#view .card[data-id],#view .li[data-id]'); if (!rec) return null;
   const ek = S.entity, id = +rec.dataset.id;
   return ek && id && ENT(ek) ? { ek, id } : null;
@@ -603,9 +624,9 @@ const WT = { tabs: [], active: null, seq: 0, insFrom: null, insAfter: null, time
 let wtDrag = null, wtT = 0;
 function wtInit() {
   const fresh = /&wt=new$/.test(location.hash);
-  if (fresh) history.replaceState(null, '', location.hash.replace(/&wt=new$/, ''));
+  if (fresh) history.replaceState(history.state, '', location.hash.replace(/&wt=new$/, ''));   // the kind survives in sessionStorage (boot)
   let saved = null, fromPrefs = false;
-  if (!fresh) { try { saved = JSON.parse(sessionStorage.getItem('zw-worktabs') || 'null'); } catch { saved = null; } }
+  if (!fresh && !S.win) { try { saved = JSON.parse(sessionStorage.getItem('zw-worktabs') || 'null'); } catch { saved = null; } }
   const bare = !location.hash || location.hash === '#' || location.hash === '#start';
   if (!saved && !fresh && bare && M.me?.prefs?.worktabs?.tabs?.length > 1) { saved = M.me.prefs.worktabs; fromPrefs = true; }
   if (saved?.tabs?.length) {
@@ -613,7 +634,8 @@ function wtInit() {
     const a = WT.tabs[Math.min(saved.active || 0, WT.tabs.length - 1)]; WT.active = a.id;
     if (fromPrefs) history.replaceState(null, '', a.href); else if (location.hash) a.href = location.hash;   // reload: the URL is the truth
   } else { WT.tabs = [{ id: ++WT.seq, href: location.hash, title: '', icon: '', top: 0 }]; WT.active = WT.seq; }
-  for (const m of ['pushState', 'replaceState']) { const o = history[m].bind(history); history[m] = (...a) => { o(...a); wtSoon(); }; }
+  winAt = location.hash;
+  for (const m of ['pushState', 'replaceState']) { const o = history[m].bind(history); history[m] = (...a) => { o(...a); winAt = location.hash; wtSoon(); }; }
   addEventListener('hashchange', wtSoon); addEventListener('popstate', wtSoon);
   wtRender();
 }
@@ -635,11 +657,11 @@ function wtSync() {
   wtSave(); wtRender();
 }
 function wtSave() {
+  if (S.win) return;   // utility window: no work tabs — never overwrite the remembered tab set
   const data = { tabs: WT.tabs.map(({ href, title, icon, top }) => ({ href, title, icon, top })), active: Math.max(0, WT.tabs.findIndex(x => x.id === WT.active)) };
   try { sessionStorage.setItem('zw-worktabs', JSON.stringify(data)); } catch { /* private mode */ }
   // per user: only a real tab set (≥ 2) is remembered — a one-tab user keeps today's start behaviour
   const pref = data.tabs.length > 1 ? data : null;
-  if (S.recWin) return;   // record window: one hidden tab — never overwrite the remembered tab set
   clearTimeout(WT.timer);
   WT.timer = setTimeout(() => {
     const s = JSON.stringify(pref); if (s === WT.sent) return; WT.sent = s;
@@ -683,8 +705,8 @@ function wtMove(from, to) {
 }
 function wtRender() {
   const s = $('#wtabs'); if (!s) return;
-  s.hidden = !!S.recWin; s.innerHTML = '';   // always shown (also with one tab) — only record/wiki windows run tab-less
-  // Deliberate (ADR 0012 §3, amended 2026-11-24): a window opened FOR a record (`&wt=new` + `row=`) is tab-less by
+  s.hidden = !!S.win; s.innerHTML = '';   // always shown (also with one tab) — only utility windows run tab-less (ADR 0029)
+  // Deliberate (ADR 0012 §3, amended 2026-11-24; ADR 0029): every utility window (`&wt=new`) is tab-less by
   // design, and inside one openIn converts 'tab' → 'window'. Do NOT "fix" that case — every tab opened by
   // Shift+click elsewhere in the app lands in a normal window and shows up here.
   document.body.classList.toggle('has-wt', !s.hidden);
@@ -729,19 +751,29 @@ async function boot() {
   // module scripts (/modules.js) come after this file: wait until every script ran before the first render
   if (document.readyState === 'loading') await new Promise(r => document.addEventListener('DOMContentLoaded', r, { once: true }));
   if (!ENT(S.entity)) S.entity = ENT(M.app?.home) ? M.app.home : M.entities[0].key;
-  /* Record window (0.11.4): a fresh window opened FOR a record (`&wt=new` + row=, openIn 'window') shows only the
-     detail — body.record-window hides #app (sidebar, top bar, work tabs). Read from bootHash: wtInit strips the flag. */
-  if (/&wt=new$/.test(bootHash) && /(^#|&)row=\d+/.test(bootHash)) { S.recWin = { shown: false }; document.body.classList.add('record-window'); }
-  /* Wiki window (0.8.1): a fresh window opened for a #wiki= address shows only the wiki — the record-window rules
-     (no page under it, no tabs, other opens go to a window, ⌘W/Esc close it) apply unchanged. */
-  else if (/&wt=new$/.test(bootHash) && /(^#|&)wiki=/.test(bootHash)) { S.recWin = { shown: true, wiki: true }; document.body.classList.add('record-window', 'wiki-window'); }
+  /* Window kind (ADR 0029), decided once here. A fresh window opened by openIn(…,'window') carries `&wt=new`:
+     + row= → record window (0.11.4, only the detail), + wiki= → wiki window (0.8.1, only the wiki), anything else →
+     page window (#top/#bar/#view of that page, no nav/work tabs/quickbar). wtInit strips the flag, so the kind is
+     kept in sessionStorage (per window) and a reload stays the same kind. No flag + nothing stored = base window. */
+  const fresh = /&wt=new$/.test(bootHash);
+  let kind = fresh ? (/(^#|&)row=\d+/.test(bootHash) ? 'record' : /(^#|&)wiki=/.test(bootHash) ? 'wiki' : 'page') : null;
+  if (!fresh) { try { kind = sessionStorage.getItem('zw-win'); } catch { kind = null; } if (!['page', 'record', 'wiki'].includes(kind)) kind = null; }
+  try { if (kind) sessionStorage.setItem('zw-win', kind); else sessionStorage.removeItem('zw-win'); } catch { /* private mode */ }
+  if (kind) {
+    S.win = { kind, shown: kind === 'wiki' || (!fresh && !!history.state?.zwd), key: '' };
+    document.body.classList.add('util-window');
+    if (kind === 'record') document.body.classList.add('record-window');
+    if (kind === 'wiki') document.body.classList.add('record-window', 'wiki-window');
+  }
   wtInit();
-  if (!S.recWin) renderSide();
-  if (!S.recWin) zw.q?.paint();   // quickbar strip (ADR 0011 C1)
+  if (S.win) S.win.key = winKey(location.hash);
+  if (!S.win) renderSide();
+  if (!S.win) zw.q?.paint();   // quickbar strip (ADR 0011 C1)
+  navHeight();
   const v = new URLSearchParams(location.hash.slice(1));
   if (v.get('e') && ENT(v.get('e'))) S.entity = v.get('e');
   const pg = pageOf(location.hash);
-  if (S.recWin) { /* no page under the record: no table load, no sidebar */ }
+  if (detailWin()) { /* no page under the record: no table load, no sidebar */ }
   else if (pg === 'history') showHistory();
   else if (zw.pages[pg]) zw.pages[pg].show();
   else if (v.get('doc')) showDoc();
@@ -756,6 +788,12 @@ async function boot() {
   $('#peekbg').addEventListener('click', leaveDetail);
   new ResizeObserver(() => requestAnimationFrame(fitTabs)).observe($('#top'));
   addEventListener('hashchange', () => {
+    // page window (ADR 0029 §3): a hash change to another page/entity is not applied here — it opens its own window
+    // and this window keeps its address (openIn already routes clicks; this catches direct location.hash writes)
+    if (S.win?.kind === 'page' && location.hash && leavesWin(location.hash)) {
+      const to = location.hash; history.replaceState(history.state, '', winAt || `#${S.win.key}`); openIn(to, 'window'); return;
+    }
+    winAt = location.hash;
     const q = new URLSearchParams(location.hash.slice(1));
     if (q.has('wiki')) return;   // the Wiki overlay (wiki.js) — the page under it stays
     if (q.get('doc')) { showDoc(); return; }
@@ -770,14 +808,23 @@ async function boot() {
       return;
     }
     const e = q.get('e'), vid = +q.get('v') || null;
-    if (!S.recWin && e && ENT(e) && (e !== S.entity || (vid && vid !== S.viewId) || S.review)) { S.review = false; dirty = false; selectEntity(e, vid); }
+    if (!detailWin() && e && ENT(e) && (e !== S.entity || (vid && vid !== S.viewId) || S.review)) { S.review = false; dirty = false; selectEntity(e, vid); }
     const row = +q.get('row');
     if (row && (!S.detail || S.detail.id !== row)) openDetailPanel(q.get('re') || S.entity, row);   // hash navigation renders in place
-    else if (!row && S.detail) { if (S.recWin) closeRecWin(); else closeDetail(); }
+    else if (!row && S.detail) { if (detailWin()) closeRecWin(); else closeDetail(); }
   });
   $('#filepick').addEventListener('change', e => { if (S.detail) upload(S.detail.entity, S.detail.id, e.target.files); e.target.value = ''; });
 }
 
+/** Header layout: the nav bar's height as --nav-h, so a full/side record detail starts below it (ADR 0029 §5).
+ *  0 in the sidebar layout, in a utility window and when the nav is a fixed mobile drawer. */
+let winAt = '';
+function navHeight() {
+  const side = $('#side'); if (!side) return;
+  const on = document.body.dataset.layout === 'header' && !S.win && getComputedStyle(side).position !== 'fixed';
+  document.documentElement.style.setProperty('--nav-h', (on ? side.offsetHeight : 0) + 'px');
+  if (!navHeight.ro) { navHeight.ro = new ResizeObserver(() => navHeight()); navHeight.ro.observe(side); }
+}
 function renderSide() {
   const side = $('#side');
   side.innerHTML = '';
@@ -1138,7 +1185,7 @@ function filterAllows(f, field, name) {
 /* ── loading ─────────────────────────────────────────────────────────── */
 let loadSeq = 0;
 async function load(keepScroll = false) {
-  if (S.review || S.recWin) return;   // record window: no table under the detail
+  if (S.review || detailWin()) return;   // record window: no table under the detail
   const seq = ++loadSeq;
   const extra = S.search.trim() ? { field: '_search', cmp: '', value: S.search.trim() } : null;
   const t0 = performance.now();
@@ -1966,14 +2013,14 @@ async function openDetailPanel(ek, id, refresh = false, opt = {}) {
   const e = ENT(ek);
   const box = $('#detail'); const keepTop = refresh ? $('.db', box)?.scrollTop : 0;
   // open mode: kept while the page is open (relation clicks stay in the same frame)
-  const mode = S.recWin ? 'side' : refresh || box.classList.contains('open') ? (box.dataset.mode || openMode()) : openMode();   // record window: always side (CSS makes it fill the window)
+  const mode = detailWin() ? 'side' : refresh || box.classList.contains('open') ? (box.dataset.mode || openMode()) : openMode();   // record window: always side (CSS makes it fill the window)
   if (!refresh) {   // instant feedback: the frame opens empty with the loader while the row loads
     box.innerHTML = ''; box.classList.add('open'); box.dataset.mode = mode;
     $('#peekbg').classList.toggle('open', mode === 'center');
-    box.append(h('div', { class: 'dh' }, S.recWin ? null : h('button', { class: 'btn', title: t('detail.close'), onclick: leaveDetail }, mode === 'full' ? t('detail.back') : '✕'), h('span', { class: 'muted' }, `${e.icon} ${e.singular}`), crumbsRec(trail)), h('div', { class: 'db' }, waitBox()));
+    box.append(h('div', { class: 'dh' }, detailWin() ? null : h('button', { class: 'btn', title: t('detail.close'), onclick: leaveDetail }, mode === 'full' ? t('detail.back') : '✕'), h('span', { class: 'muted' }, `${e.icon} ${e.singular}`), crumbsRec(trail)), h('div', { class: 'db' }, waitBox()));
   }
   let d;
-  try { d = await api(`/api/rows/${ek}/${id}`); } catch (err) { if (seq === detailSeq) { if (S.recWin && !refresh) $('.db', box)?.replaceChildren(h('div', { class: 'muted' }, String(err?.message || err))); else if (!refresh) closeDetail(); fail(err); } return; }
+  try { d = await api(`/api/rows/${ek}/${id}`); } catch (err) { if (seq === detailSeq) { if (detailWin() && !refresh) $('.db', box)?.replaceChildren(h('div', { class: 'muted' }, String(err?.message || err))); else if (!refresh) closeDetail(); fail(err); } return; }
   if (seq !== detailSeq || (!refresh && !box.classList.contains('open'))) return;   // superseded or closed meanwhile
   S.detail = { entity: ek, id, row: d };
   if (d.title) trail[trail.length - 1] = { ek, id, t: d.title };   // the loaded title names the current crumb
@@ -1985,7 +2032,7 @@ async function openDetailPanel(ek, id, refresh = false, opt = {}) {
   const row = { id, v: d.version };
   const modes = [['side', '◨', t('detail.mode_side')], ['center', '◻', t('detail.mode_center')], ['full', '⛶', t('detail.mode_full')]];
   const head = h('div', { class: 'dh', 'data-q': qRec(ek, id, d.title, d.images?.[0]?.name) },
-    S.recWin ? null : h('button', { class: 'btn', title: t('detail.close'), onclick: leaveDetail }, mode === 'full' ? t('detail.back') : '✕'),   // record window: the OS title bar closes it
+    detailWin() ? null : h('button', { class: 'btn', title: t('detail.close'), onclick: leaveDetail }, mode === 'full' ? t('detail.back') : '✕'),   // record window: the OS title bar closes it
     h('span', { class: 'muted' }, `${e.icon} ${e.singular}`),
     crumbsRec(trail),   // ADR 0015: the walked record chain, after the kind label
     h('div', { style: 'flex:1' }),
@@ -1995,7 +2042,7 @@ async function openDetailPanel(ek, id, refresh = false, opt = {}) {
     ...zwHook('detailButtons', ek, d, id),
     h('button', { class: 'btn sm', title: t('ctx.copy_link'), onclick: () => { navigator.clipboard?.writeText(`${location.origin}/#e=${S.entity}&re=${ek}&row=${id}`); toast(t('toast.copied_link'), '', null, false); } }, '🔗'),
     d.deleted_at ? h('button', { class: 'btn sm', onclick: async () => { const r = await api(`/api/trash/${ek}`, { body: { ids: [id], restore: true } }).catch(fail); if (r) { pushUndo(r.batch, t('row.restored')); openDetail(ek, id, true); load(true); } } }, t('sel.restore'))
-      : h('button', { class: 'btn sm danger', onclick: async () => { if (!await ask(t('sel.to_trash_q'), t('sel.to_trash'))) return; const r = await api(`/api/trash/${ek}`, { body: { ids: [id] } }).catch(fail); if (r) { if (S.recWin) { pushUndo(r.batch, t('row.deleted')); closeRecWin(t('row.trashed')); return; } pushUndo(r.batch, t('row.deleted')); closeDetail(); load(true); } } }, t('delete')));
+      : h('button', { class: 'btn sm danger', onclick: async () => { if (!await ask(t('sel.to_trash_q'), t('sel.to_trash'))) return; const r = await api(`/api/trash/${ek}`, { body: { ids: [id] } }).catch(fail); if (r) { if (detailWin()) { pushUndo(r.batch, t('row.deleted')); closeRecWin(t('row.trashed')); return; } pushUndo(r.batch, t('row.deleted')); closeDetail(); load(true); } } }, t('delete')));
   const body = h('div', { class: 'db', 'data-q': qRec(ek, id, d.title, d.images?.[0]?.name) });
   // title
   const tf = FLD(ek, e.title_field);
@@ -2095,15 +2142,15 @@ async function openDetailPanel(ek, id, refresh = false, opt = {}) {
   const url = `${baseHash()}&re=${ek}&row=${id}`;
   // record window: its first record replaces (rw 0 = nothing to go back to); later records push rw n+1 (leaveDetail)
   // trail (ADR 0015) rides along in the same state object; a crumb jump pushes like any other open
-  if (S.recWin && !S.recWin.shown) { S.recWin.shown = true; history.replaceState({ zwd: 1, rw: 0, trail }, '', url); }
+  if (detailWin() && !S.win.shown) { S.win.shown = true; history.replaceState({ zwd: 1, rw: 0, trail }, '', url); }
   else if (location.hash !== url) history.pushState({ zwd: 1, rw: (history.state?.rw || 0) + 1, trail }, '', url); else history.replaceState({ ...(history.state || {}), trail }, '', url);
 }
 /** User closes the detail (Zurück/✕/Esc/backdrop): step back in history when the open pushed an entry, so Back/Forward stay in sync. */
 function leaveDetail() {
-  if (S.recWin) { if (history.state?.rw) history.back(); else closeRecWin(); return; }   // record window: back, else close the window (Esc)
+  if (detailWin()) { if (history.state?.rw) history.back(); else closeRecWin(); return; }   // record window: back, else close the window (Esc)
   if (history.state?.zwd) history.back(); else closeDetail();
 }
-/** Close this record window. window.close() is a no-op in a Tauri window, and the JS window API's
+/** Close this utility window (record, wiki or page window — ADR 0029). window.close() is a no-op in a Tauri window, and the JS window API's
  *  getCurrentWindow() names the OPENER in a spawned window (closed main, 0.11.6/7) → own command
  *  `close_window` (desktop ≥ 0.11.8, Rust resolves the calling window). Older desktop → visible message. */
 function closeRecWin(msg = '') {
@@ -2779,7 +2826,7 @@ function xrayKeys() {
 function appKeys() {
   const typing = e => e.target.closest?.('input,textarea,[contenteditable="true"]');   // the old line 2661 guard
   const notTyping = e => !typing(e);
-  const tabbed = () => TAURI && !S.recWin;   // work tabs: desktop only — in a browser these keys belong to the browser
+  const tabbed = () => !!TAURI && !S.win;   // work tabs: desktop only — in a browser these keys belong to the browser
   zw.keys.register({ id: 'search.open', combo: 'mod+k', run: () => openQS() });
   zw.keys.register({ id: 'search.open_alt', combo: 'mod+o', run: () => openQS() });   // ⌘O = global search (0.11.16)
   zw.keys.register({ id: 'app.reload', combo: 'mod+r', run: () => location.reload() });   // the ⤓ pull button (0.10.36)
@@ -2796,18 +2843,18 @@ function appKeys() {
   zw.keys.register({ id: 'nav.forward_mac_pos', combo: 'mod+BracketRight', when: () => TAURI && MAC, run: () => history.forward() });
   zw.keys.register({ id: 'app.find', combo: 'mod+f', when: () => TAURI && window.CSS?.highlights, run: () => openFind() });
   zw.keys.register({ id: 'dialog.submit', combo: 'mod+Enter', when: e => !e.defaultPrevented, run: e => {   // frontmost dialog: inline editor › popover › Image Lab
-    const scope = openEditor || openPop || document.querySelector('.lab-overlay');
+    const scope = openEditor || openPop || document.querySelector('#view [data-submit-scope]');
     const b = scope && (scope.querySelector('[data-submit]') || scope.querySelector('.btn.primary'));
     if (b && !b.disabled) { e.preventDefault(); b.click(); }
   } });
-  zw.keys.register({ id: 'tabs.close_rec', combo: 'mod+w', when: () => TAURI && S.recWin, run: () => closeRecWin() });
+  zw.keys.register({ id: 'tabs.close_rec', combo: 'mod+w', when: () => !!TAURI && !!S.win, run: () => closeRecWin() });   // every utility window kind
   zw.keys.register({ id: 'tabs.new', combo: 'mod+t', label: 'tabs.new', when: tabbed, run: e => { e.preventDefault(); wtNew(); } });
   zw.keys.register({ id: 'tabs.close', combo: 'mod+w', label: 'tabs.close', when: tabbed, run: () => { if (WT.tabs.length < 2) closeRecWin(); else wtClose(WT.active); } });   // last tab → close the window
   zw.keys.register({ id: 'tabs.step', combo: 'mod+Tab', when: tabbed, run: e => { e.preventDefault(); wtStep(e.shiftKey ? -1 : 1); } });
   for (let d = 1; d <= 9; d++) zw.keys.register({ id: `tabs.jump${d}`, combo: `mod+${d}`, when: tabbed, run: e => { e.preventDefault(); wtJump(d); } });
   zw.keys.register({ id: 'edit.undo', combo: 'mod+z', when: notTyping, run: e => { e.preventDefault(); doUndo(); } });
-  zw.keys.register({ id: 'app.escape', combo: 'Escape', when: notTyping, run: () => { if (openEditor) closeEditor(); else if (openPop) closePop(); else if ($('#qs').classList.contains('open')) closeQS(); else if (S.detail) leaveDetail(); else if (S.sel.size) { S.sel.clear(); render(); renderSel(); } } });
-  const free = e => notTyping(e) && !S.recWin && !S.review;   // record window + review pages: n, / belong to the page
+  zw.keys.register({ id: 'app.escape', combo: 'Escape', when: notTyping, run: () => { if (openEditor) closeEditor(); else if (openPop) closePop(); else if ($('#qs').classList.contains('open')) closeQS(); else if (S.detail) leaveDetail(); else if (S.sel.size) { S.sel.clear(); render(); renderSel(); } else if (S.win?.kind === 'page' && !(S.review && zw.pages[S.page]?.ownsEsc)) closeRecWin(); } });   // page window: Esc closes it unless the page owns Esc (zw.pages[id].ownsEsc)
+  const free = e => notTyping(e) && !detailWin() && !S.review;   // record/wiki window + review pages: n, / belong to the page
   zw.keys.register({ id: 'row.new', combo: 'n', when: free, run: e => { e.preventDefault(); newRow(); } });
   zw.keys.register({ id: 'search.focus', combo: '/', when: free, run: e => { e.preventDefault(); $('#bar input.inp')?.focus(); } });
 }
@@ -2818,10 +2865,10 @@ function sse() {
   let pending = null;
   es.onmessage = m => {
     let ev; try { ev = JSON.parse(m.data); } catch { return; }
-    if (ev.kind === 'views') { api('/api/meta').then(m2 => { M.views = m2.views; M.options = m2.options; M.me = m2.me; if (S.recWin) return; zw.q?.paint(); if (S.start) showStart(); if (!S.review) { if (S.viewId != null && !curView()) { selectEntity(S.entity); return; } renderTabs(); if (vsOpen?.() && vsPage === 'views') drawVS(vsOpen()); openPop?._redraw?.(); } if (ev.options && ev.actor !== M.user && !S.review && !openEditor) load(true); }); return; }
+    if (ev.kind === 'views') { api('/api/meta').then(m2 => { M.views = m2.views; M.options = m2.options; M.me = m2.me; if (detailWin()) return; if (!S.win) zw.q?.paint(); if (S.start) showStart(); if (!S.review) { if (S.viewId != null && !curView()) { selectEntity(S.entity); return; } renderTabs(); if (vsOpen?.() && vsPage === 'views') drawVS(vsOpen()); openPop?._redraw?.(); } if (ev.options && ev.actor !== M.user && !S.review && !openEditor) load(true); }); return; }
     if (ev.kind !== 'rows') return;
     (ev.ids || []).forEach(id => { XR.cache.delete(`${ev.entity}:${id}`); zw.tip?.forget(ev.entity, id); });   // record tooltip: no TTL, dropped on change
-    if (ev.entity === S.entity && !S.review && !S.recWin && !openEditor) { clearTimeout(pending); pending = setTimeout(() => load(true), 150); }
+    if (ev.entity === S.entity && !S.review && !detailWin() && !openEditor) { clearTimeout(pending); pending = setTimeout(() => load(true), 150); }
     if (S.detail && ev.entity === S.detail.entity && ev.ids.includes(S.detail.id) && ev.actor && ev.actor !== M.user) {
       toast(t('row.changed_by', { actor: ev.actor }), 'warn'); openDetail(S.detail.entity, S.detail.id, true);
     }

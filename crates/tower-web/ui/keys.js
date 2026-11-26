@@ -66,7 +66,7 @@
     for (const b of SEQ) {
       if (!matches(b, e)) continue;
       // guard not met → the next candidate (old chain semantics). ANY falsy result fails the guard: guards are
-      // written as `TAURI && S.recWin`, which yields undefined/null, not false — `=== false` let ⌘W's
+      // written as `TAURI && S.win`, which yields undefined/null, not false — `=== false` let ⌘W's
       // record-window binding (tabs.close_rec) win in every normal window and close it whatever the tab count.
       if (b.when && !b.when(e)) continue;
       b.run(e);
