@@ -6,7 +6,7 @@
    recycle under a stationary cursor), its token goes to the clipboard, and a half-transparent ghost of the held thing
    follows the pointer at its bottom-left. While armed, a capture-phase click handler swallows the next click and
    hands it to the drop resolver (C3: bind / link / copy value / run action / app drops via zw.registerDrop). Esc / right-click / a click with no drop
-   target clears and releases the swallow. Cmd/Ctrl+click on a drop target applies it and keeps the pipette armed. */
+   target clears and releases the swallow, as does a paste. Cmd/Ctrl+click on a drop target applies it and keeps the pipette armed. */
 'use strict';
 (() => {
   const MOBILE = '(hover: none), (pointer: coarse), (max-width: 820px)';
@@ -347,6 +347,11 @@
     e.preventDefault(); e.stopPropagation();
     clear();
   }, true);
+
+  /* Pasting drops what is held: once the token is pasted somewhere, the pipette is not wanted any more. Only a paste
+     inside this window is visible to the page (a Cmd+V in another app is not); leaving the window keeps the held
+     thing on purpose — a second app window may be where it is dropped. */
+  document.addEventListener('paste', () => clear(), true);
 
   // a mobile switch (window narrowed below the breakpoint) drops whatever is held
   mq.addEventListener?.('change', () => { if (mq.matches) clear(); });
