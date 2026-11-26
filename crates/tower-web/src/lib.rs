@@ -62,6 +62,9 @@ pub struct AppSpec {
     /// Corner panel (ADR 0030): the fixed top-right `#corner` with status gauges + tool buttons (📖 / F / ☰ and the
     /// modules' `cornerTools()`), base window only. Off (`false`) = the old homes (header `.htools`, sidebar footer).
     pub corner: bool,
+    /// Users who never get the corner panel even when `corner` is on — they keep the old homes (sidebar 📖 +
+    /// footer / header ☰), as if the panel did not exist. Sent per user as `/api/meta.app.corner`.
+    pub corner_off: &'static [&'static str],
 }
 
 /// Where the navigation sits (`AppSpec.layout`).
@@ -308,7 +311,7 @@ async fn meta(State(st): S, axum::Extension(u): axum::Extension<User>) -> R<Json
         "options": options,
         "views": views_json(&st.db, Some(&u.name))?,
         "me": {"name": u.name, "prefs": st.db.read(|c| tower_core::prefs::all(c, &u.name))?},
-        "app": {"name": st.spec.app.name, "home": st.spec.home, "nav": st.spec.nav, "lang": st.spec.lang, "layout": st.spec.layout.as_str(), "corner": st.spec.corner},
+        "app": {"name": st.spec.app.name, "home": st.spec.home, "nav": st.spec.nav, "lang": st.spec.lang, "layout": st.spec.layout.as_str(), "corner": st.spec.corner && !st.spec.corner_off.contains(&u.name.as_str())},
         "lang": st.spec.lang,
         "app_version": st.spec.app.version,
         "modules": modules_json(&st, &u.name),
