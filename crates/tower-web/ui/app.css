@@ -57,13 +57,8 @@ a { color: var(--accent-ink); }
 #app { display: grid; grid-template-columns: var(--side-w) 1fr; height: 100%; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 #detail { padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }
 #side { border-right: 1px solid var(--line); overflow-y: auto; padding: 10px 8px; display: flex; flex-direction: column; gap: 2px; }
-#side .brand { font: 300 var(--fs-3xl)/1 Georgia, serif; letter-spacing: .02em; padding: 4px 6px 12px 8px; display: flex; align-items: center; }   /* right 6 + side padding 8 + border = ~15px to the edge */
+#side .brand { font: 300 var(--fs-3xl)/1 Georgia, serif; letter-spacing: .02em; padding: 4px 6px 12px 8px; display: flex; align-items: baseline; }   /* right 6 + side padding 8 + border = ~15px to the edge */
 #side .brand .pull { margin-left: auto; font: 400 var(--fs-sm)/1.3 system-ui, sans-serif; letter-spacing: 0; align-self: center; }   /* ⤓ pull, top right of the side bar (0.10.41) */
-#side .brand .motor { --mz: 34px; flex: none; display: inline-block; width: var(--mz); height: var(--mz); margin-right: 8px; background: url(/motor.webp) 0 0 / calc(var(--mz) * 48) var(--mz) no-repeat;
-  animation: zw-motor 2s steps(48) infinite paused; }   /* bio-motor logo in front of the app name: still = idle, turning = work open */
-#side .brand .motor.run { animation-play-state: running; }
-@keyframes zw-motor { to { background-position-x: calc(var(--mz) * -48); } }
-@media (prefers-reduced-motion: reduce) { #side .brand .motor { animation: none; } }
 #side .brand .ver { font: 400 var(--fs-xs)/1 system-ui, sans-serif; color: var(--muted); margin-left: 8px; vertical-align: baseline; letter-spacing: 0; }
 body.xray #side .brand, body.xray #side .brand .ver { color: #39ff14; }   /* Alt-View: neon-green logo + version (2026-11-16) */
 #side .nav { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--radius); cursor: pointer; color: var(--ink-2); }
@@ -433,7 +428,7 @@ body.has-wt #detail:not([data-mode="center"]) { top: var(--wt-h, 0px); }
 .scard .sgear, .sinline .sgear { opacity: .55; }   /* widget settings: always visible, like .scardbtn */
 .sinline .sih .scardbtn { opacity: .55; }   /* inline → card, always visible */
 .sinline .sih .scardbtn:hover { opacity: 1; }
-#side .brand .bname { color: inherit; text-decoration: none; cursor: pointer; display: inline-flex; align-items: center; }   /* app name = home link */
+#side .brand .bname { color: inherit; text-decoration: none; cursor: pointer; }   /* app name = home link */
 #side .brand .bname:hover { color: var(--accent); }
 .sinline { grid-column: 1 / -1; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); min-width: 0; overflow: hidden; }
 .sinline .sih { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line); cursor: grab; }
@@ -719,11 +714,10 @@ body.wiki-pinned #detail.open { right: min(560px, 100vw); }
 /* ── Header layout (AppSpec.layout = Header, <body data-layout="header">): the sidebar's entries as one bar above
    the page — same #side element and hooks, laid out as a row; the footer sits behind the ☰ button at the right. */
 body[data-layout="header"] #app { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
-body[data-layout="header"] #side { flex-direction: row; align-items: center; gap: 2px; padding: 15px 10px; border-right: 0; border-bottom: 1px solid var(--line); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+body[data-layout="header"] #side { flex-direction: row; align-items: center; gap: 2px; padding: 5px 10px; border-right: 0; border-bottom: 1px solid var(--line); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 body[data-layout="header"] #side::-webkit-scrollbar { display: none; }
-body[data-layout="header"] #side .brand { flex: none; padding: 0 14px 0 4px; font-size: var(--fs-2xl); align-items: center; }   /* logo, name, version, ⤓ on one centre line */
-body[data-layout="header"] #side .brand .pull { display: inline-flex; margin-left: 10px; }
-   /* ⤓ stays next to the version in the bar too (0.4.4) */
+body[data-layout="header"] #side .brand { flex: none; padding: 0 14px 0 4px; font-size: var(--fs-2xl); }
+body[data-layout="header"] #side .brand .pull { display: inline-flex; margin-left: 10px; }   /* ⤓ stays next to the version in the bar too (0.4.4) */
 body[data-layout="header"] #side .nav { flex: none; white-space: nowrap; padding: 5px 10px; }
 body[data-layout="header"] #side .nav.home { margin-bottom: 0; }
 body[data-layout="header"] #side .nav > span:first-child { flex: none; }
