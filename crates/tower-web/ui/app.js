@@ -70,9 +70,6 @@ Object.assign(zw, {
    *  version number for as long as any key is busy; `open(anchor)` reopens the job's report from the gear list. */
   busy(key, label, o = {}) { BUSY.set(key, { label, since: o.since ? Date.parse(o.since) || Date.now() : Date.now(), open: o.open }); paintBusy(); },
   idle(key) { if (BUSY.delete(key)) paintBusy(); },
-  /** The brand motor (bio-motor logo in front of the app name): `zw.work(+1)` / `zw.work(-1)` around work that does
-   *  not go through api() — it turns while any api() call, busy() job or work count is open. */
-  work(d) { MOTOR.n = Math.max(0, MOTOR.n + d); paintMotor(); },
   /** Mark cells/properties as freshly filled: `flash(ek, [[id, [fieldKeys…]], …])` → violet glow for ~3 s. */
   flash(ek, list) { const until = Date.now() + 3000; for (const [id, fs] of list) for (const f of fs || []) FLASH.set(`${ek}:${id}:${f}`, until); flashNow(ek, list); },
   /** Extra pages of the app (ADR 0016 shell split): `pages[id] = {title, icon, show}` → address '#<id>', like Start / History.
@@ -156,17 +153,6 @@ function paintBusy() {
     });
   });
   brand.insertBefore(g, brand.querySelector('.pull'));   // gears stay next to the version, ⤓ keeps the right edge
-  paintMotor();
-}
-/* ── brand motor: the bio-motor sprite is the logo in front of the app name and turns while work is open (in-flight
-   api() calls, busy() jobs, zw.work) — the veil/loader stay as they are. Sprite: ui/motor.webp, 48 frames × 48 px. */
-const MOTOR = { n: 0, until: 0, t: 0 };
-function paintMotor() {
-  const m = $('#side .brand .motor'); if (!m) return;
-  clearTimeout(MOTOR.t);
-  if (MOTOR.n > 0 || BUSY.size) { MOTOR.until = Date.now() + 700; m.classList.add('run'); return; }   // short calls still show a turn
-  const left = MOTOR.until - Date.now();
-  if (left > 0) MOTOR.t = setTimeout(paintMotor, left); else m.classList.remove('run');
 }
 /* ── sound + celebration (0.10.13): a job that filled fields ends with a crunch + chime and a short card ──
    Sound is synthesized (WebAudio, no asset); `localStorage['zw-sound'] = 'off'` silences it. sndPrime() must run
@@ -271,8 +257,7 @@ async function api(path, opt = {}) {
     else { o.body = JSON.stringify(opt.body); o.headers['content-type'] = 'application/json'; }
   }
   if (o.method !== 'GET') o.headers['x-csrf'] = M?.csrf || '';
-  MOTOR.n++; paintMotor();
-  let r; try { r = await fetch(path, o); } finally { MOTOR.n--; paintMotor(); }
+  const r = await fetch(path, o);
   if (r.status === 401) { location.href = '/login'; throw new Error('login'); }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) { const e = new Error(j.error || r.statusText); e.status = r.status; throw e; }
@@ -869,7 +854,7 @@ function renderSide() {
   // the app name is the home link: Start when the user has slots, else the app's home entity (AppSpec.home)
   const goHome = () => { $('#side').classList.remove('open'); if (startSlots().length) showStart(); else { S.review = false; selectEntity(ENT(M.app?.home) ? M.app.home : M.entities[0].key); } };
   const homeHref = startSlots().length ? '#start' : `#e=${ENT(M.app?.home) ? M.app.home : M.entities[0]?.key}`;
-  side.append(h('div', { class: 'brand' }, h('a', { class: 'bname', href: homeHref, 'data-href': homeHref, 'data-title': t('start'), title: t('start'), onclick: e => { if (e.button || e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); goHome(); } }, h('span', { class: 'motor', 'aria-hidden': 'true' }), `${M.app?.name || ''}`), h('span', { class: 'ver' }, `v${M.app_version || ''}`),
+  side.append(h('div', { class: 'brand' }, h('a', { class: 'bname', href: homeHref, 'data-href': homeHref, 'data-title': t('start'), title: t('start'), onclick: e => { if (e.button || e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); goHome(); } }, `${M.app?.name || ''}`), h('span', { class: 'ver' }, `v${M.app_version || ''}`),
     h('button', { class: 'btn sm pull', title: t('side.reload_title', { kb: zw.keys.display('app.reload') }), 'aria-label': t('side.reload_aria'), onclick: () => location.reload() }, '⤓')));
   paintBusy();
   if (startSlots().length) side.append(h('div', { class: `nav home ${S.start ? 'on' : ''}`, 'data-href': '#start', 'data-title': 'Start', onclick: () => { showStart(); $('#side').classList.remove('open'); } }, h('span', { class: 'ico', html: HOME_SVG }), t('start')));
