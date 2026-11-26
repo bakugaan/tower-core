@@ -91,6 +91,29 @@ Object.assign(zw, {
  *  listed there on their own — `keywords` adds match words, `search: false` hides one).
  *  Results in registration order (/modules.js: the app's domain module first); null entries are skipped. */
 const zwHook = (name, ...a) => Object.values(zw.modules).flatMap(m => typeof m[name] === 'function' ? [m[name](...a)].flat() : []).filter(x => x != null && x !== false);
+/** Corner panel (ADR 0030) — fixed top-right, base window only, on when /api/meta.app.corner. Two module hooks:
+ *  `cornerGauges()` → elements built with `zw.corner.gauge({id, label, title})`, and `cornerTools()` →
+ *  `[{id, order, icon, title, onClick(anchorEl), badge?, attrs?}]` (`badge` = a `zw.corner.badge()` handle).
+ *  A module builds its handles ONCE, keeps them and calls `set()` from its own poll; the kernel only places them. */
+zw.corner = {
+  /** One status bar (label left, thin bar, value right). `set({value, max, text, tint, tip})`: value/max → fill
+   *  width; text = right-hand value (default the rounded %; '?' without a value); tint = '' | ok | warn | bad | off. */
+  gauge({ id, label, title } = {}) {
+    const fill = h('i'), val = h('span', { class: 'cgv' }, '—');
+    const el = h('div', { class: 'cgg', 'data-gauge': id, title: title || null }, h('span', { class: 'cgl' }, label ?? ''), h('span', { class: 'cgb' }, fill), val);
+    return { el, set({ value, max = 100, text, tint, tip } = {}) {
+      const p = value == null || !max ? 0 : Math.max(0, Math.min(100, value / max * 100));
+      fill.style.width = p + '%';
+      val.textContent = text ?? (value == null ? '?' : `${Math.round(p)}%`);
+      el.dataset.tint = tint || ''; if (tip != null) el.title = tip;
+    } };
+  },
+  /** Count badge on a corner tool button: `set({n, text, tint})` — hidden while empty / 0. */
+  badge() {
+    const el = h('span', { class: 'cbadge', hidden: true });
+    return { el, set({ n, text, tint } = {}) { const s = text ?? (n ? String(n) : ''); el.textContent = s; el.hidden = !s; el.dataset.tint = tint || ''; } };
+  },
+};
 /** App data the domain module fills (its script runs before the first render): "+ Neu" labels per entity, the
  *  linked lists of a record page, entities WITHOUT a documents strip (every record page has one unless its entity
  *  is in NO_DOCS — e.g. tiny line items), the human user names (history tint). DOC_ENTITIES is the retired opt-in
@@ -876,22 +899,102 @@ function renderSide() {
   const wikiClick = () => { clearTimeout(pendingOpen); pendingOpen = setTimeout(() => { pendingOpen = null; openWiki(); }, DBL_MS); };
   const wikiAttrs = { id: 'wikib', 'data-href': '#wiki=', 'data-title': 'Wiki', title: wikiTitle, 'aria-label': 'Wiki', onclick: wikiClick };
   // the Wiki is app-wide → global header, never #top (the view header holds only view-scoped controls)
-  if (!header) side.append(h('div', { class: 'nav', ...wikiAttrs }, '📖', 'Wiki'));
+  // corner on (ADR 0030): 📖 and the footer live in #corner — no 📖 nav entry, no footer, no .htools
+  const corner = cornerOn();
+  if (!header && !corner) side.append(h('div', { class: 'nav', ...wikiAttrs }, '📖', 'Wiki'));
   side.append(h('div', { class: 'nav', onclick: () => openQS() }, '⌕', t('search'), h('span', { class: 'n' }, zw.keys.display('search.open_alt'))));
-  const foot = () => h('div', { class: 'foot' },
-    h('div', {}, t('side.signed_in', { user: M.user })),
-    ...zwHook('foot'),
-    h('div', { class: 'fsz', title: t('side.font_size') }, t('side.font'),
-      ...['s', 'm', 'l'].map(k => h('button', { class: `btn sm${(localStorage.getItem('zw-fs') || 'l') === k ? ' on' : ''}`, 'data-fs': k, title: FS[k], onclick: () => setFontSize(k) }, k.toUpperCase()))),
-    h('div', { style: 'display:flex;gap:6px' },
-      h('button', { class: 'btn sm', onclick: () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; localStorage.setItem('zw-theme', t); } }, t('side.theme_toggle')),
-      h('button', { class: 'btn sm', onclick: async () => { await api('/api/logout', { body: {} }); location.href = '/login'; } }, t('side.logout'))));
-  if (!header) { side.append(foot()); return; }
+  if (corner) { renderCorner(); return; }
+  if (!header) { side.append(footBox()); return; }
   // header bar: the footer (user, font size, theme, sign out, module foot lines) behind one menu button
   const mb = h('button', { class: 'btn hmenu', title: t('menu'), 'aria-label': t('menu') }, '☰');
-  mb.addEventListener('click', e => { e.stopPropagation(); if (openPop?._anchor === mb) { closePop(); return; } const p = pop(mb, p => p.append(foot())); p.classList.add('hfoot'); const r = mb.getBoundingClientRect(); p.style.left = Math.max(4, r.right - p.offsetWidth) + 'px'; });
+  mb.addEventListener('click', e => { e.stopPropagation(); if (openPop?._anchor === mb) { closePop(); return; } const p = pop(mb, p => p.append(footBox())); p.classList.add('hfoot'); const r = mb.getBoundingClientRect(); p.style.left = Math.max(4, r.right - p.offsetWidth) + 'px'; });
   // 📖 + ☰ share one right-edge group: on a narrow screen the bar scrolls sideways and this group stays pinned
   side.append(h('div', { class: 'htools' }, h('button', { class: 'btn', ...wikiAttrs }, '📖'), mb));
+}
+/** Font size S/M/L (per device) — the footer's row, and on its own the corner's F pop (ADR 0030). */
+const fontRow = (label = true) => h('div', { class: 'fsz', title: t('side.font_size') }, label ? t('side.font') : null,
+  ...['s', 'm', 'l'].map(k => h('button', { class: `btn sm${(localStorage.getItem('zw-fs') || 'l') === k ? ' on' : ''}`, 'data-fs': k, title: FS[k], onclick: () => setFontSize(k) }, k.toUpperCase())));
+/** The settings footer: signed-in user, module foot lines, font size (unless `font` = false: the corner's ☰ pop,
+ *  where F carries it), Light/Dark, Sign out. Sidebar footer, header ☰ pop and corner ☰ pop all build it here. */
+const footBox = (font = true) => h('div', { class: 'foot' },
+  h('div', {}, t('side.signed_in', { user: M.user })),
+  ...zwHook('foot'),
+  font ? fontRow() : null,
+  h('div', { style: 'display:flex;gap:6px' },
+    h('button', { class: 'btn sm', onclick: () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; localStorage.setItem('zw-theme', t); } }, t('side.theme_toggle')),
+    h('button', { class: 'btn sm', onclick: async () => { await api('/api/logout', { body: {} }); location.href = '/login'; } }, t('side.logout'))));
+
+/* ── corner panel (ADR 0030) ─────────────────────────────────────────────
+   #corner: fixed top-right like #qbar at the bottom, app chrome of the base window only (ADR 0029). Gauges
+   (zwHook('cornerGauges')) on top, tool buttons below — kernel 📖 (0) · F (10) · ☰ (90) plus the modules'
+   cornerTools() sorted by `order`. Tool buttons are built once (an open pop keeps its anchor); gauges are re-collected
+   on every call (zw.corner.refresh() after a module's gauge set changed). --corner-w / --corner-h tell the top band
+   how much room to keep free on its right. */
+const cornerOn = () => !!M?.app?.corner && !S.win;
+const cornerRank = x => (x.kernel ? x.rank : x.order ?? 50);   // module tools sort by their `order` field (ADR 0030 hook contract)
+function cornerPop(btn, build, cls) {
+  if (openPop?._anchor === btn) { closePop(); return null; }
+  const p = pop(btn, build); p.classList.add('cpop'); if (cls) p.classList.add(cls);
+  const r = btn.getBoundingClientRect(); p.style.left = Math.max(4, r.right - p.offsetWidth) + 'px';
+  return p;
+}
+function renderCorner() {
+  const c = $('#corner'); if (!c) return;
+  if (!cornerOn()) { c.hidden = true; document.body.classList.remove('corner-on'); cornerSize(); return; }
+  c.hidden = false; document.body.classList.add('corner-on');
+  const cg = $('.cg', c), ct = $('.ct', c), cx = $('.cx', c);
+  cg.replaceChildren(...zwHook('cornerGauges').map(g => g?.el || g).filter(g => g?.nodeType));
+  cg.hidden = !cg.children.length;
+  if (!c.dataset.built) {
+    c.dataset.built = '1';
+    const wikiClick = () => { clearTimeout(pendingOpen); pendingOpen = setTimeout(() => { pendingOpen = null; zw.wiki?.open(null); }, DBL_MS); };
+    const kernel = [
+      { id: 'wiki', rank: 0, kernel: true, icon: '📖', title: t('wiki.button_title', { app: M.app?.name || '' }), attrs: { id: 'wikib', 'data-href': '#wiki=', 'data-title': 'Wiki', 'aria-label': 'Wiki' }, onClick: wikiClick },
+      { id: 'font', rank: 10, kernel: true, icon: 'F', title: t('corner.font'), onClick: b => cornerPop(b, p => p.append(fontRow(false)), 'cfont') },
+      { id: 'settings', rank: 90, kernel: true, icon: '☰', title: t('corner.settings'), onClick: b => cornerPop(b, p => p.append(footBox(false)), 'hfoot') },
+    ];
+    const tools = [...kernel, ...zwHook('cornerTools')].filter(x => x && x.id && x.icon).sort((a, b) => cornerRank(a) - cornerRank(b));
+    ct.replaceChildren(...tools.map(x => {
+      const b = h('button', { class: 'cbtn', type: 'button', 'data-tool': x.id, title: x.title || null, 'aria-label': x.title || x.id, ...(x.attrs || {}) }, h('span', { class: 'cic' }, x.icon), x.badge?.el || null);
+      b.addEventListener('click', e => { e.stopPropagation(); x.onClick?.(b, e); });
+      return b;
+    }));
+    let st = localStorage.getItem('zw-corner');
+    if (st == null && innerWidth < 700) st = '0';   // narrow screens start folded (not remembered until toggled)
+    c.classList.toggle('folded', st === '0');
+    cx.addEventListener('click', () => { const f = !c.classList.contains('folded'); c.classList.toggle('folded', f); localStorage.setItem('zw-corner', f ? '0' : '1'); cornerFold(); });
+    new ResizeObserver(() => cornerSize()).observe(c);
+    addEventListener('resize', () => cornerSize());
+  }
+  cornerFold();
+}
+zw.corner.refresh = () => { if (M) renderCorner(); };
+function cornerFold() {
+  const c = $('#corner'), cx = $('.cx', c), f = c.classList.contains('folded');
+  cx.textContent = f ? '▸' : '▾'; cx.title = t(f ? 'corner.expand' : 'corner.collapse'); cx.setAttribute('aria-label', cx.title);
+  $('.cbody', c).hidden = f && $('.cg', c).hidden;   // folded + no gauges → the toggle alone
+  cornerSize();
+}
+/** --corner-w = room the top band keeps free on its right (panel width + its 12 px inset + a gap), --corner-h = the
+ *  panel's bottom edge; both 0 while the corner is off or in a utility window. */
+const CORNER_BAND = ['#side', '#wtabs', '#top', '#bar', '#detail .dh'];
+function cornerSize() {
+  const c = $('#corner'), root = document.documentElement.style;
+  const r = c && !c.hidden ? c.getBoundingClientRect() : null;
+  const w = r && r.width ? Math.ceil(innerWidth - r.left + 6) : 0, hh = r && r.height ? Math.ceil(r.bottom) : 0;
+  root.setProperty('--corner-w', w + 'px');
+  root.setProperty('--corner-h', hh + 'px');
+  // a bar keeps --corner-w free while its top edge lies within the panel's height and it reaches under it
+  for (const sel of CORNER_BAND) for (const el of $$(sel)) {
+    const b = el.getBoundingClientRect(), own = el.classList.contains('cres') && getComputedStyle(el).marginRight !== '0px' ? w : 0;   // a reserving margin already shrank the rect: measure the un-reserved edge (no flip-flop)
+    el.classList.toggle('cres', !!w && b.height > 0 && b.top < hh && b.right + own > innerWidth - w);
+  }
+  if (!cornerSize.ro && w) {   // the band changes with the page (work tabs, a view's bar, an opened record): re-measure
+    let q = 0; const later = () => { if (!q) q = requestAnimationFrame(() => { q = 0; cornerSize(); }); };
+    cornerSize.ro = new ResizeObserver(later);
+    for (const sel of ['#side', '#wtabs', '#top', '#bar', '#detail', '#main']) { const el = $(sel); if (el) cornerSize.ro.observe(el); }
+    new MutationObserver(later).observe($('#detail'), { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'data-mode'] });
+  }
 }
 
 /* ── views ───────────────────────────────────────────────────────────── */

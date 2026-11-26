@@ -41,6 +41,8 @@ const ALLOW: &[(&str, &str, &str)] = &[
     ("app.js", "/order`, { body: { names:", "option reorder route"),
     // CSS flex `order` property (a language keyword, not an Auftrag).
     ("app.css", "order: ", "CSS order property"),
+    // Corner tools (ADR 0030) sort by their `order` field — the hook contract's sort key, not an Auftrag.
+    ("app.js", "const cornerRank = x =>", "corner tool sort key (ADR 0030)"),
 ];
 
 /// Names of the apps built on the kernel (assembled from parts, so this file passes its own scan).

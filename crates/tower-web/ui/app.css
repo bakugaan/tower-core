@@ -763,7 +763,7 @@ body[data-layout="header"].has-wt #detail[data-mode="full"], body[data-layout="h
 
 /* Utility window (ADR 0029): any window opened via openIn(…,'window') shows the page header and everything below it —
    never the main nav, work tabs, quickbar or ☰. Modules never style #side / #app themselves. */
-body.util-window #side, body.util-window #wtabs, body.util-window #menu, body.util-window #qbar { display: none !important; }
+body.util-window #side, body.util-window #wtabs, body.util-window #menu, body.util-window #qbar, body.util-window #corner { display: none !important; }
 body.util-window #app { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr); }
 body.util-window #detail[data-mode="full"], body.util-window #detail[data-mode="side"] { top: 0; }
 body.util-window #detail[data-mode="full"] { left: 0; }
@@ -776,3 +776,47 @@ body.record-window #detail .modes { display: none !important; }
 body.wiki-window #wiki { background: var(--bg); }
 body.wiki-window #wiki .wk { width: 100%; height: 100%; border: 0; border-radius: 0; box-shadow: none; }
 body.wiki-window #wiki .wk-pin { display: none; }
+
+/* ── Corner panel (ADR 0030): fixed top-right like #qbar bottom-right (same inset + layer), base window only.
+   Gauges on top (label · thin bar · value), square tool slots below, 6 per row; ▾/▸ folds it to the gauges (or to
+   the toggle alone). Bars in the top band reserve --corner-w on their right while they sit under it (.cres, set by
+   cornerSize() in app.js); content further down may pass under the panel. */
+#corner { position: fixed; top: 12px; right: 12px; z-index: 25; display: flex; align-items: stretch; gap: 4px; padding: 5px;
+  background: var(--raised); border: 1px solid; border-color: var(--line-strong) var(--well) var(--well) var(--line-strong);
+  border-radius: var(--radius); box-shadow: 0 6px 24px rgba(0,0,0,.35), inset 1px 1px 0 var(--line); }
+#corner[hidden] { display: none; }
+#corner .cx { flex: none; width: 16px; min-height: 22px; padding: 0; border: 0; border-radius: var(--radius); background: transparent; color: var(--muted); cursor: pointer; font-size: var(--fs-2xs); line-height: 1; }
+#corner .cx:hover { background: var(--selected); color: var(--ink); }
+#corner .cbody { display: flex; flex-direction: column; gap: 6px; }
+#corner .cbody[hidden], #corner .cg[hidden] { display: none; }
+#corner .cg { display: flex; flex-direction: column; gap: 4px; width: 241px; }
+#corner .cgg { display: flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--ink-2); cursor: default; }
+#corner .cgl { flex: none; min-width: 12px; font-weight: 600; }
+#corner .cgb { flex: 1; height: 9px; background: var(--well); border: 1px solid; border-color: var(--well) var(--line) var(--line) var(--well); border-radius: 2px; overflow: hidden; }
+#corner .cgb > i { display: block; height: 100%; width: 0; background: var(--ok); transition: width .3s var(--ease); }
+#corner .cgg[data-tint="warn"] .cgb > i { background: var(--warn); }
+#corner .cgg[data-tint="bad"] .cgb > i { background: var(--bad); }
+#corner .cgg[data-tint="off"] .cgb > i { background: var(--faint); }
+#corner .cgg[data-tint="off"] .cgv { color: var(--faint); }
+#corner .cgv { flex: none; width: 36px; text-align: right; font-variant-numeric: tabular-nums; font-family: var(--font-mono); }
+#corner .ct { display: grid; grid-template-columns: repeat(6, 36px); gap: 5px; }
+#corner .cbtn { position: relative; width: 36px; height: 36px; display: grid; place-items: center; padding: 0; cursor: pointer;
+  background: var(--well); border: 1px solid; border-color: var(--well) var(--line-strong) var(--line-strong) var(--well); border-radius: var(--radius);
+  color: var(--ink); font: 600 20px/1 var(--font); }
+#corner .cbtn:hover { background: var(--selected); }
+#corner .cbtn .cic { pointer-events: none; }
+#corner .cbadge { position: absolute; right: -4px; top: -4px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px;
+  background: var(--accent); color: #fff; font: 600 10px/16px var(--font-mono); text-align: center; pointer-events: none; }
+#corner .cbadge[hidden] { display: none; }
+#corner .cbadge[data-tint="warn"] { background: var(--warn); color: #000; }
+#corner .cbadge[data-tint="bad"] { background: var(--bad); color: #000; }
+#corner.folded .ct { display: none; }
+@media (max-width: 700px) { #corner .cg { width: 150px; } }
+.pop.cpop { min-width: 0; }
+.pop.cfont .fsz { gap: 6px; }
+.pop.cfont .fsz .btn.sm { min-width: 34px; padding: 4px 8px; }
+/* the top band keeps the corner's footprint free (cornerSize() marks the bars that sit under it) */
+/* scrolling bars (header nav, work tabs) shrink — padding inside a scroll container would scroll under the panel */
+#side.cres, #wtabs.cres { margin-right: var(--corner-w, 0px); }
+#top.cres, #bar.cres { padding-right: var(--corner-w, 0px); }
+#detail .dh.cres { padding-right: var(--corner-w, 0px); }
