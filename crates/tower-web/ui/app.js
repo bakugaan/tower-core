@@ -1348,10 +1348,11 @@ function renderTable(host, V = S) {
   const hasThumb = colIdx('cover', V) >= 0;
   const frozenN = Math.max(0, V.cfg.frozen ?? 1);
   const wrapCol = f => !!V.cfg.wrap || (V.cfg.wrap_cols || []).includes(f.key);
-  const wrap = cols.some(wrapCol);  // any wrapped column → variable row height, no virtualisation
+  const xc = V.extra || [];   // module columns after the field columns (zw.rowTable): {key, label, width, wrap?, cell(row) → node}
+  const wrap = cols.some(wrapCol) || xc.some(x => x.wrap);  // any wrapped column → variable row height, no virtualisation
   const tbl = h('div', { class: `tbl ${wrap ? 'wrap' : ''}`, 'data-ent': ek });
   const grid = h('div', { class: 'grid' });
-  const totalW = 34 + (hasThumb ? TH_W : 0) + cols.reduce((a, f) => a + width(f, V), 0);
+  const totalW = 34 + (hasThumb ? TH_W : 0) + cols.reduce((a, f) => a + width(f, V), 0) + xc.reduce((a, x) => a + (x.width || 160), 0);
   grid.style.width = totalW + 'px';
   // frozen offsets
   const lefts = []; let x = 34 + (hasThumb ? TH_W : 0);
@@ -1375,11 +1376,13 @@ function renderTable(host, V = S) {
     c.addEventListener('drop', ev => { ev.preventDefault(); c.classList.remove('dropat'); const from = dragCol; dragCol = null; if (from) moveCol(from, f.key); });
     hd.append(c);
   });
+  xc.forEach(x => hd.append(h('div', { class: 'c xc', 'data-x': x.key, style: `width:${x.width || 160}px` }, h('span', { class: 'nm' }, x.label))));
   // footer aggs
   const ft = h('div', { class: 'ft', style: `width:${totalW}px` });
   ft.append(h('div', { class: 'c ck frozen', style: 'left:0' }));
   if (hasThumb) ft.append(h('div', { class: 'c th frozen', style: `left:34px;width:${TH_W}px` }));
   cols.forEach((f, i) => ft.append(h('div', { class: `c ${NUMK.has(f.kind) ? 'num' : ''} ${i < frozenN ? 'frozen' : ''}`, style: `width:${width(f, V)}px;cursor:pointer;${i < frozenN ? `left:${lefts[i]}px` : ''}`, title: V.ro ? null : t('agg.sum_count_pick'), onclick: ev => { if (!V.ro) aggPop(ev.currentTarget, f); } }, aggLabel(f, V.data.aggs[f.key], V) || h('span', { style: 'opacity:.35' }, 'Σ'))));
+  xc.forEach(x => ft.append(h('div', { class: 'c xc', style: `width:${x.width || 160}px` })));
   // flatten rows + group headers
   const items = [];
   if (V.cfg.group) {
@@ -1421,6 +1424,7 @@ function renderTable(host, V = S) {
       else if (f.editable && !V.trash && !V.ro) c.addEventListener('click', ev => { if (ev.target.closest('.chip.rel,a')) return; editCell(c, ek, r, f); });
       el.append(c);
     });
+    xc.forEach(x => { const node = x.cell(r); el.append(h('div', { class: `c xc ${x.wrap ? 'w' : ''}`, 'data-x': x.key, style: `width:${x.width || 160}px` }, node == null ? null : [node].flat())); });
     return el;
   }
   let drawn = [-1, -1];
@@ -2707,6 +2711,37 @@ function capRows(d, n) {
   const cut = (gs, left) => { const out = []; for (const g of gs || []) { if (left <= 0) break; const c = Math.min(g.count, left); out.push({ ...g, count: c, ...(g.subs ? { subs: cut(g.subs, c) } : {}) }); left -= c; } return out; };
   return { ...d, rows: d.rows.slice(0, n), groups: cut(d.groups, n) };
 }
+/** Read-only kernel table over an arbitrary id set (ADR 0028 §1) — a module's report section draws through the
+ *  same renderLayout as any view (thumbnails, renderers, AD-number opens the record, pipette, tooltips).
+ *  spec = {entity, ids, columns: [field keys | {field, width}], sorts?, wrap_cols?, extra?: [{key, label, width, wrap?,
+ *  cell(row) → node}], missing?(ids) → node}. Rows keep the order of `ids` unless `sorts` is given; ids the query
+ *  does not return (trashed, deleted) go to `missing` (default: a muted line above the table). `host` must be a
+ *  positioned box with a height (`.tbl` is absolute, inset 0). Returns {reload()}; `rows` = the last query rows. */
+function rowTable(host, spec) {
+  const out = { rows: [], reload: () => draw() };
+  async function draw() {
+    const ids = (spec.ids || []).map(Number).filter(Number.isFinite);
+    const columns = (spec.columns || []).map(c => typeof c === 'string' ? { field: c } : c);
+    const cfg = { columns, wrap_cols: spec.wrap_cols || [], frozen: spec.frozen ?? 1, ...(spec.sorts ? { sorts: spec.sorts } : {}) };
+    let d = { fields: [], rows: [], aggs: {}, groups: [] };
+    if (ids.length) {
+      try { d = await api('/api/query', { body: { entity: spec.entity, config: cfg, extra: { field: '_ids', cmp: '', value: ids } } }); }
+      catch { host.replaceChildren(h('div', { class: 'muted pad' }, t('load.failed'))); return; }
+    }
+    if (!spec.sorts) { const pos = new Map(ids.map((id, i) => [id, i])); d.rows.sort((a, b) => (pos.get(a.id) ?? 1e9) - (pos.get(b.id) ?? 1e9)); }
+    out.rows = d.rows;
+    const got = new Set(d.rows.map(r => r.id)), miss = ids.filter(id => !got.has(id));
+    host.replaceChildren(); host.classList.add('rt-host');
+    const mnode = miss.length ? (spec.missing ? spec.missing(miss) : h('div', { class: 'rt-miss muted small' }, t('rowtable.missing', { n: miss.length, ids: miss.join(', ') }))) : null;
+    if (mnode) host.append(mnode);
+    if (!d.rows.length) { if (!mnode) host.append(h('div', { class: 'muted pad' }, t('table.no_rows_dot'))); return; }
+    const box = h('div', { class: 'rt-box' }); host.append(box);
+    renderLayout(box, { entity: spec.entity, cfg, vtype: 'table', data: d, sel: new Set(), collapsed: new Set(), search: '', trash: false, ro: true, extra: spec.extra || [] });
+  }
+  draw();
+  return out;
+}
+zw.rowTable = rowTable;
 function inlineSection(s, t, cardBtn, gearBtn) {
   const v = t.view, n = h('span', { class: 'n muted' }, '…'), lim = s.limit || INLINE_LIMIT;
   const body = h('div', { class: 'sbody' }, h('div', { class: 'muted pad' }, loader()));
