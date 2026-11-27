@@ -164,6 +164,11 @@ body.xray #side .brand, body.xray #side .brand .ver { color: #39ff14; }   /* Alt
 .tbl .c { flex: none; padding: 0 10px; display: flex; align-items: center; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; border-right: 1px solid var(--line); }
 .tbl.wrap .r .c { align-items: flex-start; padding-top: 7px; padding-bottom: 6px; }
 .tbl .r .c.w { white-space: normal; flex-wrap: wrap; overflow-wrap: anywhere; }
+/* zw.rowTable (ADR 0028): read-only table over an id set; the host (given a height by the module) becomes a flex
+   column, the table fills .rt-box under the optional missing line */
+.rt-host { display: flex; flex-direction: column; min-height: 0; }
+.rt-box { position: relative; flex: 1; min-height: 0; }
+.rt-miss { padding: 6px 12px; flex: none; }
 .tbl .hd .c { height: 32px; font-size: var(--fs-sm); color: var(--muted); cursor: pointer; user-select: none; position: relative; gap: 4px; }
 .tbl .hd .c:hover { color: var(--ink); }
 .tbl .hd .c .rs { position: absolute; right: -3px; top: 0; bottom: 0; width: 7px; cursor: col-resize; z-index: 2; }
