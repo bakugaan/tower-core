@@ -848,16 +848,20 @@ function navHeight() {
   document.documentElement.style.setProperty('--nav-h', (on ? side.offsetHeight : 0) + 'px');
   if (!navHeight.ro) { navHeight.ro = new ResizeObserver(() => navHeight()); navHeight.ro.observe(side); }
 }
+/** Home = Start when the user has slots, else the app's home entity (AppSpec.home). One rule for the app-name link,
+ *  the Start nav entry and a quickbar `module` slot with id HOME_ID (pipette over either picks up `qHome()`). */
+const HOME_ID = 'start';
+function goHome() { $('#side').classList.remove('open'); if (startSlots().length) showStart(); else { S.review = false; selectEntity(ENT(M.app?.home) ? M.app.home : M.entities[0].key); } }
+const qHome = () => qPay({ k: 'module', id: HOME_ID, t: t('start') });
 function renderSide() {
   const side = $('#side');
   side.innerHTML = '';
   // the app name is the home link: Start when the user has slots, else the app's home entity (AppSpec.home)
-  const goHome = () => { $('#side').classList.remove('open'); if (startSlots().length) showStart(); else { S.review = false; selectEntity(ENT(M.app?.home) ? M.app.home : M.entities[0].key); } };
   const homeHref = startSlots().length ? '#start' : `#e=${ENT(M.app?.home) ? M.app.home : M.entities[0]?.key}`;
-  side.append(h('div', { class: 'brand' }, h('a', { class: 'bname', href: homeHref, 'data-href': homeHref, 'data-title': t('start'), title: t('start'), onclick: e => { if (e.button || e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); goHome(); } }, `${M.app?.name || ''}`), h('span', { class: 'ver' }, `v${M.app_version || ''}`),
+  side.append(h('div', { class: 'brand' }, h('a', { class: 'bname', href: homeHref, 'data-href': homeHref, 'data-title': t('start'), title: t('start'), 'data-q': qHome(), onclick: e => { if (e.button || e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); goHome(); } }, `${M.app?.name || ''}`), h('span', { class: 'ver' }, `v${M.app_version || ''}`),
     h('button', { class: 'btn sm pull', title: t('side.reload_title', { kb: zw.keys.display('app.reload') }), 'aria-label': t('side.reload_aria'), onclick: () => location.reload() }, '⤓')));
   paintBusy();
-  if (startSlots().length) side.append(h('div', { class: `nav home ${S.start ? 'on' : ''}`, 'data-href': '#start', 'data-title': 'Start', onclick: () => { showStart(); $('#side').classList.remove('open'); } }, h('span', { class: 'ico', html: HOME_SVG }), t('start')));
+  if (startSlots().length) side.append(h('div', { class: `nav home ${S.start ? 'on' : ''}`, 'data-href': '#start', 'data-title': 'Start', 'data-q': qHome(), onclick: () => { showStart(); $('#side').classList.remove('open'); } }, h('span', { class: 'ico', html: HOME_SVG }), t('start')));
   const pins = sideSlots().map(sl => [sl, slotTarget(sl)]).filter(x => x[1]);
   pins.forEach(([sl, t]) => side.append(h('div', { class: `nav pin ${S.start ? '' : sl.kind === 'view' && S.viewId === sl.id && !S.review ? 'on' : ''}`, 'data-href': t.href, 'data-title': t.title, title: t.sub, onclick: () => { S.start = false; t.go(); $('#side').classList.remove('open'); } }, h('span', {}, t.icon), h('span', { class: 'pnm' }, t.title))));
   if (pins.length) side.append(h('div', { class: 'sep' }));
