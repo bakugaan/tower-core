@@ -6,7 +6,7 @@
    recycle under a stationary cursor), its token goes to the clipboard, and a half-transparent ghost of the held thing
    follows the pointer at its bottom-left. While armed, a capture-phase click handler swallows the next click and
    hands it to the drop resolver (C3: bind / link / copy value / run action / app drops via zw.registerDrop). Esc / right-click / a click with no drop
-   target clears and releases the swallow, as does a paste. Cmd/Ctrl+click on a drop target applies it and keeps the pipette armed. */
+   target clears and releases the swallow, as do a paste and returning to the window after leaving it. Cmd/Ctrl+click on a drop target applies it and keeps the pipette armed. */
 'use strict';
 (() => {
   const MOBILE = '(hover: none), (pointer: coarse), (max-width: 820px)';
@@ -348,10 +348,15 @@
     clear();
   }, true);
 
-  /* Pasting drops what is held: once the token is pasted somewhere, the pipette is not wanted any more. Only a paste
-     inside this window is visible to the page (a Cmd+V in another app is not); leaving the window keeps the held
-     thing on purpose — a second app window may be where it is dropped. */
+  /* Pasting drops what is held: once the token is pasted somewhere, the pipette is not wanted any more. A paste inside
+     this window clears at once. A Cmd+V in another app is invisible to the page, so coming BACK to the window after
+     it lost focus clears too (2026-11-27): a que carried out of the window was pasted there. Leaving alone keeps it,
+     so the ghost stays visible while away. Focus moving into an own iframe also fires window blur, hence the
+     hasFocus() check on the next tick — only a real app/window switch counts as away. */
   document.addEventListener('paste', () => clear(), true);
+  let away = false;
+  window.addEventListener('blur', () => setTimeout(() => { away = !document.hasFocus(); }));
+  window.addEventListener('focus', () => { if (away) { away = false; clear(); } });
 
   // a mobile switch (window narrowed below the breakpoint) drops whatever is held
   mq.addEventListener?.('change', () => { if (mq.matches) clear(); });
