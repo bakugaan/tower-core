@@ -864,7 +864,10 @@ function renderSide() {
   const header = M.app?.layout === 'header';
   // nav = entity keys; in an app's nav list a module page id (zw.pages, e.g. '#queue') is a page link
   const main = (M.app?.nav || []).filter(k => ENT(k) || zw.pages[k]);
-  const rest = M.entities.map(e => e.key).filter(k => !main.includes(k));
+  // header bar = front doors only (ADR 0025 §3): an entity outside AppSpec.nav is a module's sub-surface, reached
+  // through its module's bar button — never a header sibling. The sidebar layout still lists the rest below the main
+  // entries (there they are the only way in).
+  const rest = header ? [] : M.entities.map(e => e.key).filter(k => !main.includes(k));
   const close = () => $('#side').classList.remove('open');
   const nav = k => {
     const pg = !ENT(k) && zw.pages[k];
