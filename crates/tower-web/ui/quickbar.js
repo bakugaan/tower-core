@@ -163,7 +163,9 @@
     }
     if (s.kind === 'link') {
       const pg = linkPage(s.id); if (!pg) return null;
-      return { icon: s.icon || zw.pages[pg].icon || '↗', title: s.label || s.id, go: () => { if (location.hash === s.id) zw.pages[pg].show(); else location.hash = s.id; } };
+      return { icon: s.icon || zw.pages[pg].icon || '↗', title: s.label || s.id, // push the address, then show() — the page reads its state from the hash (a plain hash write is skipped by the
+      // kernel listener when the click handler already cleared S.start and the page id did not change)
+      go: () => { if (location.hash !== s.id) history.pushState(null, '', s.id); zw.pages[pg].show(); } };
     }
     return null;
   }
