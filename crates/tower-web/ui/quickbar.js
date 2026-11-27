@@ -145,6 +145,7 @@
   function resolve(s) {
     if (s.kind === 'view' || s.kind === 'record') { const r = slotTarget(s); return r && { icon: r.icon, title: r.title, go: r.go }; }
     if (s.kind === 'module') {
+      if (s.id === HOME_ID) return { icon: '⌂', title: s.label || t('start'), go: () => goHome() };   // app name / Start nav (app.js qHome)
       const e = ENT(s.id); if (e) return { icon: e.icon, title: e.label, go: () => { S.review = false; selectEntity(s.id); } };
       const pg = zw.pages[s.id]; return pg ? { icon: pg.icon || '▤', title: pg.title, go: () => pg.show() } : null;
     }
