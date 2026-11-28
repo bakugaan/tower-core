@@ -1146,3 +1146,47 @@ pub fn ensure_default_views(db: &Db, defaults: Vec<DefaultView>) -> anyhow::Resu
         Ok(())
     })
 }
+
+#[cfg(test)]
+mod pipette_exposure {
+    //! ADR 0011 (amendment 2026-11-28): **everything the interface names, the pipette grabs.** The kernel renders
+    //! three kinds of name outside a row — a grouped view's group label, a board lane, a Select field's filter option
+    //! list — and each must carry a row-less `value` payload, so Q copies `@<app>/<db>.<field>:"<value>"`.
+    //! The kernel UI is one shipped string per file (no JS test runner here), so the rule is pinned on the bundle
+    //! itself: one helper (`qOpt`) that omits `id`, and every one of the three surfaces calling it.
+    use crate::{APP_JS, QUICKBAR_JS};
+
+    #[test]
+    fn option_helper_emits_a_value_without_a_row() {
+        assert!(
+            APP_JS.contains("qPay({ k: 'value', e: ek, f: f.key, v: name })"),
+            "qOpt is the one place the option payload is built, and it omits `id`"
+        );
+        // option kinds only — a date bucket or relation id is not a named option
+        assert!(APP_JS.contains("const Q_OPTK = new Set(['select', 'status', 'multi'])"), "Q_OPTK is the kind gate");
+        assert!(
+            APP_JS.contains("OPTS(ek, f.key).some(o => o.name === name)"),
+            "isOptName checks the name against the field's real options"
+        );
+    }
+
+    #[test]
+    fn every_named_surface_stamps() {
+        // groupLabel feeds the table group row, the gallery/list `ghead` and the board's lane head bar
+        let stamp = APP_JS.matches("qOpt(V.entity, f, key)").count();
+        assert!(stamp >= 2, "groupLabel stamps both its chip header and its plain-text header ({stamp})");
+        assert!(APP_JS.contains("'data-q': name ? qOpt(ek, f, name) : null"), "the board lane column header stamps");
+        assert!(APP_JS.contains("'data-q': qOpt(ek, f, o.name)"), "the filter popover's option rows stamp");
+    }
+
+    #[test]
+    fn the_id_less_token_prints_and_drops() {
+        // quickbar.js: a value token reads `@app/db.field:\"value\"` when the payload has no id, and a drop onto a
+        // cell of the same field writes the literal — the source row was never part of either.
+        assert!(
+            QUICKBAR_JS.contains("${p.id != null ? ':' + p.id : ''}"),
+            "token() prints the id-less value form"
+        );
+        assert!(QUICKBAR_JS.contains("case 'value': return String(p.v)"), "a value token's label is its literal");
+    }
+}
