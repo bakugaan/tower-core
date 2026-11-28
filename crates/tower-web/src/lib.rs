@@ -1165,6 +1165,10 @@ mod pipette_exposure {
         // option kinds only — a date bucket or relation id is not a named option
         assert!(APP_JS.contains("const Q_OPTK = new Set(['select', 'status', 'multi'])"), "Q_OPTK is the kind gate");
         assert!(
+            APP_JS.contains("Q_OPTK.has(f.kind) && isOptName(ek, f, name)"),
+            "qOpt applies BOTH halves of the rule (kind AND a real option name) — no call site can forget one"
+        );
+        assert!(
             APP_JS.contains("OPTS(ek, f.key).some(o => o.name === name)"),
             "isOptName checks the name against the field's real options"
         );
