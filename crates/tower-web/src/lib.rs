@@ -1193,4 +1193,15 @@ mod pipette_exposure {
         );
         assert!(QUICKBAR_JS.contains("case 'value': return String(p.v)"), "a value token's label is its literal");
     }
+
+    #[test]
+    fn the_hold_guard_is_public_api() {
+        // quickbar-contract: a module that re-renders on a timer must be able to ask whether the pipette is holding
+        // (a repaint would wipe the stamps off the elements under the cursor). `zw.q.held` is that API — queue.js
+        // calls it. Renaming it silently breaks the Queue page's pipette safety.
+        assert!(
+            QUICKBAR_JS.contains("held: () => S.q"),
+            "quickbar.js exports zw.q.held()"
+        );
+    }
 }
