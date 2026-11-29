@@ -11,7 +11,7 @@
 #qghost .q-thumb { width: 64px; height: 64px; object-fit: cover; border-radius: var(--radius);
   border: 1px solid var(--line-strong); background: var(--surface); }
 #qghost .q-chip { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font: var(--fs-sm) var(--font); padding: 3px 8px; border-radius: 999px;
+  font: var(--fs-sm) var(--font); padding: 3px 8px; border-radius: var(--radius);
   background: var(--surface); border: 1px solid var(--line-strong); }
 #qghost .q-chip.mono { font-family: var(--font-mono); }
 #qghost .q-val { border-color: var(--accent); }
