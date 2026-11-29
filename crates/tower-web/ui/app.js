@@ -52,8 +52,9 @@ let S = {
 };
 const ENT = k => M.entities.find(e => e.key === k);
 /* Window kind (ADR 0029): S.win = null in the base window (the app chrome is always there); in a utility window
-   (opened via openIn(…,'window')) S.win = { kind: 'page' | 'record' | 'wiki', shown, key }. 'record' / 'wiki' are
-   detail windows (the detail / wiki IS the window); 'page' shows #top/#bar/#view of one page or entity, no nav. */
+   (opened via openIn(…,'window')) S.win = { kind: 'page' | 'record' | 'wiki' | 'form', shown, key }. 'record' / 'wiki'
+   are detail windows (the detail / wiki IS the window); 'page' shows #top/#bar/#view of one page or entity, no nav;
+   'form' (ADR 0033) shows only one module form (zw.form) and never navigates. */
 const detailWin = () => !!S.win && S.win.kind !== 'page';
 
 /* ── modules (ADR 0006) ─────────────────────────────────────────────────
@@ -424,12 +425,17 @@ function openIn(href, target = 'here', title = '', opt = {}) {
   const addr = href.startsWith('#');
   if (addr && target === 'tab') { wtAdd(href, title, !!opt.activate); return; }
   if (addr && target === 'here') { location.hash = href.slice(1); return; }
-  if (addr) { const u = new URL(location.href); u.hash = href.slice(1) + '&wt=new'; window.open(u.href, '_blank'); }
-  else window.open(abs.href, '_blank');
+  // desktop: the window's default size travels as window.open features (ADR 0033 §5); the shell centres it. A browser
+  // gets no features — they would turn a tab into a popup window.
+  const [fw, fh] = opt.size || WIN_SIZE, feat = TAURI ? `width=${fw},height=${fh}` : '';
+  if (addr) { const u = new URL(location.href); u.hash = href.slice(1) + '&wt=new'; window.open(u.href, '_blank', feat); }
+  else window.open(abs.href, '_blank', feat);
 }
+const WIN_SIZE = [780, 560];   // record / page / wiki window default (ADR 0033 §5: ×0.65 of the old 1200×860)
 /** The page/entity a utility window is bound to: '<page id>' / 'e=<entity>' / 'doc=<id>' (a record address stays). */
 function winKey(h) {
   const q = new URLSearchParams((h || '').replace(/^#/, '')), pg = pageOf(h);
+  if (q.get('form')) return `form=${q.get('form')}`;
   if (pg) return pg;
   if (q.get('doc')) return `doc=${q.get('doc')}`;
   return `e=${q.get('e') || q.get('re') || ''}`;
@@ -437,6 +443,7 @@ function winKey(h) {
 /** Would `href` (opened 'here') leave this utility window's page? Detail windows: anything but a record; a page
  *  window: another page or entity — records and view changes of the same entity stay. */
 function leavesWin(href) {
+  if (S.win.kind === 'form') return true;   // a form window never navigates (ADR 0033 §2)
   const rec = /(^#|&)row=\d/.test(href);
   if (S.win.kind !== 'page') return !rec;
   if (!href.startsWith('#') || rec) return false;
@@ -790,14 +797,15 @@ async function boot() {
      page window (#top/#bar/#view of that page, no nav/work tabs/quickbar). wtInit strips the flag, so the kind is
      kept in sessionStorage (per window) and a reload stays the same kind. No flag + nothing stored = base window. */
   const fresh = /&wt=new$/.test(bootHash);
-  let kind = fresh ? (/(^#|&)row=\d+/.test(bootHash) ? 'record' : /(^#|&)wiki=/.test(bootHash) ? 'wiki' : 'page') : null;
-  if (!fresh) { try { kind = sessionStorage.getItem('zw-win'); } catch { kind = null; } if (!['page', 'record', 'wiki'].includes(kind)) kind = null; }
+  let kind = fresh ? (/(^#|&)form=/.test(bootHash) ? 'form' : /(^#|&)row=\d+/.test(bootHash) ? 'record' : /(^#|&)wiki=/.test(bootHash) ? 'wiki' : 'page') : null;
+  if (!fresh) { try { kind = sessionStorage.getItem('zw-win'); } catch { kind = null; } if (!['page', 'record', 'wiki', 'form'].includes(kind)) kind = null; }
   try { if (kind) sessionStorage.setItem('zw-win', kind); else sessionStorage.removeItem('zw-win'); } catch { /* private mode */ }
   if (kind) {
     S.win = { kind, shown: kind === 'wiki' || (!fresh && !!history.state?.zwd), key: '' };
     document.body.classList.add('util-window');
     if (kind === 'record') document.body.classList.add('record-window');
     if (kind === 'wiki') document.body.classList.add('record-window', 'wiki-window');
+    if (kind === 'form') document.body.classList.add('form-window');
   }
   wtInit();
   if (S.win) S.win.key = winKey(location.hash);
@@ -807,7 +815,8 @@ async function boot() {
   const v = new URLSearchParams(location.hash.slice(1));
   if (v.get('e') && ENT(v.get('e'))) S.entity = v.get('e');
   const pg = pageOf(location.hash);
-  if (detailWin()) { /* no page under the record: no table load, no sidebar */ }
+  if (S.win?.kind === 'form') formWindow(v);   // ADR 0033: only the form
+  else if (detailWin()) { /* no page under the record: no table load, no sidebar */ }
   else if (pg === 'history') showHistory();
   else if (zw.pages[pg]) zw.pages[pg].show();
   else if (v.get('doc')) showDoc();
@@ -824,7 +833,7 @@ async function boot() {
   addEventListener('hashchange', () => {
     // page window (ADR 0029 §3): a hash change to another page/entity is not applied here — it opens its own window
     // and this window keeps its address (openIn already routes clicks; this catches direct location.hash writes)
-    if (S.win?.kind === 'page' && location.hash && leavesWin(location.hash)) {
+    if ((S.win?.kind === 'page' || S.win?.kind === 'form') && location.hash && leavesWin(location.hash)) {
       const to = location.hash; history.replaceState(history.state, '', winAt || `#${S.win.key}`); openIn(to, 'window'); return;
     }
     winAt = location.hash;
@@ -1928,6 +1937,72 @@ function pop(anchor, build, sticky = false, at = null) {
   openPop = p; p._anchor = anchor; // a click on its own button toggles via the button, not this outside-click
   return p;
 }
+
+/* ── forms (ADR 0033) ────────────────────────────────────────────────────
+   A module declares a form: zw.forms['<module>.<id>'] = { title: string | (params) => string, size: [w, h],
+   build(host, params, done) }. params are strings (ids travel in the address — the form fetches its own rows);
+   done(result) closes it, result = { batch, label, …form data } (or nothing). zw.form(id, params, onDone) opens one:
+   onDone(result) runs in the window that asked (a job started from the result is watched there, not in the closing
+   form window); desktop → a
+   utility window of kind 'form' (#form=<id>&…, centred by the shell); browser → a centred modal running the same
+   build(). Menus anchored to a button stay pop(). The result reaches the window that asked: it gets the undo toast
+   (pushUndo) and every window repaints its table / open record (BroadcastChannel 'zw-form', same origin). */
+zw.forms ||= {};
+const FORM_SIZE = [460, 420];
+const WIN_ID = Math.random().toString(36).slice(2, 10);   // this window, so a form window's result finds its opener
+const formBus = window.BroadcastChannel ? new BroadcastChannel('zw-form') : null;
+const formTitle = (spec, params) => (typeof spec.title === 'function' ? spec.title(params) : spec.title) || '';
+function formRefresh() { if (!detailWin()) load(true); if (S.detail) openDetail(S.detail.entity, S.detail.id, true); }
+const FORM_CB = new Map();   // request id → onDone of a form this window opened
+let formSeq = 0;
+function formResult(r, req) {
+  const cb = req != null && FORM_CB.get(req); if (req != null) FORM_CB.delete(req);
+  if (r?.batch) pushUndo(r.batch, r.label || '');
+  if (r?.batch) formRefresh();
+  if (cb) cb(r);
+}
+formBus?.addEventListener('message', ev => {
+  const m = ev.data; if (m?.kind !== 'form-done' || S.win?.kind === 'form') return;
+  if (m.opener === WIN_ID) formResult(m.result, m.req); else if (m.result?.batch) formRefresh();   // others: repaint only
+});
+zw.form = (id, params = {}, onDone = null) => {
+  const spec = zw.forms[id]; if (!spec) { toast(t('form.unknown', { id }), 'err'); return; }
+  closePop();
+  const q = new URLSearchParams({ form: id });
+  for (const [k, v] of Object.entries(params)) if (v != null && v !== '') q.set(k, Array.isArray(v) ? v.join(',') : String(v));
+  const req = String(++formSeq); FORM_CB.set(req, onDone || null);
+  if (TAURI) { q.set('opener', `${WIN_ID}.${req}`); openIn('#' + q, 'window', formTitle(spec, params), { size: spec.size || FORM_SIZE }); return; }
+  q.delete('form'); formModal(spec, Object.fromEntries(q), req);   // the same string params as the window path
+};
+/** Browser path: a centred modal over the window (ADR 0029 §4). Esc / Cancel close it; the backdrop does not
+ *  (typed input must not vanish on a stray click). */
+function formModal(spec, params, req) {
+  const prev = document.activeElement;
+  let shut = false;
+  const host = h('div', { class: 'zw-form', role: 'dialog', 'aria-modal': 'true' });
+  const bg = h('div', { class: 'ask-bg form-bg' }, host);
+  const done = r => { if (shut) return; shut = true; document.removeEventListener('keydown', k, true); bg.remove(); prev?.focus?.(); if (r) formResult(r, req); else FORM_CB.delete(req); };
+  const k = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); done(); } };
+  const [w, hh] = spec.size || FORM_SIZE;
+  host.style.width = `min(${w}px, 94vw)`; host.style.minHeight = `min(${Math.round(hh * 0.6)}px, 60vh)`;
+  document.addEventListener('keydown', k, true);
+  document.body.append(bg);
+  spec.build(host, params, done);
+}
+/** Desktop path, at boot of a 'form' window: only the form fills the window. done() hands the result to the
+ *  opener (bus) and closes this window — once (a second close_window would close the now-focused opener). */
+function formWindow(q) {
+  const id = q.get('form'), spec = zw.forms[id], [opener, req] = (q.get('opener') || '').split('.');
+  const params = Object.fromEntries([...q].filter(([k]) => k !== 'form' && k !== 'opener'));
+  const host = h('div', { class: 'zw-form' });
+  document.body.append(host);
+  if (!spec) { host.append(h('div', { class: 'muted' }, t('form.unknown', { id }))); return; }
+  document.title = formTitle(spec, params);
+  let shut = false;
+  S.win.close = r => { if (shut) return; shut = true; if (r) formBus?.postMessage({ kind: 'form-done', opener, req, result: r }); closeRecWin(); };
+  host.addEventListener('keydown', e => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); S.win.close(); } });
+  spec.build(host, params, S.win.close);
+}
 const CMPS = {
   text: [['contains', t('op.contains')], ['not_contains', t('op.not_contains')], ['eq', t('op.is')], ['starts', t('op.starts_with')], ['empty', t('op.is_empty')], ['not_empty', t('op.is_not_empty')]],
   num: [['eq', '='], ['neq', '≠'], ['gt', '>'], ['gte', '≥'], ['lt', '<'], ['lte', '≤'], ['empty', t('op.is_empty')], ['not_empty', t('op.is_not_empty')]],
@@ -2987,17 +3062,17 @@ function appKeys() {
   zw.keys.register({ id: 'nav.forward_mac_pos', combo: 'mod+BracketRight', when: () => TAURI && MAC, run: () => history.forward() });
   zw.keys.register({ id: 'app.find', combo: 'mod+f', when: () => TAURI && window.CSS?.highlights, run: () => openFind() });
   zw.keys.register({ id: 'dialog.submit', combo: 'mod+Enter', when: e => !e.defaultPrevented, run: e => {   // frontmost dialog: inline editor › popover › Image Lab
-    const scope = openEditor || openPop || document.querySelector('#view [data-submit-scope]');
+    const scope = openEditor || openPop || document.querySelector('.zw-form') || document.querySelector('#view [data-submit-scope]');   // .zw-form: form window / modal (ADR 0033)
     const b = scope && (scope.querySelector('[data-submit]') || scope.querySelector('.btn.primary'));
     if (b && !b.disabled) { e.preventDefault(); b.click(); }
   } });
-  zw.keys.register({ id: 'tabs.close_rec', combo: 'mod+w', when: () => !!TAURI && !!S.win, run: () => closeRecWin() });   // every utility window kind
+  zw.keys.register({ id: 'tabs.close_rec', combo: 'mod+w', when: () => !!TAURI && !!S.win, run: () => S.win.close ? S.win.close() : closeRecWin() });   // every utility window kind
   zw.keys.register({ id: 'tabs.new', combo: 'mod+t', label: 'tabs.new', when: tabbed, run: e => { e.preventDefault(); wtNew(); } });
   zw.keys.register({ id: 'tabs.close', combo: 'mod+w', label: 'tabs.close', when: tabbed, run: () => { if (WT.tabs.length < 2) closeRecWin(); else wtClose(WT.active); } });   // last tab → close the window
   zw.keys.register({ id: 'tabs.step', combo: 'mod+Tab', when: tabbed, run: e => { e.preventDefault(); wtStep(e.shiftKey ? -1 : 1); } });
   for (let d = 1; d <= 9; d++) zw.keys.register({ id: `tabs.jump${d}`, combo: `mod+${d}`, when: tabbed, run: e => { e.preventDefault(); wtJump(d); } });
   zw.keys.register({ id: 'edit.undo', combo: 'mod+z', when: notTyping, run: e => { e.preventDefault(); doUndo(); } });
-  zw.keys.register({ id: 'app.escape', combo: 'Escape', when: notTyping, run: () => { if (openEditor) closeEditor(); else if (openPop) closePop(); else if ($('#qs').classList.contains('open')) closeQS(); else if (S.detail) leaveDetail(); else if (S.sel.size) { S.sel.clear(); render(); renderSel(); } else if (S.win?.kind === 'page' && !(S.review && zw.pages[S.page]?.ownsEsc)) closeRecWin(); } });   // page window: Esc closes it unless the page owns Esc (zw.pages[id].ownsEsc)
+  zw.keys.register({ id: 'app.escape', combo: 'Escape', when: notTyping, run: () => { if (openEditor) closeEditor(); else if (openPop) closePop(); else if ($('#qs').classList.contains('open')) closeQS(); else if (S.detail) leaveDetail(); else if (S.sel.size) { S.sel.clear(); render(); renderSel(); } else if (S.win?.kind === 'form') S.win.close?.(); else if (S.win?.kind === 'page' && !(S.review && zw.pages[S.page]?.ownsEsc)) closeRecWin(); } });   // page window: Esc closes it unless the page owns Esc (zw.pages[id].ownsEsc)
   const free = e => notTyping(e) && !detailWin() && !S.review;   // record/wiki window + review pages: n, / belong to the page
   zw.keys.register({ id: 'row.new', combo: 'n', when: free, run: e => { e.preventDefault(); newRow(); } });
   zw.keys.register({ id: 'search.focus', combo: '/', when: free, run: e => { e.preventDefault(); $('#bar input.inp')?.focus(); } });
