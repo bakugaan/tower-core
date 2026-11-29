@@ -518,8 +518,9 @@ body.has-wt #detail:not([data-mode="center"]) { top: var(--wt-h, 0px); }
   .gal { --card-w: 150px; } .gal.small { --card-w: 130px; } .gal.large { --card-w: 220px; }
   .col { flex-basis: 82vw; }
   .imgs img { height: 120px; }
-  .inp { font-size: 16px; /* stays px: iOS zooms into inputs under 16px */ }
 }
+/* touch only: a narrow desktop window (form/record window under 820 px) keeps the normal input size */
+@media (max-width: 820px) and (pointer: coarse) { .inp { font-size: 16px; /* stays px: iOS zooms into inputs under 16px */ } }
 #zfind { position: fixed; top: 10px; right: 14px; z-index: 1300; display: none; gap: 6px; align-items: center; padding: 6px 8px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: 0 6px 24px rgba(0,0,0,.4); }
 #zfind.open { display: flex; }
 #zfind input { width: 220px; padding: 5px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--well); color: var(--ink); outline: none; }
