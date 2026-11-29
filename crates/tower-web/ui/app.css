@@ -142,6 +142,9 @@ body.xray #side .brand, body.xray #side .brand .ver { color: #39ff14; }   /* Alt
 .tint.r, .tint.r .c.frozen, .list .li.tint, .card.tint, .col.tint { background: color-mix(in srgb, var(--tint) 55%, transparent); }
 .tbl .r.tint .c.frozen { background: color-mix(in srgb, var(--tint) 55%, var(--bg)); }
 .tbl .r.tint:hover, .list .li.tint:hover { filter: brightness(1.15); }
+/* muted row (a checked `mute` field, e.g. a paused search): greyed out in every overview, full again on hover */
+.tbl .r.muted .c:not(.ck), .card.muted, .list .li.muted { opacity: .42; filter: grayscale(1); transition: opacity .15s var(--ease), filter .15s var(--ease); }
+.tbl .r.muted:hover .c:not(.ck), .card.muted:hover, .list .li.muted:hover { opacity: .8; }
 .o-default.tint { --tint: var(--o-default); } .o-gray.tint { --tint: var(--o-gray); } .o-brown.tint { --tint: var(--o-brown); } .o-orange.tint { --tint: var(--o-orange); } .o-yellow.tint { --tint: var(--o-yellow); }
 .o-green.tint { --tint: var(--o-green); } .o-blue.tint { --tint: var(--o-blue); } .o-purple.tint { --tint: var(--o-purple); } .o-pink.tint { --tint: var(--o-pink); } .o-red.tint { --tint: var(--o-red); }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; background: var(--faint); flex: none; }

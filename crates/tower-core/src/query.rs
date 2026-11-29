@@ -420,7 +420,7 @@ impl<'a> Query<'a> {
             sel.push(f.expr.clone());
         }
         let mut order_by = Vec::new();
-        // fixed extra columns after the fields: _gkey, _skey, _color, _content (always present
+        // fixed extra columns after the fields: _gkey, _skey, _color, _content, _muted (always present
         // so `run` can read them by position; NULL when unused)
         for g in [&self.cfg.group, &self.cfg.sub_group] {
             if let Some(g) = g {
@@ -451,6 +451,8 @@ impl<'a> Query<'a> {
         }
         sel.push(if whens.is_empty() { "NULL".into() } else { format!("CASE {} END", whens.join(" ")) });
         sel.push(if self.cfg.preview.as_deref() == Some("content") { "substr(t.note_md, 1, 600)".into() } else { "NULL".into() });
+        let mutes: Vec<String> = e.fields.iter().filter(|f| f.mutes).map(|f| format!("COALESCE({}, 0) != 0", f.expr)).collect();
+        sel.push(if mutes.is_empty() { "0".into() } else { format!("({})", mutes.join(" OR ")) });
         sel_p.extend(p);
         let p = sel_p;
         for s in &self.cfg.sorts {
@@ -512,6 +514,9 @@ pub struct RowOut {
     /// page content snippet (preview = "content")
     #[serde(skip_serializing_if = "Option::is_none")]
     pub x: Option<String>,
+    /// greyed out: a `mute` field of the entity is checked
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub m: bool,
 }
 
 #[derive(Serialize)]
@@ -588,7 +593,8 @@ pub fn run(c: &Connection, q: &Query, trash: bool) -> Result<Result_> {
         let s = if sub { Some(sql_to_json(None, r.get::<_, SqlValue>(4 + nf)?)) } else { None };
         let col = r.get::<_, Option<String>>(5 + nf)?;
         let x = r.get::<_, Option<String>>(6 + nf)?;
-        rows.push(RowOut { id: r.get(0)?, v: r.get(1)?, t: r.get::<_, Option<String>>(2)?.unwrap_or_default(), c: cells, g, s, col, x });
+        let m = r.get::<_, i64>(7 + nf)? != 0;
+        rows.push(RowOut { id: r.get(0)?, v: r.get(1)?, t: r.get::<_, Option<String>>(2)?.unwrap_or_default(), c: cells, g, s, col, x, m });
     }
     // aggregations
     let agg_list: Vec<(usize, &Field, String)> = q
@@ -794,5 +800,25 @@ mod tests {
         c.execute("UPDATE things SET deleted_at = 'x' WHERE id = 1", []).unwrap();
         assert!(get_tip(&c, &e, 1).unwrap().is_none()); // trashed rows answer nothing
         assert!(get_tip(&c, &e, 99).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_checked_mute_field_flags_the_row_in_every_query() {
+        crate::test_support::init();
+        let c = Connection::open_in_memory().unwrap();
+        crate::migrate(&c).unwrap();
+        c.execute_batch("INSERT INTO things (created_at, updated_at, name, price) VALUES ('', '', 'Cheap', 5), ('', '', 'Dear', 50), ('', '', 'None', NULL)").unwrap();
+        let mut e = registry().get("things").unwrap().clone();
+        e.fields.push(crate::schema::mute(crate::schema::formula("pricey", "Pricey", Kind::Checkbox, "t.price > 10")));
+        // the mute field is not among the view's columns: the flag comes regardless
+        let cfg = ViewConfig { columns: vec![serde_json::from_value(json!({"field": "name"})).unwrap()], ..Default::default() };
+        let r = run(&c, &Query::new(&e, &cfg, None).unwrap(), false).unwrap();
+        let mut m: Vec<(String, bool)> = r.rows.iter().map(|r| (r.t.clone(), r.m)).collect();
+        m.sort();
+        assert_eq!(m, vec![("Cheap".into(), false), ("Dear".into(), true), ("None".into(), false)]);
+        assert_eq!(serde_json::to_value(&r.rows.iter().find(|r| r.t == "Cheap").unwrap()).unwrap().get("m"), None); // unmuted: no key
+        // an entity without a mute field never flags
+        let plain = registry().get("things").unwrap();
+        assert!(run(&c, &Query::new(plain, &cfg, None).unwrap(), false).unwrap().rows.iter().all(|r| !r.m));
     }
 }

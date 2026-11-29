@@ -67,6 +67,9 @@ pub struct Field {
     pub group: Option<&'static str>,
     /// Leading icon for the most-used fields (detail list, table header, field pickers); None = label only.
     pub icon: Option<&'static str>,
+    /// Checkbox only: a checked value greys the whole row out in every overview (table, gallery, board,
+    /// list) — e.g. a paused search. Set with [`mute`].
+    pub mutes: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -145,12 +148,19 @@ pub fn col(key: &'static str, label: &'static str, kind: Kind) -> Field {
         options_from: None,
         group: None,
         icon: None,
+        mutes: false,
     }
 }
 
 /// Put a field into a collapsed detail-page section.
 pub fn grouped(group: &'static str, mut f: Field) -> Field {
     f.group = Some(group);
+    f
+}
+
+/// Mark a checkbox field as the row's mute switch: checked rows render greyed out in every overview.
+pub fn mute(mut f: Field) -> Field {
+    f.mutes = true;
     f
 }
 
@@ -183,6 +193,7 @@ pub fn formula(key: &'static str, label: &'static str, kind: Kind, expr: &str) -
         options_from: None,
         group: None,
         icon: None,
+        mutes: false,
     }
 }
 
@@ -220,6 +231,7 @@ pub fn rel_fk(key: &'static str, label: &'static str, col_: &'static str, target
         options_from: None,
         group: None,
         icon: None,
+        mutes: false,
     }
 }
 
@@ -240,6 +252,7 @@ pub fn rel_join(key: &'static str, label: &'static str, target: Target, join: (&
         options_from: None,
         group: None,
         icon: None,
+        mutes: false,
     }
 }
 
@@ -259,6 +272,7 @@ pub fn rel_ro(key: &'static str, label: &'static str, target: Target, ids_sql: &
         options_from: None,
         group: None,
         icon: None,
+        mutes: false,
     }
 }
 
@@ -270,6 +284,9 @@ pub fn init(entities: Vec<Entity>) -> anyhow::Result<()> {
     let mut seen = std::collections::HashSet::new();
     for e in &entities {
         anyhow::ensure!(seen.insert(e.key), "duplicate entity key {}", e.key);
+        for f in e.fields.iter().filter(|f| f.mutes) {
+            anyhow::ensure!(f.kind == Kind::Checkbox, "entity {}: mute field {} is not a checkbox", e.key, f.key);
+        }
         for k in e.tip_fields {
             anyhow::ensure!(e.field(k).is_some(), "entity {}: tip field {k} is not a field of the entity", e.key);
         }
