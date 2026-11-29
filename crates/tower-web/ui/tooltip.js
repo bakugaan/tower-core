@@ -120,6 +120,9 @@
     return null;
   }
   const plain = (f, v) => {   // a value as the record page reads it (app.js formatter when loaded)
+    // checkbox: the tooltip WANTS a reading, so '✓ <label>' like the board group header (app.js);
+    // app.js copyText is not reused — it is the CLIPBOARD formatter and copies nothing for a tick box.
+    if (f && f.kind === 'checkbox') return v ? '✓ ' + f.label : '';
     const z = window.zw || {};
     if (typeof z.plainValue === 'function') { try { return z.plainValue(f, v); } catch { /* fall through */ } }
     return Array.isArray(v) ? v.map(x => (x && typeof x === 'object' ? x.t ?? '' : x)).join(', ') : String(v);
