@@ -244,6 +244,17 @@ const qVal = (ek, f, v, id) => (Q_VALK.has(f.kind) && v != null && v !== '' ? qP
 /** The payload of one property value wherever it is shown (table cell, card line, list value, detail row, linked row):
  *  auto_id → a plain `token` ("AD-123"), else qVal. The one place this rule lives. */
 const qCell = (ek, f, v, id) => (f.kind === 'auto_id' ? (v != null && v !== '' ? qPay({ k: 'token', t: `${f.prefix || ''}${v}` }) : null) : qVal(ek, f, v, id));
+/** OPTION labels the kernel renders that belong to NO row — the filter popover's option list, a board column header,
+ *  a grouped table/lane header: a `value` payload with `id` OMITTED, so the token reads
+ *  `@<app>/<entity>.<field>:"<value>"` = "filter this field by this value" (agent: `find {database, filter: {field, cmp: eq, value}}`).
+ *  quickbar.js `token()` already prints the id-less form (`p.id != null`), and a drop of such an option onto an editable
+ *  cell of the same Kind copies it in (dropFor reads only `e`/`f`, never a source row). The one place this rule lives.
+ *  Q_OPTK = kinds whose values are named options (`multi` included: one option, not the set). qOpt applies BOTH
+ *  halves of the rule itself — kind AND a name from the field's own option list — so no call site can forget one. */
+const Q_OPTK = new Set(['select', 'status', 'multi']);
+const qOpt = (ek, f, name) => (f && Q_OPTK.has(f.kind) && isOptName(ek, f, name) ? qPay({ k: 'value', e: ek, f: f.key, v: name }) : null);
+/** Guard for header keys: a real option name of the field — never a date bucket, a relation id, `null` or free text. */
+const isOptName = (ek, f, name) => !!f && typeof name === 'string' && OPTS(ek, f.key).some(o => o.name === name);
 /** `create` payload (ADR 0021): the toolbar "+ New" button; a quickbar slot of it creates a row of `ek` from any page. */
 const newLabel = ek => `+ ${NEW_LABEL[ek] || ENT(ek)?.singular || t('new')}`;
 const qCreate = ek => qPay({ k: 'create', e: ek, t: newLabel(ek), ...(ENT(ek)?.icon ? { i: ENT(ek).icon } : {}) });
@@ -1340,7 +1351,9 @@ function groupLabel(key, sub = false, V = S) {
   }
   if (f.kind === 'relation') { const row = V.data.rows.find(r => (sub ? r.s : r.g) === key); const rv = row && valOf(row, f.key, V); return rv?.[0]?.t || '#' + key; }
   if (f.kind === 'checkbox') return key ? '✓ ' + f.label : '✗ ' + f.label;
-  if (['select', 'status'].includes(f.kind)) return chip(V.entity, f.key, key);
+  // option-backed header = grabbable option (no row id) — see qOpt; date buckets/relation ids above stay ungrabbable
+  if (['select', 'status'].includes(f.kind)) { const c = chip(V.entity, f.key, key); const q = qOpt(V.entity, f, key); if (q) c.setAttribute('data-q', q); return c; }
+  if (isOptName(V.entity, f, key)) return h('span', { 'data-q': qOpt(V.entity, f, key) }, String(key));
   return String(key);
 }
 
@@ -1624,7 +1637,7 @@ function renderBoard(host, V = S) {
       const list = h('div', { class: 'cards' });
       rows.slice(0, 200).forEach(r => list.append(cardEl(ek, r, cols, { drag: f.editable && !V.ro }, V)));
       if (rows.length > 200) list.append(h('div', { class: 'muted' }, t('more.n', { n: rows.length - 200 })));
-      const ch = h('div', { class: 'ch', draggable: V.ro ? null : 'true', title: V.ro ? null : t('board.drag_hint') }, h('span', { class: 'nm' }, name ? chip(ek, by, name) : h('span', { class: 'muted' }, t('group.none', { name: f.label }))), h('span', { class: 'n' }, rows.length));
+      const ch = h('div', { class: 'ch', draggable: V.ro ? null : 'true', title: V.ro ? null : t('board.drag_hint') }, h('span', { class: 'nm', 'data-q': name ? qOpt(ek, f, name) : null }, name ? chip(ek, by, name) : h('span', { class: 'muted' }, t('group.none', { name: f.label }))), h('span', { class: 'n' }, rows.length));
       const col = h('div', { class: `col ${V.cfg.color_groups && name ? 'o-' + colorOf(name) + ' tint' : ''}`, 'data-v': name ?? '' }, ch, list);
       // drag a column header onto another column to move it there (saved in the view, like the table's column drag)
       const me = gkey(name);
@@ -1994,7 +2007,7 @@ function valueInput(ek, f, it) {
       list.forEach((o, i) => {
         const row = h('div', { class: 'colrow fval' },
           canMove ? h('span', { class: 'grip muted', title: t('opt.drag_sort') }, '⋮⋮') : null,
-          h('label', { class: 'grow fval-l' }, h('input', { type: 'checkbox', class: 'check', checked: cur.has(o.name), onchange: e => { e.target.checked ? cur.add(o.name) : cur.delete(o.name); set([...cur]); } }), it.cmp === 'group_is' ? o.name : chip(ek, f.key, o.name)),
+          h('label', { class: 'grow fval-l', 'data-q': qOpt(ek, f, o.name) }, h('input', { type: 'checkbox', class: 'check', checked: cur.has(o.name), onchange: e => { e.target.checked ? cur.add(o.name) : cur.delete(o.name); set([...cur]); } }), it.cmp === 'group_is' ? o.name : chip(ek, f.key, o.name)),
           canMove ? h('button', { class: 'btn sm', title: t('move.up'), disabled: i === 0, onclick: () => move(i, i - 1) }, '↑') : null,
           canMove ? h('button', { class: 'btn sm', title: t('move.down'), disabled: i === list.length - 1, onclick: () => move(i, i + 1) }, '↓') : null);
         if (canMove) {
