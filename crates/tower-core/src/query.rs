@@ -74,6 +74,9 @@ pub struct ViewConfig {
     /// conditional colour: first rule whose condition matches colours the row/card
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub colors: Vec<ColorRule>,
+    /// grey out: rows matching this condition render muted (dimmed, greyscale) in every layout
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub muted: Option<FilterNode>,
 }
 
 fn yes() -> bool {
@@ -346,6 +349,14 @@ fn node_sql(e: &Entity, n: &FilterNode, p: &mut Vec<SqlValue>, depth: usize) -> 
     }
 }
 
+/// True when the filter tree holds at least one condition (an empty group would match every row).
+fn has_cond(n: &FilterNode) -> bool {
+    match n {
+        FilterNode::Cond { .. } => true,
+        FilterNode::Group { items, .. } => items.iter().any(has_cond),
+    }
+}
+
 fn sort_key(e: &Entity, f: &Field) -> String {
     match f.kind {
         Kind::Select | Kind::Status => opt_pos(e.key, f),
@@ -451,8 +462,16 @@ impl<'a> Query<'a> {
         }
         sel.push(if whens.is_empty() { "NULL".into() } else { format!("CASE {} END", whens.join(" ")) });
         sel.push(if self.cfg.preview.as_deref() == Some("content") { "substr(t.note_md, 1, 600)".into() } else { "NULL".into() });
-        let mutes: Vec<String> = e.fields.iter().filter(|f| f.mutes).map(|f| format!("COALESCE({}, 0) != 0", f.expr)).collect();
-        sel.push(if mutes.is_empty() { "0".into() } else { format!("({})", mutes.join(" OR ")) });
+        // grey-out condition: rows matching it render muted. Empty or incomplete (still being edited) = none.
+        let mut muted = "0".to_string();
+        if let Some(n) = self.cfg.muted.as_ref().filter(|n| has_cond(n)) {
+            let mut rp = Vec::new();
+            if let Ok(s) = node_sql(e, n, &mut rp, 0) {
+                muted = format!("CASE WHEN {s} THEN 1 ELSE 0 END");
+                sel_p.extend(rp);
+            }
+        }
+        sel.push(muted);
         sel_p.extend(p);
         let p = sel_p;
         for s in &self.cfg.sorts {
@@ -514,7 +533,7 @@ pub struct RowOut {
     /// page content snippet (preview = "content")
     #[serde(skip_serializing_if = "Option::is_none")]
     pub x: Option<String>,
-    /// greyed out: a `mute` field of the entity is checked
+    /// greyed out: the row matches the view's `muted` condition
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub m: bool,
 }
@@ -803,22 +822,29 @@ mod tests {
     }
 
     #[test]
-    fn a_checked_mute_field_flags_the_row_in_every_query() {
+    fn rows_matching_the_grey_out_condition_are_flagged() {
         crate::test_support::init();
         let c = Connection::open_in_memory().unwrap();
         crate::migrate(&c).unwrap();
         c.execute_batch("INSERT INTO things (created_at, updated_at, name, price) VALUES ('', '', 'Cheap', 5), ('', '', 'Dear', 50), ('', '', 'None', NULL)").unwrap();
-        let mut e = registry().get("things").unwrap().clone();
-        e.fields.push(crate::schema::mute(crate::schema::formula("pricey", "Pricey", Kind::Checkbox, "t.price > 10")));
-        // the mute field is not among the view's columns: the flag comes regardless
-        let cfg = ViewConfig { columns: vec![serde_json::from_value(json!({"field": "name"})).unwrap()], ..Default::default() };
-        let r = run(&c, &Query::new(&e, &cfg, None).unwrap(), false).unwrap();
-        let mut m: Vec<(String, bool)> = r.rows.iter().map(|r| (r.t.clone(), r.m)).collect();
-        m.sort();
-        assert_eq!(m, vec![("Cheap".into(), false), ("Dear".into(), true), ("None".into(), false)]);
-        assert_eq!(serde_json::to_value(&r.rows.iter().find(|r| r.t == "Cheap").unwrap()).unwrap().get("m"), None); // unmuted: no key
-        // an entity without a mute field never flags
-        let plain = registry().get("things").unwrap();
-        assert!(run(&c, &Query::new(plain, &cfg, None).unwrap(), false).unwrap().rows.iter().all(|r| !r.m));
+        let e = registry().get("things").unwrap();
+        let flags = |cfg: serde_json::Value| {
+            let cfg: ViewConfig = serde_json::from_value(cfg).unwrap();
+            let r = run(&c, &Query::new(e, &cfg, None).unwrap(), false).unwrap();
+            let mut m: Vec<(String, bool)> = r.rows.iter().map(|r| (r.t.clone(), r.m)).collect();
+            m.sort();
+            m.into_iter().filter(|x| x.1).map(|x| x.0).collect::<Vec<_>>()
+        };
+        // the condition's field is not among the view's columns: the flag comes regardless; works beside a colour rule
+        let cond = json!({"op": "and", "items": [{"field": "price", "cmp": "gt", "value": 10}]});
+        let red = json!([{"color": "red", "filter": {"field": "price", "cmp": "lt", "value": 10}}]);
+        assert_eq!(flags(json!({"columns": [{"field": "name"}], "muted": cond, "colors": red})), vec!["Dear"]);
+        // an empty group or no condition greys nothing; an incomplete one is skipped, not an error
+        assert!(flags(json!({"muted": {"op": "and", "items": []}})).is_empty());
+        assert!(flags(json!({})).is_empty());
+        assert!(flags(json!({"muted": {"field": "nope", "cmp": "eq", "value": 1}})).is_empty());
+        let cfg: ViewConfig = serde_json::from_value(json!({"muted": cond})).unwrap();
+        let r = run(&c, &Query::new(e, &cfg, None).unwrap(), false).unwrap();
+        assert_eq!(serde_json::to_value(r.rows.iter().find(|r| r.t == "Cheap").unwrap()).unwrap().get("m"), None); // unmuted: no key
     }
 }
