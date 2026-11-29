@@ -818,3 +818,14 @@ body.wiki-window #wiki .wk-pin { display: none; }
 .pop.cpop { min-width: 0; }
 .pop.cfont .fsz { gap: 6px; }
 .pop.cfont .fsz .btn.sm { min-width: 34px; padding: 4px 8px; }
+/* Form (ADR 0033): one module form — in a form window it fills the window (no #app at all), in a browser it is a
+   centred modal over the window. The form body scrolls; a .rowf that is the form's last child (the buttons) stays
+   pinned at the bottom. Shared field look: .zw-form .sell-f / .rowf, so modules only add their own extras. */
+.zw-form { background: var(--surface); padding: 14px 16px 12px; display: flex; flex-direction: column; gap: 0; overflow-y: auto; }
+.zw-form > .h { font-size: var(--fs-sm); color: var(--muted); margin: 0 0 10px; text-transform: uppercase; letter-spacing: .05em; }
+.zw-form .rowf { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 5px; }
+.zw-form > .rowf:last-child { position: sticky; bottom: -12px; margin: auto -16px -12px; padding: 10px 16px 12px; background: var(--surface); border-top: 1px solid var(--line); }
+.form-bg .zw-form { border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: 0 16px 60px rgba(0,0,0,.5); max-height: 88vh; }
+body.form-window #app, body.form-window #peekbg, body.form-window #detail, body.form-window #corner, body.form-window #qbar { display: none !important; }
+body.form-window .zw-form { position: fixed; inset: 0; border: none; border-radius: 0; }
+body:has(.form-bg) #toast { z-index: 1300; }   /* a form modal's own errors stay visible above its backdrop */
