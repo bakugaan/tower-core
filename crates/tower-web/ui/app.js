@@ -1426,7 +1426,7 @@ function renderTable(host, V = S) {
         V.collapsed.has(it.gk) ? '▸' : '▾', groupLabel(g.key, it.lvl === 1, V), h('span', { class: 'ga' }, aggs || `${g.count}`));
     }
     const r = it.r;
-    const el = h('div', { class: `r ${V.sel.has(r.id) ? 'sel' : ''} ${S.detail?.entity === ek && S.detail?.id === r.id ? 'act' : ''} ${r.col ? 'o-' + r.col + ' tint' : ''}`, style: `${wrap ? '' : `top:${idx * RH}px;`}width:${totalW}px`, 'data-id': r.id, 'data-q': qRec(ek, r.id, r.t, hasThumb ? valOf(r, 'cover', V) : null) });
+    const el = h('div', { class: `r ${V.sel.has(r.id) ? 'sel' : ''} ${S.detail?.entity === ek && S.detail?.id === r.id ? 'act' : ''} ${r.col ? 'o-' + r.col + ' tint' : ''} ${r.m ? 'greyed' : ''}`, style: `${wrap ? '' : `top:${idx * RH}px;`}width:${totalW}px`, 'data-id': r.id, 'data-q': qRec(ek, r.id, r.t, hasThumb ? valOf(r, 'cover', V) : null) });
     el.append(V.ro ? h('div', { class: 'c ck frozen', style: 'left:0' }) : h('div', { class: 'c ck frozen', style: 'left:0', onclick: ev => { if (ev.target === ev.currentTarget) toggleSel(r.id, ev.shiftKey); } }, h('input', { type: 'checkbox', class: 'check', checked: V.sel.has(r.id), onclick: ev => { ev.stopPropagation(); toggleSel(r.id, ev.shiftKey); } })));
     if (hasThumb) { const tv = valOf(r, 'cover', V); el.append(h('div', { class: 'c th frozen', 'data-f': 'cover', 'data-q': tv ? qPay({ k: 'file', e: ek, id: r.id, name: tv }) : null, style: `left:34px;width:${TH_W}px` }, tv ? h('img', { src: thumb(tv), loading: 'lazy', alt: '', title: t('table.image_view'), onclick: ev => { ev.stopPropagation(); thumbLightbox(ek, r.id, tv); } }) : null)); }
     cols.forEach((f, i) => {
@@ -1500,7 +1500,7 @@ function setW(f, w) {
 /** Card preview: legacy views (no `preview` key) show the cover when the entity has one. */
 function previewMode(ek, V = S) { const p = V.cfg.preview; return ['none', 'cover', 'content'].includes(p) ? p : (V.cfg.cover || FLD(ek, 'cover')) ? 'cover' : 'none'; }
 function cardEl(ek, r, cols, opts = {}, V = S) {
-  const c = h('div', { class: `card ${V.sel.has(r.id) ? 'sel' : ''} ${r.col ? 'o-' + r.col + ' tint' : ''}`, 'data-id': r.id, 'data-href': addrOf(ek, r.id), 'data-title': r.t || '', 'data-q': qRec(ek, r.id, r.t, colIdx('cover', V) >= 0 ? valOf(r, 'cover', V) : null), draggable: opts.drag ? 'true' : null, onclick: ev => { if (ev.target.closest('.ck,.chip.rel')) return; openDetail(ek, r.id); } });
+  const c = h('div', { class: `card ${V.sel.has(r.id) ? 'sel' : ''} ${r.col ? 'o-' + r.col + ' tint' : ''} ${r.m ? 'greyed' : ''}`, 'data-id': r.id, 'data-href': addrOf(ek, r.id), 'data-title': r.t || '', 'data-q': qRec(ek, r.id, r.t, colIdx('cover', V) >= 0 ? valOf(r, 'cover', V) : null), draggable: opts.drag ? 'true' : null, onclick: ev => { if (ev.target.closest('.ck,.chip.rel')) return; openDetail(ek, r.id); } });
   if (!V.ro) c.append(h('input', { type: 'checkbox', class: 'check ck', checked: V.sel.has(r.id), onclick: ev => { ev.stopPropagation(); toggleSel(r.id, ev.shiftKey); } }));
   const pm = previewMode(ek, V); const w = V.cfg.card_size === 'large' ? 640 : 160 * 2;
   if (pm === 'cover') { const cov = valOf(r, V.cfg.cover || 'cover', V); c.append(h('div', { class: `cov ${V.cfg.fit_image !== false ? 'fit' : ''}` }, cov ? h('img', { src: thumb(cov, w), loading: 'lazy', alt: '' }) : ENT(ek).icon)); }
@@ -1588,7 +1588,7 @@ function renderList(host, V = S) {
     for (const r of rows) {
       const cov = valOf(r, 'cover', V);
       const pv = h('div', { class: 'pv' }); cols.forEach(f => { if (f.key === ENT(V.entity).title_field) return; const v = valOf(r, f.key, V); const n = renderVal(V.entity, f, v, true, r.id); if (n != null) pv.append(h('span', { class: `pvi${f.editable && !V.trash && !V.ro ? ' ed' : ''}`, 'data-f': f.key, 'data-q': qCell(V.entity, f, v, r.id) }, ...[n].flat())); });
-      sc.append(h('div', { class: `li ${r.col ? 'o-' + r.col + ' tint' : ''}`, 'data-id': r.id, 'data-href': addrOf(V.entity, r.id), 'data-title': r.t || '', 'data-q': qRec(V.entity, r.id, r.t, cov), onclick: () => openDetail(V.entity, r.id) }, colIdx('cover', V) >= 0 ? (cov ? h('img', { src: thumb(cov), loading: 'lazy', alt: '' }) : h('div', { class: 'ph' })) : null, h('div', { class: 'tt' }, r.t || t('table.no_title')), pv));
+      sc.append(h('div', { class: `li ${r.col ? 'o-' + r.col + ' tint' : ''} ${r.m ? 'greyed' : ''}`, 'data-id': r.id, 'data-href': addrOf(V.entity, r.id), 'data-title': r.t || '', 'data-q': qRec(V.entity, r.id, r.t, cov), onclick: () => openDetail(V.entity, r.id) }, colIdx('cover', V) >= 0 ? (cov ? h('img', { src: thumb(cov), loading: 'lazy', alt: '' }) : h('div', { class: 'ph' })) : null, h('div', { class: 'tt' }, r.t || t('table.no_title')), pv));
     }
   }, rerender, V);
   host.append(sc);

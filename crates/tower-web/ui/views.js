@@ -75,7 +75,7 @@ function vsMain(p) {
   const item = (key, icon, label, val) => h('div', { class: 'vs-item', 'data-page': key, onclick: () => { vsPage = key; drawVS(p); } },
     h('span', { class: 'ic' }, icon), h('span', { class: 'grow' }, label), h('span', { class: 'muted val' }, val ?? ''), h('span', { class: 'muted' }, '›'));
   const act = (cls, icon, label, fn) => h('div', { class: `vs-item ${cls}`, onclick: fn }, h('span', { class: 'ic' }, icon), h('span', { class: 'grow' }, label));
-  const nF = countFilters(cfg.filter), nC = cfg.colors?.length || 0;
+  const nF = countFilters(cfg.filter), nC = cfg.colors?.length || 0, nM = countFilters(cfg.muted);
   p.append(
     item('layout', VICON[S.vtype] || '▦', t('view.layout'), (LAYOUTS.find(l => l[0] === S.vtype) || [0, t('chart.name')])[1]),
     item('props', '☷', t('view.properties'), t('view.props_visible', { n: visibleCols().length })),
@@ -84,6 +84,7 @@ function vsMain(p) {
     item('group', '▤', t('view.group'), groupSummary()),
     item('sub', '▥', t('view.sub_group'), cfg.sub_group ? FLD(S.entity, cfg.sub_group.field)?.label : ''),
     item('color', '◐', t('view.cond_color'), nC ? t(nC > 1 ? 'view.colors_n' : 'view.colors_one', { n: nC }) : ''),
+    item('mute', '◌', t('view.grey_out'), nM ? `${nM}` : ''),
     item('views', '☰', t('view.all_views'), `${viewsOf(S.entity).length}`),
     h('div', { class: 'sep' }),
     act('pin', isPinned(S.viewId) ? '★' : '☆', isPinned(S.viewId) ? t('view.unpin') : t('view.pin'), () => { closePop(); const v = curView(); if (v) togglePin(v); }),
@@ -212,9 +213,28 @@ function vsColor(b) {
     vsApply();
   } }, t('color.add')));
 }
+/** Grey out: rows matching this condition render dimmed + greyscale in every layout (e.g. paused, sold). */
+function vsMute(b) {
+  const cfg = S.cfg;
+  if (cfg.muted && !cfg.muted.items) cfg.muted = { op: 'and', items: [cfg.muted] };
+  b.append(h('div', { class: 'muted small' }, t('mute.hint')));
+  if (!cfg.muted) {
+    b.append(h('button', { class: 'btn sm', 'data-act': 'add-mute', onclick: () => {
+      const f0 = ENT(S.entity).fields.find(f => f.kind === 'checkbox') || ENT(S.entity).fields.find(f => f.kind !== 'image');
+      cfg.muted = { op: 'and', items: [{ field: f0.key, cmp: cmpsFor(f0)[0][0], value: f0.kind === 'checkbox' ? true : null }] };
+      vsApply();
+    } }, t('mute.add')));
+    return;
+  }
+  // removing the last condition removes the rule (an empty group would grey nothing anyway)
+  const apply = () => { if (!countFilters(cfg.muted)) delete cfg.muted; vsApply(); };
+  b.append(h('div', { class: 'vs-rule muted-rule' }, filterEditor(cfg.muted, apply)),
+    h('button', { class: 'btn sm', 'data-act': 'del-mute', onclick: () => { delete cfg.muted; vsApply(); } }, t('mute.remove')));
+}
 const VS_PAGES = {
   layout: [t('view.layout'), vsLayout], props: [t('view.properties'), vsProps], filter: [t('filter.where'), vsFilter], sort: [t('sort'), vsSort],
   group: [t('view.group'), vsGroup], sub: [t('view.sub_group'), vsSub], color: [t('view.cond_color'), vsColor],
+  mute: [t('view.grey_out'), vsMute],
   views: [t('view.all_views'), vsViews],
 };
 
