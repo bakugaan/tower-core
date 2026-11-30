@@ -67,6 +67,9 @@ pub struct Field {
     pub group: Option<&'static str>,
     /// Leading icon for the most-used fields (detail list, table header, field pickers); None = label only.
     pub icon: Option<&'static str>,
+    /// Technical/record-keeping field shown only in the Alt-View (detail list, table column + column picker,
+    /// gallery card line render with `.xr-only`). Still a normal field for queries, filters, writes and MCP.
+    pub xray: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -145,6 +148,7 @@ pub fn col(key: &'static str, label: &'static str, kind: Kind) -> Field {
         options_from: None,
         group: None,
         icon: None,
+        xray: false,
     }
 }
 
@@ -157,6 +161,12 @@ pub fn grouped(group: &'static str, mut f: Field) -> Field {
 /// Give a field a leading icon (the handful of fields looked up daily).
 pub fn ic(icon: &'static str, mut f: Field) -> Field {
     f.icon = Some(icon);
+    f
+}
+
+/// Show a field only in the Alt-View (`body.xray`): consent dates, import origins, other record-keeping.
+pub fn xray(mut f: Field) -> Field {
+    f.xray = true;
     f
 }
 
@@ -183,6 +193,7 @@ pub fn formula(key: &'static str, label: &'static str, kind: Kind, expr: &str) -
         options_from: None,
         group: None,
         icon: None,
+        xray: false,
     }
 }
 
@@ -220,6 +231,7 @@ pub fn rel_fk(key: &'static str, label: &'static str, col_: &'static str, target
         options_from: None,
         group: None,
         icon: None,
+        xray: false,
     }
 }
 
@@ -240,6 +252,7 @@ pub fn rel_join(key: &'static str, label: &'static str, target: Target, join: (&
         options_from: None,
         group: None,
         icon: None,
+        xray: false,
     }
 }
 
@@ -259,6 +272,7 @@ pub fn rel_ro(key: &'static str, label: &'static str, target: Target, ids_sql: &
         options_from: None,
         group: None,
         icon: None,
+        xray: false,
     }
 }
 
@@ -289,6 +303,17 @@ pub fn registry() -> &'static Registry {
 #[cfg(test)]
 mod tip_field_tests {
     use super::*;
+
+    #[test]
+    fn xray_flag_is_off_by_default_and_serialised() {
+        let plain = col("note", "Note", Kind::Text);
+        assert!(!plain.xray);
+        let x = xray(grouped("Sec", col("origin", "Origin", Kind::Select)));
+        assert!(x.xray && x.group == Some("Sec") && x.editable, "xray keeps the field a normal editable field");
+        let j = serde_json::to_value(&x).unwrap();
+        assert_eq!(j["xray"], serde_json::json!(true));
+        assert_eq!(serde_json::to_value(&plain).unwrap()["xray"], serde_json::json!(false));
+    }
 
     #[test]
     fn unknown_tip_field_is_refused() {
