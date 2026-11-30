@@ -2303,18 +2303,24 @@ async function openDetailPanel(ek, id, refresh = false, opt = {}) {
   }
   // documents (any file type) — on every record page unless the app opted the entity out (NO_DOCS)
   if (!NO_DOCS.includes(ek)) body.append(docsSection(ek, id, d));
-  // note
+  // note — read mode is the default (clicking rendered text must never throw away a text
+  // selection); edit mode only via the Edit button. 0.8.41 note-read-mode.
   const note = h('div', { class: 'note' });
-  // empty: a dashed "+ Notiz schreiben" box; filled: ✎ Bearbeiten in the heading (0.10.40 — a note full of pictures had no free spot to click)
-  const md = h('div', { class: `md ${d.deleted_at ? '' : 'ed'} ${d.note_html ? '' : 'none'}`, title: d.deleted_at ? null : t('note.click_edit'), html: d.note_html || (d.deleted_at ? t('note.empty') : t('note.write_placeholder')) });
+  let noteMode = 'read';   // openDetail() re-renders the whole body → every open/refresh lands back in read mode
+  // empty: a dashed "+ write a note" box (clicking it starts a note); filled: Read/Edit buttons top-right
+  const md = h('div', { class: `md ${d.note_html ? '' : 'none'}`, html: d.note_html || (d.deleted_at ? t('note.empty') : t('note.write_placeholder')) });
   const editNote = () => {
+    noteMode = 'edit';
     const ta = h('textarea', { class: 'inp' }); ta.value = d.note_md || '';
-    // Auto-save (0.10.42): clicking outside the textarea saves, like the multi-select editor. Esc / „Abbrechen“ discard.
+    // Auto-save (0.10.42): clicking outside the textarea saves, like the multi-select editor. Esc / Read discard.
     // A window-level blur (switching apps) is not a click outside: keep editing.
     let fin = false;
     const save = async () => { if (fin) return; fin = true; if (ta.value !== (d.note_md || '')) await saveField(ek, row, '_note', ta.value); else openDetail(ek, id, true); };
     const cancel = () => { fin = true; openDetail(ek, id, true); };
-    note.replaceChildren(h('div', { class: 'section-h' }, t('note.markdown'), h('span', { class: 'muted small' }, t('note.autosave_hint')), h('button', { class: 'btn sm', onmousedown: e => e.preventDefault(), onclick: cancel }, t('cancel'))), ta);
+    const tools = h('span', { class: 'ntools' },
+      h('button', { class: 'btn sm on', onmousedown: e => e.preventDefault(), onclick: cancel }, t('read')),
+      h('button', { class: 'btn sm on', onmousedown: e => e.preventDefault() }, t('edit')));   // Edit stays highlighted; save = blur / Ctrl+Enter
+    note.replaceChildren(h('div', { class: 'section-h' }, t('note.markdown'), h('span', { class: 'muted small' }, t('note.autosave_hint')), tools), ta);
     ta.addEventListener('keydown', k => { if (k.key === 'Enter' && (k.ctrlKey || k.metaKey)) { k.preventDefault(); save(); } if (k.key === 'Escape') { k.stopPropagation(); cancel(); } });
     ta.addEventListener('blur', () => setTimeout(() => { if (!fin && document.hasFocus() && document.activeElement !== ta) save(); }, 0));
     ta.focus();
@@ -2322,9 +2328,12 @@ async function openDetailPanel(ek, id, refresh = false, opt = {}) {
   md.addEventListener('click', ev => {
     if (ev.target.tagName === 'IMG') { const srcs = $$('img', md).map(i => i.getAttribute('src').replace('/f/', '').split('?')[0]); lightbox(srcs, srcs.indexOf(ev.target.getAttribute('src').replace('/f/', '').split('?')[0])); return; }
     if (ev.target.closest('a') || d.deleted_at) return;
-    editNote();
+    if (md.classList.contains('none')) editNote();   // empty placeholder: nothing to select — click starts a note
   });
-  note.append(h('div', { class: 'section-h' }, t('view.note'), d.deleted_at ? null : h('button', { class: 'btn sm', title: t('note.edit'), onclick: editNote }, '✎ ' + t('edit'))), md);
+  const noteTools = d.deleted_at ? null : h('span', { class: 'ntools' },
+    h('button', { class: `btn sm ${noteMode === 'read' ? 'on' : ''}`, title: t('note.mode_read'), onclick: () => { if (noteMode === 'edit') openDetail(ek, id, true); } }, t('read')),
+    h('button', { class: `btn sm ${noteMode === 'edit' ? 'on' : ''}`, title: t('note.edit'), onclick: () => { if (noteMode !== 'edit') editNote(); } }, t('edit')));
+  note.append(h('div', { class: 'section-h' }, t('view.note'), noteTools), md);
   body.append(note);
   // history
   if (d.history?.length) {
