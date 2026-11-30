@@ -326,12 +326,12 @@ body.has-wt #detail:not([data-mode="center"]) { top: var(--wt-h, 0px); }
 .drop-zone { border: 1px dashed var(--line-strong); border-radius: var(--radius); padding: 12px; text-align: center; color: var(--muted); margin-bottom: 16px; cursor: pointer; }
 .drop-zone.over { border-color: var(--accent); color: var(--accent-ink); background: var(--accent-wash); }
 .note { border-top: 1px solid var(--line); padding-top: 10px; }
-.note .md { line-height: 1.6; min-height: 40px; }
-.note .md.ed { cursor: text; border-radius: var(--radius); padding: 4px 6px; margin: 0 -6px; transition: background .12s; }
-.note .md.ed:hover { background: var(--surface); }
+.note .md { line-height: 1.6; min-height: 40px; cursor: text; }   /* read mode: text stays selectable, no click-to-edit affordance (0.8.41) */
+.note .md.ed { border-radius: var(--radius); padding: 4px 6px; margin: 0 -6px; }
 .note .md.none { border: 1px dashed var(--line-strong); color: var(--muted); padding: 10px 12px; margin: 0; }
 .note .md.none:hover { border-color: var(--accent); color: var(--ink); }
 .note .md.none p { margin: 0; }
+.note .ntools { margin-left: auto; display: flex; gap: 6px; }
 .note .md img { max-width: 100%; border-radius: var(--radius); cursor: zoom-in; }
 .note .md h1, .note .md h2, .note .md h3 { font-weight: 500; margin: 1em 0 .4em; }
 .note .md hr { border: 0; border-top: 1px solid var(--line); }
