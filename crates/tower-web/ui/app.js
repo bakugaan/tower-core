@@ -89,7 +89,8 @@ Object.assign(zw, {
  *  listed there on their own — `keywords` adds match words, `search: false` hides one).
  *  Results in registration order (/modules.js: the app's domain module first); null entries are skipped. */
 const zwHook = (name, ...a) => Object.values(zw.modules).flatMap(m => typeof m[name] === 'function' ? [m[name](...a)].flat() : []).filter(x => x != null && x !== false);
-/** Corner panel (ADR 0030) — fixed top-right, base window only, on when /api/meta.app.corner. Two module hooks:
+/** Corner panel (ADR 0030) — fixed top-right, base window only, desktop only, on when /api/meta.app.corner
+ *  (`zw.corner.on()` = shown right now). Two module hooks:
  *  `cornerGauges()` → elements built with `zw.corner.gauge({id, label, title})`, and `cornerTools()` →
  *  `[{id, order, icon, title, onClick(anchorEl), badge?, attrs?}]` (`badge` = a `zw.corner.badge()` handle).
  *  A module builds its handles ONCE, keeps them and calls `set()` from its own poll; the kernel only places them. */
@@ -943,7 +944,11 @@ const footBox = (font = true) => h('div', { class: 'foot' },
    cornerTools() sorted by `order`. Tool buttons are built once (an open pop keeps its anchor); gauges are re-collected
    on every call (zw.corner.refresh() after a module's gauge set changed). It overlays the page (displaces nothing).
    Off per app (AppSpec.corner) and per user (AppSpec.corner_off): /api/meta.app.corner is already resolved for M.user. */
-const cornerOn = () => !!M?.app?.corner && !S.win;
+// desktop only (0.8.40): a wide screen with a fine hovering pointer — phones/tablets keep the header 📖 + ☰ instead
+const CORNER_MQ = matchMedia('(min-width: 821px) and (hover: hover) and (pointer: fine)');
+const cornerOn = () => !!M?.app?.corner && !S.win && CORNER_MQ.matches;
+CORNER_MQ.addEventListener('change', () => { if (M && !S.win) { renderSide(); renderCorner(); navHeight(); } });   // renderCorner hides it when off
+zw.corner.on = () => cornerOn();
 const cornerRank = x => (x.kernel ? x.rank : x.order ?? 50);   // module tools sort by their `order` field (ADR 0030 hook contract)
 function cornerPop(btn, build, cls) {
   if (openPop?._anchor === btn) { closePop(); return null; }
