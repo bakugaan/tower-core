@@ -427,8 +427,10 @@ function openIn(href, target = 'here', title = '', opt = {}) {
   if (addr && target === 'here') { location.hash = href.slice(1); return; }
   // desktop: the window's default size travels as window.open features (ADR 0033 §5); the shell centres it. A browser
   // gets no features — they would turn a tab into a popup window.
-  const [fw, fh] = opt.size || WIN_SIZE, feat = TAURI ? `width=${fw},height=${fh}` : '';
-  if (addr) { const u = new URL(location.href); u.hash = href.slice(1) + '&wt=new'; window.open(u.href, '_blank', feat); }
+  // the size also rides in the address (&ws=WxH, stripped at boot): WebKitGTK never hands window.open features to the
+  // shell (wry passes size None on Linux), so the Linux shell reads ws= from the URL instead
+  const [fw, fh] = opt.size || WIN_SIZE, feat = TAURI ? `width=${fw},height=${fh}` : '', ws = TAURI ? `&ws=${fw}x${fh}` : '';
+  if (addr) { const u = new URL(location.href); u.hash = href.slice(1) + ws + '&wt=new'; window.open(u.href, '_blank', feat); }
   else window.open(abs.href, '_blank', feat);
 }
 const WIN_SIZE = [780, 560];   // record / page / wiki window default (ADR 0033 §5: ×0.65 of the old 1200×860)
@@ -665,7 +667,7 @@ const WT = { tabs: [], active: null, seq: 0, insFrom: null, insAfter: null, time
 let wtDrag = null, wtT = 0;
 function wtInit() {
   const fresh = /&wt=new$/.test(location.hash);
-  if (fresh) history.replaceState(history.state, '', location.hash.replace(/&wt=new$/, ''));   // the kind survives in sessionStorage (boot)
+  if (fresh) history.replaceState(history.state, '', location.hash.replace(/(&ws=\d+x\d+)?&wt=new$/, ''));   // the kind survives in sessionStorage (boot)
   let saved = null, fromPrefs = false;
   if (!fresh && !S.win) { try { saved = JSON.parse(sessionStorage.getItem('zw-worktabs') || 'null'); } catch { saved = null; } }
   const bare = !location.hash || location.hash === '#' || location.hash === '#start';
@@ -1948,7 +1950,7 @@ function pop(anchor, build, sticky = false, at = null) {
    build(). Menus anchored to a button stay pop(). The result reaches the window that asked: it gets the undo toast
    (pushUndo) and every window repaints its table / open record (BroadcastChannel 'zw-form', same origin). */
 zw.forms ||= {};
-const FORM_SIZE = [460, 420];
+const FORM_SIZE = [400, 360];
 const WIN_ID = Math.random().toString(36).slice(2, 10);   // this window, so a form window's result finds its opener
 const formBus = window.BroadcastChannel ? new BroadcastChannel('zw-form') : null;
 const formTitle = (spec, params) => (typeof spec.title === 'function' ? spec.title(params) : spec.title) || '';
