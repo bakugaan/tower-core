@@ -1340,6 +1340,8 @@ function renderLayout(host, V) {
 }
 const colIdx = (k, V = S) => V.data.fields.indexOf(k);
 const valOf = (row, k, V = S) => row.c[colIdx(k, V)];
+/** `Field.xray`: a field shown only in the Alt-View — its cells, card lines and picker rows carry `.xr-only`. */
+const XRF = f => (f && f.xray ? ' xr-only' : '');
 function visibleCols(V = S) {
   const e = ENT(V.entity);
   const keys = V.cfg.columns?.length ? V.cfg.columns.map(c => c.field) : V.data.fields.filter(k => FLD(V.entity, k)?.kind !== 'image');
@@ -1399,7 +1401,7 @@ function renderTable(host, V = S) {
   if (hasThumb) hd.append(h('div', { class: 'c th frozen', style: `left:34px;width:${TH_W}px` }));
   cols.forEach((f, i) => {
     const s = (V.hsort || V.cfg.sorts)?.find(s => s.field === f.key);
-    const c = h('div', { class: `c ${NUMK.has(f.kind) ? 'num' : ''} ${i < frozenN ? 'frozen' : ''}`, draggable: V.ro ? null : 'true', 'data-f': f.key, style: `width:${width(f, V)}px;${i < frozenN ? `left:${lefts[i]}px` : ''}`, title: V.ro ? null : t('col.hint'), onclick: ev => { if (V.ro || ev.target.classList.contains('rs')) return; headerSort(f.key); } },
+    const c = h('div', { class: `c ${NUMK.has(f.kind) ? 'num' : ''} ${i < frozenN ? 'frozen' : ''}${XRF(f)}`, draggable: V.ro ? null : 'true', 'data-f': f.key, style: `width:${width(f, V)}px;${i < frozenN ? `left:${lefts[i]}px` : ''}`, title: V.ro ? null : t('col.hint'), onclick: ev => { if (V.ro || ev.target.classList.contains('rs')) return; headerSort(f.key); } },
       h('span', { class: 'nm' }, FL(f)), s ? (s.dir === 'desc' ? ' ↓' : ' ↑') : '', h('span', { class: 'xr-only xr-key' }, f.key), V.ro ? null : h('div', { class: 'rs', onmousedown: ev => resizeCol(ev, f) }));
     if (V.ro) { hd.append(c); return; }
     // drag a header onto another column to move it there (saved automatically, like a resize)
@@ -1416,7 +1418,7 @@ function renderTable(host, V = S) {
   const ft = h('div', { class: 'ft', style: `width:${totalW}px` });
   ft.append(h('div', { class: 'c ck frozen', style: 'left:0' }));
   if (hasThumb) ft.append(h('div', { class: 'c th frozen', style: `left:34px;width:${TH_W}px` }));
-  cols.forEach((f, i) => ft.append(h('div', { class: `c ${NUMK.has(f.kind) ? 'num' : ''} ${i < frozenN ? 'frozen' : ''}`, style: `width:${width(f, V)}px;cursor:pointer;${i < frozenN ? `left:${lefts[i]}px` : ''}`, title: V.ro ? null : t('agg.sum_count_pick'), onclick: ev => { if (!V.ro) aggPop(ev.currentTarget, f); } }, aggLabel(f, V.data.aggs[f.key], V) || h('span', { style: 'opacity:.35' }, 'Σ'))));
+  cols.forEach((f, i) => ft.append(h('div', { class: `c ${NUMK.has(f.kind) ? 'num' : ''} ${i < frozenN ? 'frozen' : ''}${XRF(f)}`, style: `width:${width(f, V)}px;cursor:pointer;${i < frozenN ? `left:${lefts[i]}px` : ''}`, title: V.ro ? null : t('agg.sum_count_pick'), onclick: ev => { if (!V.ro) aggPop(ev.currentTarget, f); } }, aggLabel(f, V.data.aggs[f.key], V) || h('span', { style: 'opacity:.35' }, 'Σ'))));
   xc.forEach(x => ft.append(h('div', { class: 'c xc', style: `width:${x.width || 160}px` })));
   // flatten rows + group headers
   const items = [];
@@ -1449,7 +1451,7 @@ function renderTable(host, V = S) {
       const v = valOf(r, f.key, V);
       const isTitle = f.key === e.title_field;
       const opens = isTitle || f.kind === 'auto_id';   // AD-/OR- number opens the page too
-      const cls = `c ${NUMK.has(f.kind) ? 'num' : ''} ${i < frozenN ? 'frozen' : ''} ${isTitle ? 'title' : ''} ${opens && !isTitle ? 'open' : ''} ${f.editable && !isTitle ? 'ed' : ''} ${wrapCol(f) ? 'w' : ''}`;
+      const cls = `c ${NUMK.has(f.kind) ? 'num' : ''} ${i < frozenN ? 'frozen' : ''} ${isTitle ? 'title' : ''} ${opens && !isTitle ? 'open' : ''} ${f.editable && !isTitle ? 'ed' : ''} ${wrapCol(f) ? 'w' : ''}${XRF(f)}`;
       const q = isTitle ? null : qCell(ek, f, v, r.id);
       const c = h('div', { class: cls, 'data-f': f.key, 'data-href': opens ? addrOf(ek, r.id) : null, 'data-q': q, style: `width:${width(f, V)}px;${i < frozenN ? `left:${lefts[i]}px` : ''}` });
       if (FLASH.size && flashed(ek, r.id, f.key)) c.classList.add('zw-flash');
@@ -1532,8 +1534,8 @@ function cardEl(ek, r, cols, opts = {}, V = S) {
     // each property line is its own pipette value + drop target (contract: value payload)
     const pa = { 'data-f': f.key, 'data-q': qCell(ek, f, v, r.id) }; const ed = f.editable && !V.trash && !V.ro ? ' ed' : '';
     // Gallery: a checkbox alone says nothing — name the property right of it ("[x] Active").
-    if (f.kind === 'checkbox' && opts.ckLabel) { bd.append(h('div', { class: 'pv pck' + ed, ...pa }, node, h('span', { class: 'pck-l' }, f.label))); continue; }
-    bd.append(h('div', { class: 'pv' + ed, ...pa }, ...[node].flat()));
+    if (f.kind === 'checkbox' && opts.ckLabel) { bd.append(h('div', { class: 'pv pck' + ed + XRF(f), ...pa }, node, h('span', { class: 'pck-l' }, f.label))); continue; }
+    bd.append(h('div', { class: 'pv' + ed + XRF(f), ...pa }, ...[node].flat()));
   }
   c.append(bd);
   return c;
@@ -1603,7 +1605,7 @@ function renderList(host, V = S) {
   eachBlock(sc, rows => {
     for (const r of rows) {
       const cov = valOf(r, 'cover', V);
-      const pv = h('div', { class: 'pv' }); cols.forEach(f => { if (f.key === ENT(V.entity).title_field) return; const v = valOf(r, f.key, V); const n = renderVal(V.entity, f, v, true, r.id); if (n != null) pv.append(h('span', { class: `pvi${f.editable && !V.trash && !V.ro ? ' ed' : ''}`, 'data-f': f.key, 'data-q': qCell(V.entity, f, v, r.id) }, ...[n].flat())); });
+      const pv = h('div', { class: 'pv' }); cols.forEach(f => { if (f.key === ENT(V.entity).title_field) return; const v = valOf(r, f.key, V); const n = renderVal(V.entity, f, v, true, r.id); if (n != null) pv.append(h('span', { class: `pvi${f.editable && !V.trash && !V.ro ? ' ed' : ''}${XRF(f)}`, 'data-f': f.key, 'data-q': qCell(V.entity, f, v, r.id) }, ...[n].flat())); });
       sc.append(h('div', { class: `li ${r.col ? 'o-' + r.col + ' tint' : ''} ${r.m ? 'greyed' : ''}`, 'data-id': r.id, 'data-href': addrOf(V.entity, r.id), 'data-title': r.t || '', 'data-q': qRec(V.entity, r.id, r.t, cov), onclick: () => openDetail(V.entity, r.id) }, colIdx('cover', V) >= 0 ? (cov ? h('img', { src: thumb(cov), loading: 'lazy', alt: '' }) : h('div', { class: 'ph' })) : null, h('div', { class: 'tt' }, r.t || t('table.no_title')), pv));
     }
   }, rerender, V);
@@ -2158,7 +2160,7 @@ function colEditor(apply) {
     const isOn = on.includes(f.key); const pos = on.indexOf(f.key);
     const ck = h('input', { type: 'checkbox', class: 'check', checked: isOn, onchange: e => { if (e.target.checked) S.cfg.columns.push({ field: f.key }); else S.cfg.columns = S.cfg.columns.filter(c => c.field !== f.key); apply(); } });
     // whole row toggles visibility (not only the box); the ↑ button keeps its own action
-    const row = h('div', { class: 'colrow', draggable: 'true', 'data-k': f.key, onclick: e => { if (!e.target.closest('input,button')) ck.click(); } }, h('span', { class: 'grip muted' }, '⋮⋮'), ck, h('span', { class: 'grow nm' }, FL(f)), f.computed ? h('span', { class: 'muted', style: 'font-size:var(--fs-xs)' }, t('computed')) : null,
+    const row = h('div', { class: 'colrow' + XRF(f), draggable: 'true', 'data-k': f.key, onclick: e => { if (!e.target.closest('input,button')) ck.click(); } }, h('span', { class: 'grip muted' }, '⋮⋮'), ck, h('span', { class: 'grow nm' }, FL(f)), f.computed ? h('span', { class: 'muted', style: 'font-size:var(--fs-xs)' }, t('computed')) : null,
       isOn && pos > 0 ? h('button', { class: 'btn sm', title: t('move.up'), onclick: () => { const a = S.cfg.columns; [a[pos - 1], a[pos]] = [a[pos], a[pos - 1]]; apply(); } }, '↑') : null);
     // labelDrag: WebKitGTK fires `drop` only with setData('text/plain') and draws a huge picture without a small drag icon
     labelDrag(row, () => { dragK = f.key; });
@@ -2278,14 +2280,14 @@ async function openDetailPanel(ek, id, refresh = false, opt = {}) {
     const node = renderVal(ek, f, v, false, id);
     // a filled relation row (key + value) is tinted in the target database's tone, so links stand out in the list
     const relRow = f.kind === 'relation' && node != null ? f.rel.target : null;
-    const pv = h('div', { class: `pv ${f.editable && !d.deleted_at ? 'ed' : ''} ${node == null ? 'empty' : ''} ${relRow ? 'relrow' : ''}`, 'data-f': f.key, 'data-re': relRow, 'data-q': qCell(ek, f, v, id) });
+    const pv = h('div', { class: `pv ${f.editable && !d.deleted_at ? 'ed' : ''} ${node == null ? 'empty' : ''} ${relRow ? 'relrow' : ''}${XRF(f)}`, 'data-f': f.key, 'data-re': relRow, 'data-q': qCell(ek, f, v, id) });
     if (node != null) pv.append(...[node].flat());
     const ct = node != null && copyText(f, v); if (ct) pv.append(copyBtn(ct));
     // a filled relation is all chips (click = open the linked record) — this pencil opens its editor (change / remove)
     if (f.kind === 'relation' && node != null && f.editable && !d.deleted_at) pv.append(h('button', { class: 'pcopy pedit', type: 'button', title: t('detail.change_link'), onclick: ev => { ev.stopPropagation(); editor(pv, ek, f, v, val => saveField(ek, row, f.key, val), row); } }, '✎'));
     if (FLASH.size && flashed(ek, id, f.key)) pv.classList.add('zw-flash');
     if (f.editable && !d.deleted_at) pv.addEventListener('click', ev => { if (ev.target.closest('.chip.rel,a')) return; editor(pv, ek, f, v, val => saveField(ek, row, f.key, val), row); });
-    into.append(h('div', { class: `pk ${relRow ? 'relrow' : ''}`, 'data-fk': f.key, 'data-re': relRow, title: f.computed ? t('computed') : '' }, FL(f), f.computed ? ' ƒ' : '', h('span', { class: 'xr-only xr-key' }, f.key + ' · ' + f.kind, h('a', { class: 'xr-wiki', href: '#', 'data-wiki': `field:${ek}.${f.key}`, 'data-wiki-rec': `${ek}:${id}`, title: t('ctx.wiki_explain_title', { kb: `${MOD}+${t('hint.middle_click')}` }) }, '→ Wiki'))), pv);
+    into.append(h('div', { class: `pk ${relRow ? 'relrow' : ''}${XRF(f)}`, 'data-fk': f.key, 'data-re': relRow, title: f.computed ? t('computed') : '' }, FL(f), f.computed ? ' ƒ' : '', h('span', { class: 'xr-only xr-key' }, f.key + ' · ' + f.kind, h('a', { class: 'xr-wiki', href: '#', 'data-wiki': `field:${ek}.${f.key}`, 'data-wiki-rec': `${ek}:${id}`, title: t('ctx.wiki_explain_title', { kb: `${MOD}+${t('hint.middle_click')}` }) }, '→ Wiki'))), pv);
   }
   body.append(props);
   for (const [name, g] of groups) {

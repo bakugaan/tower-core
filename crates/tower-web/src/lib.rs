@@ -1148,6 +1148,30 @@ pub fn ensure_default_views(db: &Db, defaults: Vec<DefaultView>) -> anyhow::Resu
 }
 
 #[cfg(test)]
+mod xray_fields {
+    //! `Field.xray` (ADR 0034 §4): a field flagged xray renders only in the Alt-View. Pinned on the bundle (no JS
+    //! runner): one helper `XRF` adds `.xr-only`, and every surface that shows a field's label or value calls it.
+    use crate::{APP_CSS, APP_JS};
+
+    #[test]
+    fn xray_fields_render_with_xr_only_on_every_surface() {
+        assert!(APP_JS.contains("const XRF = f => (f && f.xray ? ' xr-only' : '');"));
+        for (surface, needle) in [
+            ("detail key", "class: `pk ${relRow ? 'relrow' : ''}${XRF(f)}`"),
+            ("detail value", "${relRow ? 'relrow' : ''}${XRF(f)}`, 'data-f': f.key"),
+            ("table header", "${i < frozenN ? 'frozen' : ''}${XRF(f)}`, draggable"),
+            ("table cell", "${wrapCol(f) ? 'w' : ''}${XRF(f)}`"),
+            ("gallery card line", "class: 'pv' + ed + XRF(f)"),
+            ("list line", "class: `pvi${f.editable && !V.trash && !V.ro ? ' ed' : ''}${XRF(f)}`"),
+            ("column picker", "class: 'colrow' + XRF(f)"),
+        ] {
+            assert!(APP_JS.contains(needle), "{surface}: xray field not hidden outside the Alt-View");
+        }
+        assert!(APP_CSS.contains("body:not(.xray) .xr-only { display: none !important; }"));
+    }
+}
+
+#[cfg(test)]
 mod pipette_exposure {
     //! ADR 0011 (amendment 2026-11-28): **everything the interface names, the pipette grabs.** The kernel renders
     //! three kinds of name outside a row — a grouped view's group label, a board lane, a Select field's filter option
