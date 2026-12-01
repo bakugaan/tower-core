@@ -4,10 +4,10 @@ resolver = "3"
 
 [workspace.package]
 edition = "2024"
-version = "0.8.42"
+version = "0.8.43"
 
-# Only what the kernel crates use. Apps depend on these crates by git tag
-# (`{ git = "file:///home/julian/projects/tower-core", tag = "v0.x.y" }`).
+# Only what the kernel crates use. Consumers depend on these crates by path on this master checkout
+# (`{ path = "../tower-core/crates/<crate>" }`, ADR 0036); tags are version markers only.
 [workspace.dependencies]
 anyhow = "1"
 argon2 = "0.5"
@@ -34,3 +34,7 @@ tower-files = { path = "crates/tower-files" }
 tower-web = { path = "crates/tower-web" }
 tower-mcp = { path = "crates/tower-mcp" }
 tower-queue = { path = "crates/tower-queue", default-features = false }
+
+[profile.dev]
+# full debuginfo of deps ≈ 500 GB per repo; backtraces keep names + lines
+debug = "line-tables-only"
