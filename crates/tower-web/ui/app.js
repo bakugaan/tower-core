@@ -990,7 +990,7 @@ zw.corner.refresh = () => { if (M) renderCorner(); };
 function cornerFold() {
   const c = $('#corner'), cx = $('.cx', c), f = c.classList.contains('folded');
   cx.textContent = f ? '▸' : '▾'; cx.title = t(f ? 'corner.expand' : 'corner.collapse'); cx.setAttribute('aria-label', cx.title);
-  $('.cbody', c).hidden = f && $('.cg', c).hidden;   // folded + no gauges → the toggle alone
+  $('.cbody', c).hidden = f;   // folded → the toggle alone (gauges and tools both gone)
   cornerSize();
 }
 /** --corner-w / --corner-h = the panel's footprint from the top-right edge (0 while off or in a utility window) —
