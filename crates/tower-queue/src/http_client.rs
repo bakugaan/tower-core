@@ -260,6 +260,10 @@ pub mod nonblocking {
         pub async fn cancel(&self, id: u64) -> Result<Item, ClientError> {
             self.go("POST", &format!("/jobs/{id}/cancel"), None, 10).await
         }
+        /// Non-terminal jobs and leases: holders first, then the queue in order.
+        pub async fn active(&self) -> Result<ItemList, ClientError> {
+            self.go("GET", "/jobs?state=active", None, 10).await
+        }
         pub async fn acquire(&self, l: &NewLease) -> Result<Item, ClientError> {
             let t = l.wait_s.unwrap_or(0) + 10;
             self.go("POST", "/leases", Some(json(l)), t).await

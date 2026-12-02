@@ -187,6 +187,7 @@ impl Sched {
             updated_ms: now,
             granted_ms: None,
             expires_ms: now + self.res.timing.idle_ttl_s * S,
+            meta: j.meta,
         };
         self.items.insert(id, it.clone());
         self.dirty.insert(id);
@@ -218,6 +219,7 @@ impl Sched {
             updated_ms: now,
             granted_ms: None,
             expires_ms: now + self.res.timing.idle_ttl_s * S,
+            meta: None,
         };
         self.items.insert(id, it.clone());
         self.dirty.insert(id);
@@ -370,6 +372,11 @@ impl Sched {
         if b.devices.is_empty() && b.lanes.is_empty() {
             return vec![];
         }
+        // A release only helps when it can admit the head: a head that also waits for what a hook-less holder
+        // (a running job) holds would gain nothing but cost the lease holder its warm state (ADR 0038 §7).
+        if !self.fits_without_hooked(&need) {
+            return vec![];
+        }
         let retry = self.res.timing.hook_retry_s * S;
         let mut out = Vec::new();
         for it in self.items.values_mut() {
@@ -395,6 +402,21 @@ impl Sched {
             }
         }
         out
+    }
+
+    /// Would `n` fit in the ledger if every running lease with a release hook let go?
+    fn fits_without_hooked(&self, n: &Needs) -> bool {
+        let (mut dev, mut lanes) = (BTreeMap::<&str, u64>::new(), BTreeSet::<&str>::new());
+        for it in self.items.values().filter(|i| Self::holding(i) && !(i.kind == Kind::Lease && i.hook.is_some())) {
+            if let Some(c) = it.current() {
+                for (k, v) in &c.devices {
+                    *dev.entry(k.as_str()).or_insert(0) += *v;
+                }
+                lanes.extend(c.lanes.iter().map(String::as_str));
+            }
+        }
+        n.lanes.iter().all(|l| !lanes.contains(l.as_str()))
+            && n.devices.iter().all(|(k, v)| self.device(k).is_none_or(|d| d.total.saturating_sub(dev.get(k.as_str()).copied().unwrap_or(0)) >= *v))
     }
 
     /// Outcome of a hook call. 2xx + `drop_on_ok` drops the lease; an error is recorded and retried later.
@@ -695,6 +717,42 @@ mod tests {
         assert_eq!(state(&s, l), State::Done);
         s.tick(T0 + 12_200);
         assert_eq!(state(&s, j), State::Granted);
+    }
+
+    #[test]
+    fn hook_waits_while_a_job_holds_another_lane_of_the_head() {
+        let mut s = Sched::new(res());
+        let hook = Hook { url: "http://x/unload".into(), method: "POST".into(), body: None, drop_on_ok: true };
+        let l = s.acquire(NewLease { holder: "engine".into(), needs: needs("lane=lane-a"), hook: Some(hook.clone()), ..Default::default() }, T0).unwrap().id;
+        let session = job(&mut s, "session", &["lane=lane-b"]);
+        s.tick(T0);
+        s.take(session, T0).unwrap();
+        let lab = job(&mut s, "lab", &["lane=lane-a,lane=lane-b"]);
+        assert!(s.tick(T0 + 1).is_empty(), "the lease keeps its engine while the session holds lane-b");
+        s.step_done(session, true, None, T0 + 2).unwrap();
+        assert_eq!(s.tick(T0 + 3), vec![HookCall { lease: l, hook }], "now the release admits the head");
+        s.hook_result(l, Ok(()), T0 + 4);
+        s.tick(T0 + 4);
+        assert_eq!(state(&s, lab), State::Granted);
+    }
+
+    #[test]
+    fn meta_rides_on_the_item_and_old_bodies_still_parse() {
+        let mut s = Sched::new(res());
+        let meta = serde_json::json!({"session": "s1", "origin": "chat", "pid": 42});
+        let it = s.enqueue(NewJob { name: "turn".into(), steps: vec![needs("lane=lane-a")], meta: Some(meta.clone()), ..Default::default() }, T0).unwrap();
+        assert_eq!(it.meta.as_ref(), Some(&meta));
+        let wire = serde_json::to_value(&it).unwrap();
+        assert_eq!(wire["meta"], meta);
+        let back: Item = serde_json::from_value(wire).unwrap();
+        assert_eq!(back.meta, Some(meta));
+        // a client from before `meta`: no field in the job body, none in the stored item JSON
+        let old: NewJob = serde_json::from_str(r#"{"name":"x","steps":[{"lanes":["lane-a"]}]}"#).unwrap();
+        assert!(old.meta.is_none());
+        let plain = s.enqueue(old, T0).unwrap();
+        let wire = serde_json::to_value(&plain).unwrap();
+        assert!(wire.get("meta").is_none(), "absent meta is not serialized");
+        assert_eq!(serde_json::from_value::<Item>(wire).unwrap().meta, None, "an item stored before `meta` loads");
     }
 
     #[test]

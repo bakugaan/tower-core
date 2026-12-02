@@ -143,6 +143,8 @@ fn run(a: &Args) -> ExitCode {
             priority: a.num("--priority")?.unwrap_or(0),
             steps: vec![needs(a)?],
             ttl_s: a.num("--ttl")?,
+            // the command runs as our child: a model gate (ADR 0038) admits its calls under this job
+            meta: Some(serde_json::json!({ "pid": std::process::id() })),
         };
         let id = match c.enqueue(&job) {
             Ok(it) => Some(it.id),
