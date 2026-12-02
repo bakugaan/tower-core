@@ -38,6 +38,9 @@ body.q-armed.q-no, body.q-armed.q-no * { cursor: not-allowed !important; }   /* 
 body.q-armed #qbar .qslot { border-color: var(--accent); border-style: solid; }
 body.xray #qbar { bottom: 44px; }
 body.record-window #qbar { display: none; }
+/* Clearance: the fixed strip (36 px slot + 2 × 4 px padding + 12 px offset + margin) must never cover the last
+   rows of a scrolling page. In-flow scrolls of inline sections (.sbody > .scroll) grow with their rows instead. */
+body:has(#qbar) .scroll:not(.sbody > .scroll) { padding-bottom: 64px; }
 /* desktop only: same query as quickbar.js (Q has no meaning without a keyboard) */
 @media (hover: none), (pointer: coarse), (max-width: 820px) {
   #qghost, #qbar { display: none !important; }
