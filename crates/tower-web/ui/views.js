@@ -267,7 +267,7 @@ function vsViews(b) {
 async function dupView() {
   const v = curView(); if (!v) return;
   closePop();
-  const a = await askView(t('view.dup_title'), t('view.duplicate_copy', { name: v.name }), !!v.owner); if (!a) return;
+  const a = await askView(t('view.dup_title'), t('view.duplicate_copy', { name: v.name }), !!v.owner, t('view.duplicate')); if (!a) return;
   const r = await api('/api/views', { body: { entity: S.entity, name: a.name, private: a.private, type: S.vtype, config: S.cfg } }).catch(fail);
   if (!r) return; M = await api('/api/meta'); selectEntity(S.entity, r.id); toast(t('view.duplicated'));
 }
