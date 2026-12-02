@@ -1208,21 +1208,21 @@ function askText(title, value = '', ok = t('view.new_ok')) {
   });
 }
 /** Name + "Nur für mich" dialog for a new view → {name, private} or null. Shared stays the default. */
-function askView(title, name, priv = false) {
+function askView(title, name, priv = false, ok = t('view.new_ok')) {
   return new Promise(res => {
     const prev = document.activeElement;
     const inp = h('input', { class: 'inp', value: name, style: 'width:100%' });
     const ck = h('input', { type: 'checkbox', class: 'check', checked: priv });
     const done = v => { document.removeEventListener('keydown', k, true); bg.remove(); prev?.focus?.(); res(v); };
-    const ok = () => { const n = inp.value.trim(); if (n) done({ name: n, private: ck.checked }); };
+    const go = () => { const n = inp.value.trim(); if (n) done({ name: n, private: ck.checked }); };
     const bg = h('div', { class: 'ask-bg', onclick: e => { if (e.target === bg) done(null); } },
       h('div', { class: 'ask', role: 'dialog', 'aria-modal': 'true' },
         h('div', { class: 'ask-msg' }, title), inp,
         h('label', { class: 'ask-ck', title: t('view.private_hint') }, ck, t('view.only_mine')),
-        h('div', { class: 'ask-btns' }, h('button', { class: 'btn', onclick: () => done(null) }, t('cancel')), h('button', { class: 'btn primary', onclick: ok }, ok))));
+        h('div', { class: 'ask-btns' }, h('button', { class: 'btn', onclick: () => done(null) }, t('cancel')), h('button', { class: 'btn primary', onclick: go }, ok))));
     const k = e => {
       if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); done(null); }
-      else if (e.key === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); ok(); }
+      else if (e.key === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); go(); }
     };
     document.addEventListener('keydown', k, true);
     document.body.append(bg); inp.focus(); inp.select();
