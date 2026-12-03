@@ -70,6 +70,9 @@ pub struct Docs {
     pub guides: Vec<Guide>,
     /// key → [(file, markdown)] from `<!-- wiki:<key> -->` markers and module leads.
     pub prose: HashMap<String, Vec<(String, String)>>,
+    /// Module id → the raw lead of `modules/<id>.md` (plain-md, not marked prose). A doc file `mod-<id>.md`
+    /// is also stored under the bare `<id>`, so a lead lookup by module id hits either naming.
+    pub module_leads: HashMap<String, String>,
 }
 
 /// `<prefix>_DOC` (e.g. `APP_DOC`), else `$HOME/<App::doc_home>` (see [`crate::app`]).
@@ -175,6 +178,82 @@ fn module_lead(text: &str) -> String {
     sec[..end].join("\n").trim().to_string()
 }
 
+/// The nav hover card (ADR 0020 §3d): the lead markdown as one plain-sentence excerpt — wiki markers,
+/// comments and `<sub>` boilerplate dropped, images gone, links and wiki-slots reduced to their text,
+/// emphasis and code ticks stripped (pulldown renders the lead to plain text); the first complete
+/// sentence (dates, versions and one-letter abbreviations never end it), else at most `max` characters
+/// cut at a word. No markdown survives: the tooltip renderer is plain text.
+pub fn lead_excerpt(md: &str, max: usize) -> String {
+    let md = rewrite(md, &|_kind, t, label| {
+        label.map(str::to_string).unwrap_or_else(|| if _kind == "wiki" { t.to_string() } else { String::new() })
+    });
+    let mut s = String::new();
+    let (mut image, mut html_block, mut meta_span) = (0usize, 0usize, false);
+    for e in Parser::new(&md) {
+        match e {
+            Event::Start(Tag::Image { .. }) => image += 1,
+            Event::End(TagEnd::Image) => image = image.saturating_sub(1),
+            Event::Start(Tag::HtmlBlock) => html_block += 1,
+            Event::End(TagEnd::HtmlBlock) => html_block = html_block.saturating_sub(1),
+            Event::Html(h) | Event::InlineHtml(h) => {
+                // boilerplate spans (<sub> since-lines, comments) leave no text; <br> is a word break
+                let tag: String = h.trim().trim_start_matches(['<', '/']).chars()
+                    .take_while(char::is_ascii_alphabetic).collect::<String>().to_lowercase();
+                if matches!(tag.as_str(), "sub" | "sup" | "small" | "kbd") {
+                    meta_span = !h.trim_start().starts_with("</");
+                }
+            }
+            Event::Text(t) | Event::Code(t) if image == 0 && html_block == 0 && !meta_span => s.push_str(&t),
+            Event::SoftBreak | Event::HardBreak | Event::End(TagEnd::Paragraph) => s.push(' '),
+            Event::End(TagEnd::Heading(_)) => break,
+            _ => {}
+        }
+        if s.len() > max * 4 {
+            break;
+        }
+    }
+    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let chars: Vec<char> = s.chars().collect();
+    let mut end = 0;   // end of the first sentence (index into chars)
+    let mut i = 0;
+    while i < chars.len() {
+        // a sentence ends at a dot after a word when the next word starts capitalised or the text ends:
+        // never after a digit (versions), never a one-letter abbreviation ("z. B."), never a file name
+        // ("tower-queue.md am" — the word after the dot is lower case)
+        if chars[i] == '.'
+            && i > 1 && chars[i - 1].is_alphabetic() && chars[i - 2].is_alphanumeric()
+            && match chars.get(i + 1) {
+                None => true,
+                Some(&c) if c.is_whitespace() => chars.get(i + 2).is_none_or(|n| n.is_uppercase()),
+                _ => false,
+            }
+        {
+            end = i + 1;
+            break;
+        }
+        i += 1;
+    }
+    if end == 0 || end > max {   // no sentence inside the budget: cut at a word, never mid-path
+        let hard = max.min(chars.len());
+        let mut cut = hard;
+        if hard < chars.len() {
+            while cut > 0 && !chars[cut - 1].is_whitespace() {
+                cut -= 1;
+            }
+            if cut == 0 {
+                cut = hard;
+            }
+        }
+        let mut out: String = chars[..cut].iter().collect();
+        if hard < chars.len() {
+            out = out.trim_end().to_string();
+            out.push('…');
+        }
+        return out;
+    }
+    chars[..end].iter().collect()
+}
+
 fn strip_frontmatter(text: &str) -> (HashMap<String, String>, String) {
     let mut fm = HashMap::new();
     if let Some(rest) = text.strip_prefix("---\n")
@@ -241,7 +320,9 @@ impl Docs {
             {
                 let lead = module_lead(&text);
                 if !lead.is_empty() {
-                    d.prose.entry(format!("module:{id}")).or_default().insert(0, (r.clone(), lead));
+                    d.prose.entry(format!("module:{id}")).or_default().insert(0, (r.clone(), lead.clone()));
+                    let key = id.trim_start_matches("mod-").to_string();
+                    d.module_leads.insert(key, lead);
                 }
             }
             // decisions
@@ -581,6 +662,38 @@ mod tests {
         // markup inside code is an example, not a link
         assert!(links_in("see `[[wiki:<key>]]` and\n```\n[[open:x]]\n```\n[[wiki:a]]").len() == 1);
         assert!(render("`[[wiki:entity:products]]`", &names, crate::wiki_i18n::Lang::En).contains("<code>[[wiki:entity:products]]</code>"));
+    }
+
+    #[test]
+    fn lead_excerpt_is_one_plain_sentence() {
+        // the first complete sentence; what follows is not needed
+        assert_eq!(lead_excerpt("Der Hunt fährt Suchen.\nNoch ein Satz.\n", 300), "Der Hunt fährt Suchen.");
+        // sub boilerplate, comments and markers never reach the card; slots and links become their text
+        let md = "<sub>Module, crate `~/x` (v0.3.0), live since 2026-11-20.</sub>\n\n<!-- wiki:module:x -->\n\nSiehe [Warteschlange](../platform/queue.md) und [[wiki:platform:sse|SSE]] **jetzt**! <br/>\n";
+        assert_eq!(lead_excerpt(md, 300), "Siehe Warteschlange und SSE jetzt!");
+        // a dot only ends a sentence after a word — versions, dates and file names never end one
+        assert_eq!(lead_excerpt("Seit 0.17.0 in tower-queue.md am 2026-11-30 läuft es.\n", 300), "Seit 0.17.0 in tower-queue.md am 2026-11-30 läuft es.");
+        // a one-letter abbreviation does not end a sentence
+        assert_eq!(lead_excerpt("Läuft gut, z. B. dort. Ende.\n", 300), "Läuft gut, z. B. dort.");
+        // text with no sentence inside the budget is cut at a whole word with an ellipsis
+        let e = lead_excerpt(&"alpha ".repeat(80), 60);
+        assert_eq!(e, "alpha ".repeat(10).trim_end().to_string() + "…");
+        // one long word cannot be cut at all: hard cut; empty stays empty
+        assert!(lead_excerpt(&"x".repeat(400), 300).chars().count() == 301);
+        assert_eq!(lead_excerpt("", 300), "");
+    }
+
+    #[test]
+    fn module_leads_indexed_by_short_id() {
+        let dir = std::env::temp_dir().join(format!("zwleads-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("modules")).unwrap();
+        std::fs::write(dir.join("modules/mod-hunt.md"), "# Hunt\n\nJagt Anzeigen.\n").unwrap();
+        std::fs::write(dir.join("modules/aufbau.md"), "# Aufbau\n\nScannt die Hardware.\n").unwrap();
+        let d = Docs::load_lang(&dir, crate::wiki_i18n::Lang::De);
+        assert_eq!(d.module_leads.get("hunt").map(String::as_str), Some("Jagt Anzeigen."));
+        assert_eq!(d.module_leads.get("aufbau").map(String::as_str), Some("Scannt die Hardware."));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
