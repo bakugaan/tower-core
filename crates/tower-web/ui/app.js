@@ -880,10 +880,23 @@ const qHome = () => qPay({ k: 'module', id: HOME_ID, t: t('start') });
    the name stays on the element via data-title for the hover card (ADR 0020 §3a/§3d). Sidebar keeps labels. */
 const navLbl = s => h('span', { class: 'lbl' }, s);
 /* Main-nav image icons: a module sets zw.navIcons[key] = <image url|data-uri> (key = entity key, page id, or
-   'home' for Start). The header bar (icon-only) renders the image in place of the glyph; the sidebar keeps the
-   glyph. Bar height / image sizing live in app.css. */
+   'home' for Start) or { still, gif } for an animated icon — the still (first frame) shows at rest, the gif
+   runs only while the item is hovered (re-assigning src restarts it at frame 1 and leaving resets the still).
+   The header bar (icon-only) renders the image in place of the glyph; the sidebar keeps the glyph.
+   Bar height / image sizing live in app.css. */
 const navImg = key => document.body.dataset.layout === 'header' ? zw.navIcons?.[key] : null;
-const icoEl = (key, glyph) => { const src = navImg(key); return h('span', { class: 'ico' }, src ? h('img', { class: 'ico-img', src, alt: '' }) : glyph); };
+const icoEl = (key, glyph) => {
+  const v = navImg(key);
+  if (!v) return h('span', { class: 'ico' }, glyph);
+  const anim = typeof v === 'object' && v.gif;
+  const img = h('img', { class: 'ico-img', src: anim ? v.still : v, alt: '' });
+  if (anim) {
+    const play = () => { img.src = v.gif; }, rest = () => { img.src = v.still; };
+    img.addEventListener('pointerenter', play);
+    img.addEventListener('pointerleave', rest);
+  }
+  return h('span', { class: 'ico' }, img);
+};
 function renderSide() {
   const side = $('#side');
   side.innerHTML = '';
