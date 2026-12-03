@@ -879,6 +879,11 @@ const qHome = () => qPay({ k: 'module', id: HOME_ID, t: t('start') });
 /* .lbl wraps every #side nav label: the header layout renders the bar icon-only (CSS hides .lbl there);
    the name stays on the element via data-title for the hover card (ADR 0020 §3a/§3d). Sidebar keeps labels. */
 const navLbl = s => h('span', { class: 'lbl' }, s);
+/* Main-nav image icons: a module sets zw.navIcons[key] = <image url|data-uri> (key = entity key, page id, or
+   'home' for Start). The header bar (icon-only) renders the image in place of the glyph; the sidebar keeps the
+   glyph. Bar height / image sizing live in app.css. */
+const navImg = key => document.body.dataset.layout === 'header' ? zw.navIcons?.[key] : null;
+const icoEl = (key, glyph) => { const src = navImg(key); return h('span', { class: 'ico' }, src ? h('img', { class: 'ico-img', src, alt: '' }) : glyph); };
 function renderSide() {
   const side = $('#side');
   side.innerHTML = '';
@@ -887,7 +892,7 @@ function renderSide() {
   side.append(h('div', { class: 'brand' }, h('a', { class: 'bname', href: homeHref, 'data-href': homeHref, 'data-title': t('start'), title: t('start'), 'data-q': qHome(), onclick: e => { if (e.button || e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); goHome(); } }, `${M.app?.name || ''}`), h('span', { class: 'ver' }, `v${M.app_version || ''}`),
     h('button', { class: 'btn sm pull', title: t('side.reload_title', { kb: zw.keys.display('app.reload') }), 'aria-label': t('side.reload_aria'), onclick: () => location.reload() }, '⤓')));
   paintBusy();
-  if (startSlots().length) side.append(h('div', { class: `nav home ${S.start ? 'on' : ''}`, 'data-href': '#start', 'data-title': 'Start', 'data-q': qHome(), onclick: () => { showStart(); $('#side').classList.remove('open'); } }, h('span', { class: 'ico', html: HOME_SVG }), navLbl(t('start'))));
+  if (startSlots().length) side.append(h('div', { class: `nav home ${S.start ? 'on' : ''}`, 'data-href': '#start', 'data-title': 'Start', 'data-q': qHome(), onclick: () => { showStart(); $('#side').classList.remove('open'); } }, icoEl('home', h('span', { html: HOME_SVG })), navLbl(t('start'))));
   const pins = sideSlots().map(sl => [sl, slotTarget(sl)]).filter(x => x[1]);
   pins.forEach(([sl, t]) => side.append(h('div', { class: `nav pin ${S.start ? '' : sl.kind === 'view' && S.viewId === sl.id && !S.review ? 'on' : ''}`, 'data-href': t.href, 'data-title': t.title, title: t.sub, onclick: () => { S.start = false; t.go(); $('#side').classList.remove('open'); } }, h('span', {}, t.icon), h('span', { class: 'pnm lbl' }, t.title))));
   if (pins.length) side.append(h('div', { class: 'sep' }));
@@ -900,15 +905,15 @@ function renderSide() {
   const close = () => $('#side').classList.remove('open');
   const nav = k => {
     const pg = !ENT(k) && zw.pages[k];
-    if (pg) return h('div', { class: `nav ${S.review && S.page === k && !S.start && !S.hist && !S.doc ? 'on' : ''}`, 'data-href': `#${k}`, 'data-wiki': `module:${k}`, 'data-title': pg.title, 'data-q': qPay({ k: 'module', id: k, t: pg.title }), onclick: () => { pg.show(); close(); } }, h('span', {}, pg.icon || ''), navLbl(pg.title));
-    const e = ENT(k); return h('div', { class: `nav ${S.entity === k && !S.review ? 'on' : ''}`, 'data-href': `#e=${k}`, 'data-title': e.label, 'data-q': qPay({ k: 'module', id: k, t: e.label }), onclick: () => { S.review = false; selectEntity(k); close(); } }, h('span', {}, e.icon), navLbl(e.label));
+    if (pg) return h('div', { class: `nav ${S.review && S.page === k && !S.start && !S.hist && !S.doc ? 'on' : ''}`, 'data-href': `#${k}`, 'data-wiki': `module:${k}`, 'data-title': pg.title, 'data-q': qPay({ k: 'module', id: k, t: pg.title }), onclick: () => { pg.show(); close(); } }, icoEl(k, pg.icon || ''), navLbl(pg.title));
+    const e = ENT(k); return h('div', { class: `nav ${S.entity === k && !S.review ? 'on' : ''}`, 'data-href': `#e=${k}`, 'data-title': e.label, 'data-q': qPay({ k: 'module', id: k, t: e.label }), onclick: () => { S.review = false; selectEntity(k); close(); } }, icoEl(k, e.icon), navLbl(e.label));
   };
   main.forEach(k => side.append(nav(k)));
   side.append(h('div', { class: 'sep' }));
   if (rest.length) { rest.forEach(k => side.append(nav(k))); side.append(h('div', { class: 'sep' })); }
   if (header) side.append(h('div', { class: 'grow' }));   // header bar: tools + menu sit at the right edge
   zwHook('side').forEach(el => side.append(el));
-  side.append(h('div', { class: `nav xr-only ${S.hist ? 'on' : ''}`, 'data-href': '#history', 'data-title': t('history'), onclick: () => { showHistory(); close(); } }, h('span', {}, '↺'), navLbl(t('history'))));
+  side.append(h('div', { class: `nav xr-only ${S.hist ? 'on' : ''}`, 'data-href': '#history', 'data-title': t('history'), onclick: () => { showHistory(); close(); } }, icoEl('history', '↺'), navLbl(t('history'))));
   const wikiTitle = t('wiki.button_title', { app: M.app?.name || '' });
   const openWiki = () => { close(); zw.wiki?.open(null); };
   // 0.8.1: the button carries the wiki's address (Ctrl/⌘/middle/right click = tab/window via the global listeners);
@@ -918,8 +923,8 @@ function renderSide() {
   // the Wiki is app-wide → global header, never #top (the view header holds only view-scoped controls)
   // corner on (ADR 0030): 📖 and the footer live in #corner — no 📖 nav entry, no footer, no .htools
   const corner = cornerOn();
-  if (!header && !corner) side.append(h('div', { class: 'nav', ...wikiAttrs }, h('span', {}, '📖'), navLbl('Wiki')));
-  side.append(h('div', { class: 'nav', onclick: () => openQS() }, h('span', {}, '⌕'), navLbl(t('search')), h('span', { class: 'n' }, zw.keys.display('search.open_alt'))));
+  if (!header && !corner) side.append(h('div', { class: 'nav', ...wikiAttrs }, icoEl('wiki', '📖'), navLbl('Wiki')));
+  side.append(h('div', { class: 'nav', onclick: () => openQS() }, icoEl('search', '⌕'), navLbl(t('search')), h('span', { class: 'n' }, zw.keys.display('search.open_alt'))));
   if (corner) { renderCorner(); return; }
   if (!header) { side.append(footBox()); return; }
   // header bar: the footer (user, font size, theme, sign out, module foot lines) behind one menu button
