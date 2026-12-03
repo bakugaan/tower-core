@@ -95,13 +95,14 @@
     if (raw == null) return null;
     try { return JSON.parse(raw) || null; } catch { return null; }
   }
-  // §3a nav route: {k:'module', id} → the page or module object that owns a tip provider, or null
+  // §3a nav route: {k:'module', id} → the nav route for that token. Every module token is a route: the
+  // kernel card (§3d) answers even when no page/module object carries its own tip; o = null then.
   function navProvider(el) {
     const tok = tokenOf(el);
     if (!tok || tok.k !== 'module' || tok.id == null) return null;
     const z = window.zw || {};
     const o = [z.pages && z.pages[tok.id], z.modules && z.modules[tok.id]].find(o => o && typeof o.tip === 'function');
-    return o ? { o, tok } : null;
+    return o ? { o, tok } : { o: null, tok };
   }
   // the schema entity of a record token when it declares tip fields, else null
   function tipEntity(tok) {
@@ -146,11 +147,31 @@
         return spec;
       });
   }
-  function wikiTip(tok) { return null; }
+  // §3d module card (kernel nav hover): a {k:'module', id} token (nav item, corner tool) asks
+  // GET /api/wiki/lead/<id> → head = "icon Name", body = the first sentence of the module's lead in the docs
+  // dir (modules/<id>.md, read server-side at runtime like all wiki prose; a doc edit shows without deploy).
+  // Plain fetch, never api(): a hover must not fire a login redirect; 404/any error = no card (the caller
+  // falls back to the heading). Cached per token for the page's life — the module wiki is the live view.
+  function wikiTip(tok, el) {
+    if ((tok.k !== 'module' && tok.k !== 'wiki') || tok.id == null) return null;
+    const lang = window.zw?.wiki?.state?.lang === 'de' ? 'de' : 'en';
+    return fetch(`/api/wiki/lead/${encodeURIComponent(tok.id)}?lang=${lang}`, { credentials: 'same-origin' })
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => {
+        if (!d || !d.body) return null;
+        // the card head wears the same icon as the nav item: an entity head carries the registry icon,
+        // a page module's icon lives only in the client page registry — take it off the anchor itself
+        let head = String(d.head || tok.t || '');
+        const ic = String(el?.firstElementChild?.textContent || '').trim();
+        if (ic && !head.startsWith(ic)) head = `${ic} ${head}`.trim();
+        return { kind: 'object', head, body: String(d.body) };
+      })
+      .catch(() => null);
+  }
   function kernelTip(el) {
     const tok = tokenOf(el);
     if (!tok) return null;
-    return tok.k === 'wiki' ? wikiTip(tok) : entityTip(tok);
+    return tok.k === 'module' || tok.k === 'wiki' ? wikiTip(tok, el) : entityTip(tok);
   }
   // a resolved provider spec is cached (a second hover is instant) for ttl ms — unset = for the page's life,
   // 0 = never (the caller skips this); an empty answer is not cached
@@ -180,13 +201,26 @@
     let s = null, ttl;
     const np = navProvider(el);
     if (np) {
-      ttl = np.o.tipTtl;
-      try { s = np.o.tip(el, { id: np.tok.id, token: np.tok }); } catch { s = null; }
+      if (np.o) {
+        ttl = np.o.tipTtl;
+        try { s = np.o.tip(el, { id: np.tok.id, token: np.tok }); } catch { s = null; }
+        // §3d: the module's own card keeps everything it says — the kernel lead fills only what it leaves
+        // open (head = "icon Name", body = the explanation, lead above the module's own body).
+        if (s != null && s !== false) s = Promise.all([Promise.resolve(s), wikiTip(np.tok, el)]).then(([t, card]) => mergeLead(t, card));
+      }
+      if (s == null || s === false) s = wikiTip(np.tok, el);   // §3d default card for a nav without own tip
     }
     if (s == null || s === false) { ttl = undefined; s = moduleTip(el); }
     if (s == null || s === false) s = kernelTip(el);
     if (s != null && s !== false) { if (key != null && ttl !== 0) cacheProvider(s, key, ttl); return s; }
     return fallbackSpec(el);
+  }
+  function mergeLead(t, card) {   // §3d: module spec wins over the lead card, both bodies survive
+    if (!card || t == null || t === false) return t;
+    if (typeof t !== 'object') return card;
+    const m = Object.assign({}, card, t);
+    if (t.body && card.body) m.body = String(card.body) + '\n' + String(t.body);
+    return m;
   }
 
   /* ── renderer ─────────────────────────────────────────────────────────────────────────────────────── */

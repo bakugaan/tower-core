@@ -347,6 +347,34 @@ impl Wiki {
     fn module_name<'a>(&'a self, id: &'a str) -> &'a str {
         self.module(id).map(|m| m.label).unwrap_or(id)
     }
+    /// Nav hover card (ADR 0020 §3d): a module id or entity key → `{head, body}` for the nav tooltip —
+    /// head = icon + name (an entity nav names its own door; a page nav the module), body = the plain-text
+    /// excerpt of the module's lead in the docs dir (`modules/<id>.md`, runtime-read like all prose).
+    /// None = the viewer does not see the module, or the docs carry no lead for it.
+    pub fn lead_of(&self, id: &str) -> Option<Value> {
+        // a wiki-style token ("entity:cases", "module:files") names the same door as the bare id
+        let id = match id.split_once(':') {
+            Some((p, rest)) if p == "entity" || p == "module" => rest,
+            None => id,
+            _ => return None,
+        };
+        let (name, icon, mid) = match registry().get(id) {
+            Some(e) => (e.label, e.icon, self.entity_module(id)),
+            // a page module's icon lives in the client page registry — the tooltip prepends the anchor's own
+            None => {
+                let m = self.module(id)?;
+                (m.label, "", m.id)
+            }
+        };
+        let lead = self.docs.module_leads.get(mid).cloned().or_else(|| {
+            self.docs.prose_of(&format!("module:{mid}")).into_iter().next().map(|(_, md)| md)
+        })?;
+        let body = wiki_docs::lead_excerpt(&lead, 300);
+        if body.is_empty() {
+            return None;
+        }
+        Some(json!({"head": format!("{icon} {name}").trim().to_string(), "body": body}))
+    }
     /// Actions of one module, merged by id (row + selection scope of the same id = one page), in declared order.
     fn action_groups<'a>(&self, m: &'a ModInfo) -> Vec<(&'static str, Vec<&'a RowAction>)> {
         let mut g: Vec<(&'static str, Vec<&RowAction>)> = vec![];

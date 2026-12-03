@@ -748,6 +748,13 @@ async fn wiki_page(State(st): S, axum::Extension(u): axum::Extension<User>, Path
     p.map(Json).ok_or_else(|| ApiError(StatusCode::NOT_FOUND, format!("wiki: {key} not found")))
 }
 
+/// Nav hover card body (ADR 0020 §3d): `id` = a module id or entity key → `{head, body}` from the module's
+/// lead in the docs dir; 404 without a lead (a hover must never be an error path on the client).
+async fn wiki_lead(State(st): S, axum::Extension(u): axum::Extension<User>, Path(id): Path<String>, Q(q): Q<LangQ>) -> R<Json<Value>> {
+    let w = wiki_of(&st, &u.name, q.lang.as_deref());
+    w.lead_of(&id).map(Json).ok_or_else(|| ApiError(StatusCode::NOT_FOUND, format!("lead: {id} has no module lead")))
+}
+
 async fn search(State(st): S, Q(q): Q<TextQ>) -> R<Json<Value>> {
     if q.q.trim().len() < 2 {
         return Ok(Json(json!([])));
@@ -1089,6 +1096,7 @@ pub fn router(st: Arc<AppState>, app_routes: Router<Arc<AppState>>) -> Router {
         .route("/f/{name}", get(file))
         .route("/api/insight/{entity}", post(insight))
         .route("/api/wiki/index", get(wiki_index))
+        .route("/api/wiki/lead/{id}", get(wiki_lead))
         .route("/api/wiki/{key}", get(wiki_page))
         .route("/modules.js", get(modules_js))
         .merge(app_routes);
