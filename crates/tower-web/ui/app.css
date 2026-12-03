@@ -723,13 +723,17 @@ body.wiki-pinned #detail.open { right: min(560px, 100vw); }
 /* ── Header layout (AppSpec.layout = Header, <body data-layout="header">): the sidebar's entries as one bar above
    the page — same #side element and hooks, laid out as a row; the footer sits behind the ☰ button at the right. */
 body[data-layout="header"] #app { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
-body[data-layout="header"] #side { flex-direction: row; align-items: center; gap: 2px; padding: 5px 10px; border-right: 0; border-bottom: 1px solid var(--line); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+body[data-layout="header"] #side { flex-direction: row; align-items: center; gap: 2px; padding: 0 10px; min-height: 60px; border-right: 0; border-bottom: 1px solid var(--line); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }   /* 0 vertical padding: image icons touch the bar's top/bottom edge (2026-12-03) */
 body[data-layout="header"] #side::-webkit-scrollbar { display: none; }
 body[data-layout="header"] #side .brand { flex: none; padding: 0 14px 0 4px; font-size: var(--fs-2xl); }
 body[data-layout="header"] #side .brand .pull { display: inline-flex; margin-left: 10px; }   /* ⤓ stays next to the version in the bar too (0.4.4) */
-body[data-layout="header"] #side .nav { flex: none; white-space: nowrap; padding: 5px 10px; }
+body[data-layout="header"] #side .nav { flex: none; white-space: nowrap; padding: 5px 10px; height: 60px; }
 body[data-layout="header"] #side .nav.home { margin-bottom: 0; }
-body[data-layout="header"] #side .nav > span:first-child { flex: none; }
+body[data-layout="header"] #side .nav > span:first-child { flex: none; height: 100%; align-items: center; }
+/* Image icons (zw.navIcons, 2026-12-03): a nav item with an image drops its padding, the image fills the bar
+   top-to-bottom (same height for every icon) and its own box left-to-right; the glyph items keep their padding. */
+body[data-layout="header"] #side .nav:has(.ico-img) { padding: 0; }
+body[data-layout="header"] #side .nav .ico-img { height: 100%; width: auto; display: block; }
 /* Icon-only bar (2026-12-03): labels + the ⌘K hint vanish in the header layout; the name lives in the hover
    card (data-q module route, ADR 0020 §3a/§3d). The sidebar layout keeps both, unchanged. */
 body[data-layout="header"] #side .nav .lbl, body[data-layout="header"] #side .nav .n { display: none; }
