@@ -730,7 +730,9 @@ body[data-layout="header"] #side .brand .pull { display: inline-flex; margin-lef
 body[data-layout="header"] #side .nav { flex: none; white-space: nowrap; padding: 5px 10px; }
 body[data-layout="header"] #side .nav.home { margin-bottom: 0; }
 body[data-layout="header"] #side .nav > span:first-child { flex: none; }
-body[data-layout="header"] #side .nav.pin .pnm { max-width: 160px; }
+/* Icon-only bar (2026-12-03): labels + the ⌘K hint vanish in the header layout; the name lives in the hover
+   card (data-q module route, ADR 0020 §3a/§3d). The sidebar layout keeps both, unchanged. */
+body[data-layout="header"] #side .nav .lbl, body[data-layout="header"] #side .nav .n { display: none; }
 body[data-layout="header"] #side .sep { flex: none; width: 1px; height: 18px; margin: 0 6px; }
 body[data-layout="header"] #side .grow { flex: 1 1 0; min-width: 8px; }
 /* 📖 + ☰: pinned at the right edge at every width — when pins + nav overflow the bar scrolls sideways under it */
@@ -747,7 +749,7 @@ body[data-layout="header"].has-wt #detail[data-mode="full"], body[data-layout="h
 @media (max-width: 820px) {
   body[data-layout="header"] #side { position: static; width: auto; transform: none; box-shadow: none; background: none; padding: 4px 6px; }
   body[data-layout="header"] #menu { display: none; }
-  body[data-layout="header"] #side .nav .n, body[data-layout="header"] #side .brand .ver { display: none; }
+  body[data-layout="header"] #side .brand .ver { display: none; }
   body[data-layout="header"] #side .brand { font-size: var(--fs-xl); padding-right: 8px; }
 }
 
