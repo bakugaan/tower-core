@@ -8,6 +8,9 @@
   -webkit-mask: var(--q-icon) center / contain no-repeat; mask: var(--q-icon) center / contain no-repeat; }
 #qghost .q-emoji { position: absolute; right: -4px; bottom: -4px; font-size: 15px; line-height: 1; }
 #qghost .q-emoji.solo { position: static; font-size: 20px; }
+/* module image icons (zw.navIcons via app.js icoEl, header layout): the solo icon fills the box, the badge stays small */
+#qghost .q-emoji .ico-img { width: 18px; height: 18px; object-fit: contain; display: block; }
+#qghost .q-emoji.solo .ico-img { width: 30px; height: 30px; }
 #qghost .q-thumb { width: 64px; height: 64px; object-fit: cover; border-radius: var(--radius);
   border: 1px solid var(--line-strong); background: var(--surface); }
 #qghost .q-chip { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -34,6 +37,8 @@ body.q-armed.q-no, body.q-armed.q-no * { cursor: not-allowed !important; }   /* 
 #qbar .qslot.full:hover { border-color: var(--accent); }
 #qbar .qslot.empty { cursor: default; background: transparent; border-style: dashed; }
 #qbar .qslot.dim .qi { opacity: .35; }
+#qbar .qslot .ico-img { width: 34px; height: 34px; object-fit: contain; display: block; }   /* module image icon (app.js icoEl) fills the slot */
+#qbar .qslot:has(.ico-img) .qn { z-index: 1; color: var(--ink); text-shadow: 0 0 2px var(--bg), 0 0 2px var(--bg); }
 #qbar .qn { position: absolute; left: 3px; top: 1px; font: 9px/1 var(--font-mono); color: var(--faint); }
 body.q-armed #qbar .qslot { border-color: var(--accent); border-style: solid; }
 body.xray #qbar { bottom: 44px; }
