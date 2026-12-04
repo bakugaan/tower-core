@@ -633,8 +633,8 @@ function ctxMenu(el, x, y) {
   items.push([t('ctx.new_tab'), k.tab, () => openIn(href, 'tab', title)], [t('ctx.new_window'), k.win, () => openIn(href, 'window', title)]);
   if (did) items.push(null, [TAURI ? t('ctx.open_with') : t('ctx.download'), '', () => openIn(href, 'system')]);
   items.push(null, [t('ctx.copy_link'), '', () => copyToClipboard(absLink(href), t('toast.copied_link'))]);
-  const wr = zw.wiki?.ref(el);   // ADR 0014: the same resolver as MOD + middle click
-  if (wr) items.push([t('ctx.wiki_explain'), `${MOD}+Mittelklick`, () => zw.wiki.open(wr.key, wr.rec)]);
+  // ADR 0014: the same verb as MOD + middle click — never empty (element card, page, area fall back)
+  if (zw.wiki) items.push([t('ctx.wiki_explain'), `${MOD}+Mittelklick`, () => zw.wiki.explain(el)]);
   const rec = ctxRecord(el);   // Delete = the kernel soft delete (trash), undo toast like the bulk trash; always last
   if (rec) items.push(null, [t('ctx.delete'), '', () => ctxDelete(rec), 'danger']);
   const p = pop(el, p => {

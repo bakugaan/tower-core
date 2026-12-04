@@ -196,9 +196,14 @@ pub trait Module: Send + Sync {
     /// (e.g. `"sale"` with the sold rows' ids), every module sees it and ignores the names it does not know.
     /// The kernel never fires one itself; the event names are the app's vocabulary.
     fn on_event(&self, _host: &Arc<Host>, _event: &str, _ids: &[i64]) {}
-    /// The module's crate dir relative to the app workspace, shown in the wiki (None = convention
-    /// `crates/<App::bin>-<id>`; the domain module `crates/<id>-domain`).
+    /// The module's crate dir, shown in the wiki and used to place the module in a repo: relative = inside the
+    /// app's own repo (`crates/mod-x`), `~/projects/<repo>/crates/<crate>` = another repo (a shared module).
+    /// None = convention `crates/<App::bin>-<id>`; the domain module `crates/<id>-domain`.
     fn crate_dir(&self) -> Option<&'static str> {
+        None
+    }
+    /// Wiki entries of the module's own key family (e.g. `repo:<name>`) — see [`crate::wiki::WikiSource`].
+    fn wiki_source(&self) -> Option<Arc<dyn crate::wiki::WikiSource>> {
         None
     }
     /// Seed data, run by `Db::open` after every module's migrations (idempotent: check before inserting).

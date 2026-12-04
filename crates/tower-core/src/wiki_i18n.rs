@@ -569,7 +569,7 @@ const DE: &[(&str, &str)] = &[
     ("Dependency direction", "Abhängigkeitsrichtung"),
     ("Prove", "Beweisen"),
     ("Change the kernel", "Kernel ändern"),
-    ("Try before tagging", "Vor dem Taggen ausprobieren"),
+    ("Try an unmerged kernel", "Unveröffentlichten Kernel ausprobieren"),
     ("Versioning", "Versionierung"),
     ("Docs", "Doku"),
     ("What it does", "Was er tut"),
@@ -587,6 +587,13 @@ const DE: &[(&str, &str)] = &[
     ("Unreachable", "Nicht erreichbar"),
     ("Attach to a record", "An einen Datensatz hängen"),
     ("Find on disk", "Auf der Platte finden"),
+    ("Kernel", "Kernel"),
+    ("Shared modules", "Geteilte Module"),
+    ("App", "App"),
+    ("Kernel: domain-free, compiled into every app on the platform and naming none of them (ADR 0016).", "Kernel: fachfrei, in jede App der Plattform kompiliert und ohne eine davon zu nennen (ADR 0016)."),
+    ("Shared module: one crate in tower-modules that each app compiles as its own instance (ADR 0022).", "Geteiltes Modul: eine Crate in tower-modules, die jede App als eigene Instanz kompiliert (ADR 0022)."),
+    ("Docs: prose read at runtime from {ENV}_DOC, so an edit shows without a deploy.", "Doku: Prosa, zur Laufzeit aus {ENV}_DOC gelesen — eine Änderung wirkt ohne Deploy."),
+    ("App: lives only in the repo of {APP_NAME} and meets the kernel through the module contract.", "App: liegt nur im Repo von {APP_NAME} und trifft den Kernel über den Modulvertrag."),
 ];
 
 #[cfg(test)]

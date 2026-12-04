@@ -62,6 +62,8 @@ pub struct ToolInfo {
     pub name: &'static str,
     pub writer: bool,
     pub module: &'static str,
+    /// A kernel tool (`tower_mcp::core_tools()`, attached to the domain module), not one of the module's own.
+    pub kernel: bool,
     pub def: Value,
 }
 
@@ -96,6 +98,21 @@ pub struct Wiki {
     pub docs: Docs,
     /// Language of the generated text (personal pref `wiki_lang`; source text = English).
     pub lang: Lang,
+    /// The modules' own wiki entries ([`Module::wiki_source`]): (module id, source), in module order.
+    pub sources: Vec<(&'static str, Arc<dyn WikiSource>)>,
+}
+
+/// A module's own wiki key family (e.g. `repo:<name>`): entries for the index and the pages behind them.
+/// A source page runs through the same tail as a kernel page — key, category, place in the system, glossary,
+/// Architecture/Background prose (`<!-- wiki:<key> -->` markers), "Mentioned in" — and the staleness guard
+/// ([`Wiki::dead_links`]) and the "every index key renders" test cover it like any kernel key.
+pub trait WikiSource: Send + Sync {
+    /// Index entries. Called on every index build (several times per page): no I/O, and never `w.index()`.
+    fn entries(&self, w: &Wiki) -> Vec<IndexEntry>;
+    /// One page as kernel page JSON (`kind, kinds, name, icon, stats, sections`); None = not this source's key.
+    /// Keys without a `:` reach a source too (`repos`). May do I/O (it runs once per page request). A page about
+    /// a repo itself sets `"repo": "<dir>"` and is placed in that repo instead of in the source's module.
+    fn page(&self, w: &Wiki, key: &str) -> Option<Value>;
 }
 
 #[derive(Serialize)]
@@ -287,15 +304,21 @@ impl Wiki {
     pub fn new(mods: &[Arc<dyn Module>], core_tools: &[McpTool], user: &str) -> Wiki {
         let domain = mods.first().map(|m| m.id()).unwrap_or_default();
         let mut out = vec![];
+        let mut sources = vec![];
         for m in mods.iter().filter(|m| permits(user, m.permission())) {
             let id = m.id();
             let mut tools: Vec<ToolInfo> = vec![];
             if id == domain {
-                tools.extend(core_tools.iter().map(|t| ToolInfo { name: t.name, writer: t.writer, module: id, def: (t.def)() }));
+                // `core_tools` = the kernel's tools, optionally merged with the domain module's own
+                let own: Vec<&str> = m.mcp_tools().iter().map(|t| t.name).collect();
+                tools.extend(core_tools.iter().map(|t| ToolInfo { name: t.name, writer: t.writer, module: id, kernel: !own.contains(&t.name), def: (t.def)() }));
             }
             // the domain module's own tools may already be in `core_tools` (the app's full tools/list order)
             let own: Vec<McpTool> = m.mcp_tools().into_iter().filter(|t| !tools.iter().any(|x| x.name == t.name)).collect();
-            tools.extend(own.iter().map(|t| ToolInfo { name: t.name, writer: t.writer, module: id, def: (t.def)() }));
+            tools.extend(own.iter().map(|t| ToolInfo { name: t.name, writer: t.writer, module: id, kernel: false, def: (t.def)() }));
+            if let Some(s) = m.wiki_source() {
+                sources.push((id, s));
+            }
             out.push(ModInfo {
                 id,
                 label: m.label(),
@@ -309,7 +332,7 @@ impl Wiki {
                 crate_dir: m.crate_dir(),
             });
         }
-        Wiki { mods: out, domain, docs: Docs::empty(), lang: Lang::En }
+        Wiki { mods: out, domain, docs: Docs::empty(), lang: Lang::En, sources }
     }
 
     /// Attach the prose layer (`Docs::load(&wiki_docs::default_root())` on the server).
@@ -324,7 +347,8 @@ impl Wiki {
         self
     }
 
-    fn module(&self, id: &str) -> Option<&ModInfo> {
+    /// A linked module the viewer sees.
+    pub fn module(&self, id: &str) -> Option<&ModInfo> {
         self.mods.iter().find(|m| m.id == id)
     }
     fn tools(&self) -> impl Iterator<Item = &ToolInfo> {
@@ -337,7 +361,8 @@ impl Wiki {
     fn entity_module(&self, ek: &str) -> &'static str {
         self.mods.iter().find(|m| m.entities.contains(&ek)).map(|m| m.id).unwrap_or(self.domain)
     }
-    fn crate_of(&self, module: &str) -> String {
+    /// The module's crate dir as declared ([`Module::crate_dir`]) or by convention.
+    pub fn crate_of(&self, module: &str) -> String {
         match self.module(module).and_then(|m| m.crate_dir) {
             Some(d) => d.to_string(),
             None => crate_of(module, self.domain),
@@ -444,6 +469,9 @@ impl Wiki {
         for t in &self.docs.terms {
             v.push(e(format!("term:{}", t.slug), t.name.replace('`', ""), "📖", "terms", t.group.clone()));
         }
+        for (_, s) in &self.sources {
+            v.extend(s.entries(self));
+        }
         // guides lead the index (first tab), in their numbered order
         let mut g: Vec<IndexEntry> = self.docs.guides.iter().map(|x| e(format!("guide:{}", x.slug), x.title.clone(), "📘", "guides", tr(self.lang, "Guides").into())).collect();
         g.append(&mut v);
@@ -460,7 +488,9 @@ impl Wiki {
     /// One page; `c` reads live data (select options, the record's values); `record` = a row id of the
     /// page's entity. `Ok(None)` = unknown key.
     pub fn page(&self, c: Option<&Connection>, key: &str, record: Option<i64>) -> Result<Option<Value>> {
-        let Some((kind, rest)) = key.split_once(':') else { return Ok(None) };
+        // a key without `:` (`repos`) can only be a module source's
+        let (kind, rest) = key.split_once(':').unwrap_or((key, ""));
+        let mut source = None;
         let reg = registry();
         let mut page = match kind {
             "entity" => match reg.get(rest) {
@@ -519,7 +549,13 @@ impl Wiki {
                 Some(g) => self.guide_page(g),
                 None => return Ok(None),
             },
-            _ => return Ok(None),
+            _ => match self.sources.iter().find_map(|(mid, s)| s.page(self, key).map(|p| (*mid, p))) {
+                Some((mid, p)) => {
+                    source = Some(mid);
+                    p
+                }
+                None => return Ok(None),
+            },
         };
         page["key"] = json!(key);
         let index = self.index();
@@ -530,6 +566,13 @@ impl Wiki {
         // Part 3 sections, always last in template order: Architektur (Tiefe only), Hintergrund, Erwähnt in
         let names: HashMap<&str, (&str, &str)> = index.iter().map(|e| (e.key.as_str(), (e.icon.as_str(), e.name.as_str()))).collect();
         let name_of = |k: &str| names.get(k).map(|(i, n)| (i.to_string(), n.to_string()));
+        // the head block: where this lives (layer › repo › crate › module) and what the glossary calls it; a source
+        // page about a repo itself (`"repo": "<dir>"`) is placed in that repo, not in its module's
+        let own_repo = source.and(page["repo"].as_str()).map(|r| Place { layer: self.layer_of(r), repo: r.to_string(), unit: String::new(), module: None });
+        if let Some(pl) = own_repo.or_else(|| self.place(kind, rest, source)) {
+            let pj = self.place_json(&pl, kind, rest, &page, &|k| names.contains_key(k));
+            page["place"] = pj;
+        }
         let mut extra = vec![];
         let arch = self.architektur(key, kind, rest);
         if !arch.is_empty() {
@@ -1087,8 +1130,8 @@ pub const CONCEPTS: &[Concept] = &[
         key: "ui:wiki", name: "Wiki", icon: "📖", group: "View", kinds: &["UI", "Reference"], adrs: &["0014"],
         stats: &[("Open","📖 at the top · Ctrl/⌘ + middle click on something · Ctrl/⌘+K · right click „Im Wiki erklären“"), ("Address","#wiki=<key>")],
         how: &[("Explain something","Hold Ctrl (Mac: ⌘) and click a cell, property or action with the middle mouse button"), ("Browse","◀ ▶ · Alt+←/→ (Mac ⌘[ ⌘]) · mouse back/forward"), ("Depth","on = tables, source files, schemas, architecture chain; off = usage only"), ("Pin","Side panel on the right, follows the open record")],
-        chain: &[("ui/wiki.js wikiRef(el)","Element → entry: data-wiki › data-act › data-q › relation chip › data-f/.pk[data-fk] › data-href"), ("GET /api/wiki/{key}?record=","api.rs wiki_page → tower_core::wiki::Wiki::page"), ("tower_core::wiki","Facts from registry() + module walk (actions, jobs, MCP tools)"), ("tower_core::wiki_docs","Prose at runtime from {ENV}_DOC (changeable without a deploy)")],
-        src: &[("crates/tower-core/src/wiki.rs","Page building"), ("crates/tower-core/src/wiki_docs.rs","Prose + guides"), ("crates/tower-web/ui/wiki.js","Window + click verb"), ("crates/tower-core/ui/resolve.js","wikiRef · qRef")],
+        chain: &[("resolve.js wikiRef(el)","Element → entry: data-wiki › data-act › data-q › relation chip › data-f/.pk[data-fk] › data-href"), ("resolve.js wikiTrace(el)","Nothing on the ladder → the page around it (module page, entity view), else its frame area (main header, sub header, …); the element itself rides along as the card on top (selector path, Copy for prompt)"), ("GET /api/wiki/{key}?record=","api.rs wiki_page → tower_core::wiki::Wiki::page"), ("tower_core::wiki","Facts from registry() + module walk (actions, jobs, MCP tools, Module::wiki_source); every page gets its place: layer › repo › crate › module + glossary names"), ("tower_core::wiki_docs","Prose at runtime from {ENV}_DOC (changeable without a deploy)")],
+        src: &[("crates/tower-core/src/wiki.rs","Page building · place · WikiSource"), ("crates/tower-core/src/wiki_docs.rs","Prose + guides"), ("crates/tower-web/ui/wiki.js","Window + click verb + element card"), ("crates/tower-core/ui/resolve.js","wikiRef · wikiTrace · qRef")],
         refs: &["platform:docs", "ui:alt-view", "ui:search"],
     },
     Concept {
@@ -1244,17 +1287,17 @@ pub const CONCEPTS: &[Concept] = &[
         refs: &["platform:jobs", "platform:database", "platform:dev"],
     },
     Concept {
-        key: "platform:repos", name: "Repositories & crates", icon: "🗂", group: "Build", kinds: &["Platform", "Architecture"], adrs: &["0016", "0022"],
-        stats: &[("Kernel","~/projects/tower-core — crates tower-core · tower-web · tower-auth · tower-files · tower-mcp · tower-queue; tags v0.x.y"), ("Shared modules","~/projects/tower-modules — mod-mail · mod-lab · mod-repos · mod-dossier; tags v0.1.x"), ("This app","~/projects/{APP_NAME} — {APP_BIN}-server · {APP_BIN}-mcp · the app's own module crates"), ("Docs","~/{DOC_HOME} — own git repo, the prose of this wiki ({ENV}_DOC)"), ("Pinning","git = \"file:///home/julian/projects/<repo>\", tag = \"v…\" — no network, nothing pushed")],
-        how: &[("Live versions","version badge in the sidebar: hover = every repo's version, click = Repositories with the git history"), ("Where a change goes","domain-free → tower-core · used by two apps → tower-modules · one app only → the app's crates/"), ("Dependency direction","server → modules → helpers → tower-core; never sideways")],
-        chain: &[("app Cargo.toml","pins tower-* and mod-* by git tag in [workspace.dependencies]"), ("cargo update -p tower-core","after a tag bump — Cargo caches file:// git deps"), ("tests/purity.rs","kernel crates name no app and no business word"), ("/health","{ok, app, version} of the running binary")],
-        src: &[("Cargo.toml","[workspace.dependencies] — the pinned tags"), ("crates/tower-core/tests/purity.rs","kernel purity guard")],
+        key: "platform:repos", name: "Repositories & crates", icon: "🗂", group: "Build", kinds: &["Platform", "Architecture"], adrs: &["0016", "0022", "0036"],
+        stats: &[("Kernel","~/projects/tower-core — crates tower-core · tower-web · tower-auth · tower-files · tower-mcp · tower-queue"), ("Shared modules","~/projects/tower-modules — mod-mail · mod-lab · mod-repos · mod-dossier"), ("This app","~/projects/{APP_NAME} — {APP_BIN}-server · {APP_BIN}-mcp · the app's own module crates"), ("Docs","~/{DOC_HOME} — own git repo, the prose of this wiki ({ENV}_DOC)"), ("Consumed by","path = \"../tower-core/crates/<crate>\" — the kernel's master checkout is a build input (ADR 0036); tags v<version> are version markers only")],
+        how: &[("Live versions","version badge in the header: hover = every repo's version, click = Repositories; each repo page lists its crates, the modules built from them, what it depends on and its git history"), ("Where a change goes","domain-free → tower-core · used by two apps → tower-modules · one app only → the app's crates/"), ("Dependency direction","server → modules → helpers → tower-core; never sideways")],
+        chain: &[("app Cargo.toml","[workspace.dependencies]: tower-* and mod-* by path to the kernel master checkouts"), ("deploy.py <kernel repo>","runs cargo test --workspace in every consumer before the kernel merge stands"), ("tests/purity.rs","kernel crates name no app and no business word"), ("/health","{ok, app, version} of the running binary")],
+        src: &[("Cargo.toml","[workspace.dependencies] — the kernel path deps"), ("crates/tower-core/tests/purity.rs","kernel purity guard")],
         refs: &["platform:dev", "platform:modules", "platform:queue", "platform:deploy"],
     },
     Concept {
         key: "platform:dev", name: "Development workflow", icon: "🛠", group: "Build", kinds: &["Platform", "Operations"], adrs: &["0016"],
         stats: &[("Branch","git worktree add -b <br> ../<repo>-<br> master — main checkouts stay on master"), ("Sandbox","DB copy (SQLite backup API) + {APP_BIN}-server serve --port 8899 --insecure-cookie"), ("Ship","/deploy: deploy.py <repo> <branch> — merge + deploy only on Philip's go")],
-        how: &[("Start","one worktree per repo you touch"), ("Prove","cargo test --workspace · cargo build --release · own HTTP check on the sandbox"), ("Change the kernel","tower-core → tag → tower-modules bumps the tag → tag → both apps bump both tags"), ("Try before tagging","temporary [patch.\"file:///home/julian/projects/tower-core\"] with path = \"../tower-core-<br>/crates/<crate>\" — never committed"), ("Versioning","+0.0.1 per change; a minor step only when Philip says so; never move a tag"), ("Docs","doc set + changelog updated in the same session as the code")],
+        how: &[("Start","one worktree per repo you touch"), ("Prove","cargo test --workspace · cargo build --release · own HTTP check on the sandbox"), ("Change the kernel","deploy tower-core (then tower-modules); each app picks the change up on its next deploy — no tag bumps"), ("Try an unmerged kernel","point the app worktree's path deps at ../tower-core-<br>/crates/<crate>, test, then revert that edit before committing"), ("Versioning","+0.0.1 per change; a minor step only when Philip says so; never move a tag"), ("Docs","doc set + changelog updated in the same session as the code")],
         chain: &[("deploy.py <repo> <branch>","flock · merge-tree conflict precheck · --no-ff merge · version = max(master, live, tags) + 0.0.1"), ("CI","the repo's ci command; failure resets master (exit 3)"), ("swap","DB backup · target/release → data/bin (old copy kept as <bin>-<oldversion>)"), ("restart + /health","version must match, else full rollback (exit 4)"), ("kernel repos","tagged v<version>; tower-queued redeploys only when crates/tower-queue/ changed")],
         src: &[("~/cmd-center/projects/hermes/skills/devops/deploy/scripts/deploy.py","the deploy pipeline"), ("~/cmd-center/projects/hermes/skills/devops/deploy/scripts/repos.toml","per-repo CI, services, health URLs")],
         refs: &["platform:repos", "platform:deploy", "platform:docs", "platform:modules"],
@@ -1361,9 +1404,26 @@ impl Wiki {
         let low = t.name.to_lowercase().replace('`', "");
         let mut words: Vec<String> = low.split(|c: char| !c.is_alphanumeric() && c != '_').map(str::to_string).collect();
         words.extend(t.md.split('`').skip(1).step_by(2).flat_map(|c| c.split([',', ' ']).map(|w| w.trim().to_string()).collect::<Vec<_>>()));
+        let mut linked: Vec<String> = vec![];
         for e in &registry().entities {
             if words.iter().any(|w| w == e.key) {
+                linked.push(format!("entity:{}", e.key));
                 s.add("verwendet_in", slot(format!("entity:{}", e.key), e.label, e.icon, None));
+            }
+        }
+        // every entry this term names (same matching as the glossary line on those pages): the term → the things
+        let names = term_names(t);
+        for e in self.index().into_iter().filter(|e| !e.key.starts_with("term:")) {
+            if linked.contains(&e.key) {
+                continue;
+            }
+            let tail = e.key.split_once(':').map(|(_, r)| r.rsplit('.').next().unwrap_or(r)).unwrap_or(&e.key);
+            if names.contains(&norm(&e.name)) || names.contains(&norm(tail)) {
+                s.add("verwendet_in", slot(e.key.clone(), e.name, &e.icon, Some(e.subgroup)));
+                linked.push(e.key);
+                if linked.len() >= 16 {
+                    break;
+                }
             }
         }
         let stats = vec![stat(tr(self.lang, "Term"), t.name.replace('`', "")), stat(tr(self.lang, "Group"), crate::wiki_i18n::de(t.group.as_str()).map(String::from).unwrap_or_else(|| t.group.as_str().to_string()))];
@@ -1532,6 +1592,162 @@ impl Wiki {
     }
 }
 
+// ── place in the system + glossary names ────────────────────────────────────
+
+/// The platform's own repos (not an app's): the kernel and the shared modules.
+const KERNEL_REPO: &str = "tower-core";
+const SHARED_REPO: &str = "tower-modules";
+
+/// Where an entry lives: its layer (`kernel` · `shared` · `app` · `docs`), its repo (dir under `~/projects`),
+/// the crate dir or doc file inside that repo, and the module that owns it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Place {
+    pub layer: &'static str,
+    pub repo: String,
+    pub unit: String,
+    pub module: Option<&'static str>,
+}
+
+/// A name as the glossary matcher compares it: lower case, alphanumerics only, `(…)` parts dropped —
+/// „Quick bar“ = „quickbar“, „Image Lab (🎨)“ = „imagelab“, `tower-core` = „towercore“.
+pub fn norm(s: &str) -> String {
+    let mut out = String::new();
+    let mut depth = 0u32;
+    for c in s.chars() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            _ if depth > 0 => {}
+            c if c.is_alphanumeric() => out.extend(c.to_lowercase()),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The names a glossary term goes by: its name split at `/`, each [`norm`]ed, at least 3 characters.
+fn term_names(t: &wiki_docs::Term) -> Vec<String> {
+    t.name.split('/').map(norm).filter(|n| n.chars().count() >= 3).collect()
+}
+
+impl Wiki {
+    /// The app's own repo dir under `~/projects`: the app name in lower case.
+    pub fn app_repo() -> String {
+        crate::app::get().name.to_lowercase()
+    }
+    /// The docs repo: the doc root's dir name (None without docs).
+    pub fn docs_repo(&self) -> Option<String> {
+        self.docs.root.as_ref().and_then(|r| r.file_name()).map(|n| n.to_string_lossy().into_owned())
+    }
+    /// The layer of a repo: `kernel` (tower-core) · `shared` (tower-modules) · `docs` (the doc root) · `app`.
+    pub fn layer_of(&self, repo: &str) -> &'static str {
+        if repo == KERNEL_REPO {
+            "kernel"
+        } else if repo == SHARED_REPO {
+            "shared"
+        } else if self.docs_repo().as_deref() == Some(repo) {
+            "docs"
+        } else {
+            "app"
+        }
+    }
+    /// Repo + crate dir of a module: `~/projects/<repo>/<dir>` → (repo, dir); a relative dir is the app's repo.
+    pub fn module_home(&self, mid: &str) -> (String, String) {
+        let d = self.crate_of(mid);
+        match d.split_once("projects/").and_then(|(_, r)| r.split_once('/')) {
+            Some((repo, dir)) => (repo.to_string(), dir.to_string()),
+            None => (Self::app_repo(), d),
+        }
+    }
+    fn module_place(&self, mid: &'static str) -> Place {
+        let (repo, unit) = self.module_home(mid);
+        Place { layer: self.layer_of(&repo), repo, unit, module: Some(mid) }
+    }
+
+    /// Where the entry `<kind>:<rest>` lives; `source` = the module whose [`WikiSource`] answered the key.
+    /// None = nothing to place (an unknown key).
+    pub fn place(&self, kind: &str, rest: &str, source: Option<&'static str>) -> Option<Place> {
+        let kernel = |unit: String| Place { layer: "kernel", repo: KERNEL_REPO.into(), unit, module: None };
+        let docs = |file: &str| self.docs_repo().map(|repo| Place { layer: "docs", repo, unit: file.to_string(), module: None });
+        let ent = |ek: &str| registry().get(ek).map(|e| self.module_place(self.entity_module(e.key)));
+        match kind {
+            "entity" => ent(rest),
+            "field" | "rel" => ent(rest.split_once('.')?.0),
+            "module" => self.module(rest).map(|m| self.module_place(m.id)),
+            "action" | "job" => self.module(rest.split_once('.')?.0).map(|m| self.module_place(m.id)),
+            "mcp" => self.tool(rest).map(|t| if t.kernel { kernel("crates/tower-mcp".into()) } else { self.module_place(t.module) }),
+            "ui" | "platform" => {
+                // the first kernel crate among the concept's source files
+                let c = concept(&format!("{kind}:{rest}"))?;
+                let unit = c.src.iter().find_map(|(f, _)| f.strip_prefix("crates/").and_then(|r| r.split('/').next()).filter(|cr| cr.starts_with("tower-")));
+                Some(kernel(unit.map(|cr| format!("crates/{cr}")).unwrap_or_default()))
+            }
+            "adr" => docs(&self.docs.adr(rest)?.file),
+            "term" => docs("glossary.md"),
+            "guide" => docs(&self.docs.guide(rest)?.file),
+            _ => source.map(|m| self.module_place(m)),
+        }
+    }
+
+    /// The first glossary term going by the [`norm`]ed name `n`.
+    fn term_by_name(&self, n: &str) -> Option<&wiki_docs::Term> {
+        self.docs.terms.iter().find(|t| term_names(t).iter().any(|x| x == n))
+    }
+
+    /// The head block of a page (`place`): crumbs layer › repo › crate › module (each a wiki link when that page
+    /// exists — `has`), one sentence on how the layer relates to the rest, and the glossary terms that name this
+    /// very thing, then the term for its kind (an entity, a module, …).
+    fn place_json(&self, p: &Place, kind: &str, rest: &str, page: &Value, has: &dyn Fn(&str) -> bool) -> Value {
+        let app = crate::app::get().name;
+        let (lname, licon, lterm, note) = match p.layer {
+            "kernel" => (tr(self.lang, "Kernel"), "⚙", norm("kernel"), tr(self.lang, "Kernel: domain-free, compiled into every app on the platform and naming none of them (ADR 0016).")),
+            "shared" => (tr(self.lang, "Shared modules"), "🧩", norm(SHARED_REPO), tr(self.lang, "Shared module: one crate in tower-modules that each app compiles as its own instance (ADR 0022).")),
+            "docs" => (tr(self.lang, "Docs"), "📚", String::new(), tr(self.lang, "Docs: prose read at runtime from {ENV}_DOC, so an edit shows without a deploy.")),
+            _ => (tr(self.lang, "App"), "▣", norm(app), tr(self.lang, "App: lives only in the repo of {APP_NAME} and meets the kernel through the module contract.")),
+        };
+        let term_key = |t: &wiki_docs::Term| format!("term:{}", t.slug);
+        let mut crumbs = vec![json!({"ref": self.term_by_name(&lterm).map(term_key), "name": lname, "icon": licon, "title": note})];
+        let repo_key = format!("repo:{}", p.repo);
+        crumbs.push(json!({"ref": has(&repo_key).then_some(repo_key), "name": p.repo, "icon": "🗂", "title": format!("~/projects/{}", p.repo)}));
+        if !p.unit.is_empty() {
+            let icon = if p.layer == "docs" { "📄" } else { "📦" };
+            crumbs.push(json!({"name": p.unit.rsplit('/').next().unwrap_or(&p.unit), "icon": icon, "title": p.unit}));
+        }
+        if let Some(m) = p.module.filter(|_| kind != "module") {
+            crumbs.push(json!({"ref": format!("module:{m}"), "name": self.module_name(m), "icon": "🧩"}));
+        }
+        // the glossary: names of this very thing (page name, key tail, entity singular, module label) …
+        let mut cands = vec![norm(page["name"].as_str().unwrap_or("")), norm(rest.rsplit('.').next().unwrap_or(rest))];
+        if let Some(e) = matches!(kind, "entity").then(|| registry().get(rest)).flatten() {
+            cands.push(norm(e.singular));
+        }
+        if let Some(m) = p.module.filter(|_| kind == "module").and_then(|m| self.module(m)) {
+            cands.push(norm(m.label));
+        }
+        let mut terms: Vec<Value> = vec![];
+        let mut seen: Vec<&str> = vec![];
+        if !matches!(kind, "term" | "adr" | "guide") {
+            for t in self.docs.terms.iter().filter(|t| term_names(t).iter().any(|n| cands.contains(n))).take(3) {
+                seen.push(&t.slug);
+                terms.push(json!({"ref": term_key(t), "name": t.name.replace('`', ""), "note": wiki_docs::lead_excerpt(&t.md, 180)}));
+            }
+        }
+        // … then what the glossary calls this kind of thing
+        let kind_term = match kind {
+            "entity" => "entity",
+            "field" => "prop",
+            "module" => "module",
+            "action" => "rowaction",
+            "job" => "jobkind",
+            _ => "",
+        };
+        if let Some(t) = self.term_by_name(kind_term).filter(|t| !seen.contains(&t.slug.as_str())) {
+            terms.push(json!({"ref": term_key(t), "name": t.name.replace('`', ""), "note": wiki_docs::lead_excerpt(&t.md, 180), "kind": true}));
+        }
+        json!({"layer": p.layer, "crumbs": crumbs, "note": note, "terms": terms})
+    }
+}
+
 /// The page key a UI element resolves to (one resolver for the click verb and, later, the pipette — ADR 0011).
 /// Mirrors `wikiKeyOf()` in `ui/wiki.js`; kept here so tests pin the grammar.
 pub fn key_for(entity: Option<&str>, field: Option<&str>, action: Option<(&str, &str)>) -> Option<String> {
@@ -1620,6 +1836,95 @@ mod tests {
         let dead = Wiki::new(&mods, &[], "philip").with_docs(Docs::load(&dir)).dead_links();
         assert!(!dead.iter().any(|d| d.contains("entity:ghosts")), "{dead:?}");
         assert!(dead.iter().any(|d| d.contains("entity:typo")), "{dead:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A module of another repo with its own wiki key family.
+    struct Shelf;
+    struct ShelfSource;
+    impl WikiSource for ShelfSource {
+        fn entries(&self, _w: &Wiki) -> Vec<IndexEntry> {
+            ["tower-modules", "app"].iter().map(|r| IndexEntry { key: format!("repo:{r}"), name: r.to_string(), icon: "🗂".into(), category: "platform", subgroup: "Repositories".into() }).collect()
+        }
+        fn page(&self, _w: &Wiki, key: &str) -> Option<Value> {
+            let r = key.strip_prefix("repo:").filter(|r| ["tower-modules", "app"].contains(r))?;
+            Some(json!({"kind": "repo", "kinds": ["Repository"], "name": r, "icon": "🗂", "stats": [], "sections": [], "repo": r}))
+        }
+    }
+    impl Module for Shelf {
+        fn id(&self) -> &'static str {
+            "shelf"
+        }
+        fn label(&self) -> &'static str {
+            "Shelf"
+        }
+        fn crate_dir(&self) -> Option<&'static str> {
+            Some("~/projects/tower-modules/crates/mod-shelf")
+        }
+        fn wiki_source(&self) -> Option<Arc<dyn WikiSource>> {
+            Some(Arc::new(ShelfSource))
+        }
+    }
+
+    /// Every page says where it lives (layer › repo › crate › module, linking the repo page a module source
+    /// provides) and what the glossary calls it; a module source's keys are indexed and rendered through the
+    /// kernel tail; a term page lists the entries it names.
+    #[test]
+    fn pages_carry_their_place_and_glossary_names() {
+        crate::test_support::init();
+        let dir = std::env::temp_dir().join(format!("towerwiki-place-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("glossary.md"), "# Glossary\n\n## Platform\n\n| Term | Meaning |\n|---|---|\n\
+            | **core / kernel** | The domain-free heart. More. |\n| **tower-modules** | The repo of shared modules. |\n\
+            | **module / brick** | A feature in its own crate. |\n| **entity** | A table with the view engine. |\n\
+            | **Shelf (📚)** | Where things are kept. |\n").unwrap();
+        let tool = McpTool { name: "get", writer: false, def: || json!({"name": "get", "inputSchema": {}}), call: |_, _| Ok(Value::Null) };
+        let mods: Vec<Arc<dyn Module>> = vec![Arc::new(crate::test_support::Things), Arc::new(Shelf)];
+        let w = Wiki::new(&mods, &[tool], "philip").with_docs(Docs::load(&dir));
+        let place = |k: &str| w.page(None, k, None).unwrap().unwrap()["place"].clone();
+        let crumbs = |p: &Value| p["crumbs"].as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+
+        // a shared module: layer › repo (linked: the source has the page) › crate; its glossary names
+        let m = place("module:shelf");
+        assert_eq!(m["layer"], "shared");
+        assert_eq!(crumbs(&m), ["Shared modules", "tower-modules", "mod-shelf"]);
+        assert_eq!(m["crumbs"][0]["ref"], "term:tower-modules");
+        assert_eq!(m["crumbs"][1]["ref"], "repo:tower-modules");
+        let terms: Vec<&str> = m["terms"].as_array().unwrap().iter().map(|t| t["ref"].as_str().unwrap()).collect();
+        assert_eq!(terms, ["term:shelf", "term:module-brick"], "{m}");
+        assert_eq!(m["terms"][1]["kind"], true);
+        assert_eq!(m["terms"][0]["note"], "Where things are kept.");
+
+        // an app entity: the app's repo, the owning module last; "entity" is its kind term
+        let e = place("entity:things");
+        assert_eq!(e["layer"], "app");
+        assert_eq!(crumbs(&e), ["App", "app", "things-domain", "Things"]);
+        assert_eq!(e["crumbs"][3]["ref"], "module:things");
+        assert!(e["terms"].as_array().unwrap().iter().any(|t| t["ref"] == "term:entity" && t["kind"] == true), "{e}");
+
+        // a kernel tool and a kernel concept: Kernel › tower-core › its crate (no repo page here → no link)
+        let t = place("mcp:get");
+        assert_eq!(crumbs(&t), ["Kernel", "tower-core", "tower-mcp"]);
+        assert_eq!(t["crumbs"][0]["ref"], "term:core-kernel");
+        assert!(t["crumbs"][1]["ref"].is_null());
+        assert_eq!(crumbs(&place("ui:wiki"))[2], "tower-core");
+
+        // the source's keys: indexed, rendered through the kernel tail, placed in their module's repo
+        assert!(w.keys().contains(&"repo:app".to_string()));
+        let r = w.page(None, "repo:tower-modules", None).unwrap().unwrap();
+        assert_eq!((r["key"].as_str(), r["category"].as_str()), (Some("repo:tower-modules"), Some("platform")));
+        assert_eq!(r["place"]["layer"], "shared");
+        // a repo page sits in the repo it is about, not in the module that renders it
+        assert_eq!(w.page(None, "repo:app", None).unwrap().unwrap()["place"]["layer"], "app");
+        assert!(w.page(None, "repo:nope", None).unwrap().is_none());
+        assert!(w.page(None, "nocolon", None).unwrap().is_none());
+
+        // the term page lists what it names
+        let tp = w.page(None, "term:tower-modules", None).unwrap().unwrap();
+        let used: Vec<&str> = tp["sections"].as_array().unwrap().iter().filter(|s| s["id"] == "verwendet_in").flat_map(|s| s["items"].as_array().unwrap()).filter_map(|i| i["ref"].as_str()).collect();
+        assert_eq!(used, ["repo:tower-modules"], "{tp}");
+        assert_eq!(tp["place"]["layer"], "docs");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
