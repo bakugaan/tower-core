@@ -50,16 +50,13 @@
   function ghostBody(p) {
     if (p.k === 'file' && p.name) return [h('img', { class: 'q-thumb', src: thumb(p.name, 160), alt: '' })];
     if (p.k === 'record' && p.c) return [h('img', { class: 'q-thumb', src: thumb(p.c, 160), alt: '' }), h('span', { class: 'q-chip' }, cut(label(p)))];
-    if (p.k === 'record') {
-      const ei = ENT(p.e)?.icon;
-      return [h('span', { class: 'q-box' }, icon('record'), ei || navImg(p.e) ? icoEl(p.e, ei, 'q-emoji') : null), h('span', { class: 'q-chip' }, cut(label(p)))];
-    }
+    if (p.k === 'record') return [h('span', { class: 'q-box' }, icon('record'), modGlyph(p.e) || navImg(p.e) ? icoEl(p.e, undefined, 'q-emoji') : null), h('span', { class: 'q-chip' }, cut(label(p)))];
     // a front door (nav item, app name, quickbar module slot): its module icon — the header bar's image when it has one
     if (p.k === 'module') return [h('span', { class: 'q-box' }, modGlyph(p.id) || navImg(p.id) ? icoEl(p.id, undefined, 'q-emoji solo') : icon('any')), h('span', { class: 'q-chip' }, cut(label(p)))];
     if (p.k === 'action') return [h('span', { class: 'q-box' }, p.i ? h('span', { class: 'q-emoji solo' }, p.i) : icon('action')), h('span', { class: 'q-chip' }, cut(label(p)))];
     if (p.k === 'value') return [h('span', { class: 'q-chip q-val' }, cut(label(p)))];
     if (p.k === 'link') return [h('span', { class: 'q-box' }, p.i ? h('span', { class: 'q-emoji solo' }, p.i) : icon('link')), h('span', { class: 'q-chip' }, cut(label(p)))];
-    if (p.k === 'create') return [h('span', { class: 'q-box' }, icon('create'), p.i || navImg(p.e) ? icoEl(p.e, p.i, 'q-emoji') : null), h('span', { class: 'q-chip' }, cut(label(p)))];
+    if (p.k === 'create') return [h('span', { class: 'q-box' }, icon('create'), modGlyph(p.e) || navImg(p.e) ? icoEl(p.e, undefined, 'q-emoji') : null), h('span', { class: 'q-chip' }, cut(label(p)))];
     return [h('span', { class: 'q-box' }, icon(p.k)), h('span', { class: 'q-chip mono' }, cut(label(p)))];
   }
 
@@ -136,22 +133,23 @@
       case 'view': return { kind: 'view', id: p.id, label: p.t };
       case 'module': return { kind: 'module', id: p.id, label: p.t };
       case 'action': return { kind: 'action', id: `${p.m}.${p.a}`, label: p.l, icon: p.i };
-      case 'create': return { kind: 'create', id: p.e, label: p.t, icon: p.i };
+      case 'create': return { kind: 'create', id: p.e, label: p.t };
       case 'link': return linkPage(p.href) ? { kind: 'link', id: p.href, label: p.t || undefined, icon: p.i } : null;
       default: return null;
     }
   }
   /** The module page a `link` address belongs to (`#<page>` or `#<page>&…`, page registered in zw.pages), else null. */
   const linkPage = href => { const pg = typeof href === 'string' ? pageOf(href) : null; return pg && zw.pages[pg] ? pg : null; };
-  /** Slot → {icon, key?, title, go} for this viewer, or null (deleted / not visible → rendered dimmed). `key` = the
-   *  module whose icon the slot shows (app.js icoEl: the header bar's image when it has one, else `icon`). */
+  /** Slot → {icon?, key?, title, go} for this viewer, or null (deleted / not visible → rendered dimmed). `key` = the
+   *  door whose icon the slot shows (app.js icoEl: the header bar's image when it has one, else its glyph; `icon`
+   *  only where the door has none). */
   function resolve(s) {
     if (s.kind === 'view') { const r = slotTarget(s); return r && { icon: r.icon, title: r.title, go: r.go }; }
-    if (s.kind === 'record') { const r = slotTarget(s); return r && { icon: r.icon, key: String(s.id).split(':')[0], title: r.title, go: r.go }; }
+    if (s.kind === 'record') { const r = slotTarget(s); return r && { key: r.key, title: r.title, go: r.go }; }
     if (s.kind === 'module') {
-      if (s.id === HOME_ID) return { icon: modGlyph(HOME_ID), key: HOME_ID, title: s.label || t('start'), go: () => goHome() };   // app name / Start nav (app.js qHome)
-      const e = ENT(s.id); if (e) return { icon: e.icon, key: s.id, title: e.label, go: () => { S.review = false; selectEntity(s.id); } };
-      const pg = zw.pages[s.id]; return pg ? { icon: pg.icon || '▤', key: s.id, title: pg.title, go: () => pg.show() } : null;
+      if (s.id === HOME_ID) return { key: HOME_ID, title: s.label || t('start'), go: () => goHome() };   // app name / Start nav (app.js qHome)
+      const e = ENT(s.id); if (e) return { key: s.id, title: e.label, go: () => { S.review = false; selectEntity(s.id); } };
+      const pg = zw.pages[s.id]; return pg ? { icon: modGlyph(s.id) || '▤', key: s.id, title: pg.title, go: () => pg.show() } : null;
     }
     if (s.kind === 'action') {
       const [m, a] = String(s.id).split('.');
@@ -168,7 +166,7 @@
     }
     if (s.kind === 'link') {
       const pg = linkPage(s.id); if (!pg) return null;
-      return { icon: s.icon || zw.pages[pg].icon || '↗', key: s.icon ? null : pg, title: s.label || s.id, // push the address, then show() — the page reads its state from the hash (a plain hash write is skipped by the
+      return { icon: s.icon || modGlyph(pg) || '↗', key: s.icon ? null : pg, title: s.label || s.id, // push the address, then show() — the page reads its state from the hash (a plain hash write is skipped by the
       // kernel listener when the click handler already cleared S.start and the page id did not change)
       go: () => { if (location.hash !== s.id) history.pushState(null, '', s.id); zw.pages[pg].show(); } };
     }

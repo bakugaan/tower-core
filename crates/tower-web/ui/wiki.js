@@ -109,7 +109,7 @@ function wikiBuild() {
   search.addEventListener('input', () => { WK.q = search.value.trim(); wikiGrid(); });
   search.addEventListener('keydown', e => { if (e.key === 'Escape' && search.value) { e.stopPropagation(); search.value = ''; WK.q = ''; wikiGrid(); } });
   const bar = h('div', { class: 'wk-bar' },
-    h('span', { class: 'wk-t' }, '📖 Wiki'), search,
+    h('span', { class: 'wk-t' }, icoEl('wiki', undefined, 'dico'), 'Wiki'), search,
     h('button', { class: 'btn sm wk-deep', type: 'button', title: WT_('Depth: show architecture details (tables, sources, schemas)'), onclick: wikiToggleDeep }, WT_('Depth')),
     h('button', { class: 'btn sm wk-lang', type: 'button', title: WT_('Language: English / German (remembered per user)'), onclick: wikiToggleLang }, WK.lang.toUpperCase()),
     h('button', { class: 'btn sm wk-pin', type: 'button', title: WT_('Pin: as a side panel, follows the open record'), onclick: () => wikiPin(!WK.pinned) }, WT_('Pin')),
@@ -257,16 +257,19 @@ function wikiGrid() {
   for (const [sg, es] of groups) g.append(wikiRow(sg, es));
   if (!list.length) g.append(h('div', { class: 'muted pad' }, WT_('Comes with the next stage.')));
 }
+/** The icon of a wiki entry: an entity's or module's entry wears that door's icon (app.js icoEl — the header bar's
+ *  image when it has one, else the entry's own glyph); any other entry its own glyph. */
+const wkIc = (ref, icon, cls) => { const k = wikiDoor(ref); return k ? icoEl(k, icon || undefined, cls) : h('span', { class: cls }, icon || ''); };
 function wikiRow(label, es) {
   return h('div', { class: 'wk-row' }, h('div', { class: 'wk-sg' }, label),
     h('div', { class: 'wk-slots' }, es.map(e => h('button', { class: `wk-slot ${WK.page?.key === e.key ? 'on' : ''}`, type: 'button', 'data-wiki': e.key, 'data-href': wikiAddr(e.key), 'data-title': `Wiki: ${e.name}`, title: `${e.name}\n${e.key}` },
-      h('span', { class: 'wk-ic' }, e.icon), h('span', { class: 'wk-nm' }, e.name)))));
+      wkIc(e.key, e.icon, 'wk-ic'), h('span', { class: 'wk-nm' }, e.name)))));
 }
 
 /* ── right: the page ─────────────────────────────────────────────────── */
 function wikiEmpty() {
   $('.wk-page', WK.el).replaceChildren(h('div', { class: 'wk-empty' },
-    h('div', { class: 'wk-big' }, '📖'), h('div', {}, WT_('Pick an entry on the left — or in {app}, ').replace('{app}', M?.app?.name || ''), h('b', {}, `${MOD}+${WK.lang === 'de' ? 'Mittelklick' : 'middle click'}`), WK.lang === 'de' ? '.' : ' on something.'),
+    icoEl('wiki', undefined, 'wk-big'), h('div', {}, WT_('Pick an entry on the left — or in {app}, ').replace('{app}', M?.app?.name || ''), h('b', {}, `${MOD}+${WK.lang === 'de' ? 'Mittelklick' : 'middle click'}`), WK.lang === 'de' ? '.' : ' on something.'),
     h('div', { class: 'muted' }, WT_('Everything here is generated from the code: data model, modules, actions, jobs, MCP tools.'))));
 }
 function wikiMissing(key, e) {
@@ -274,7 +277,7 @@ function wikiMissing(key, e) {
 }
 function wikiSlot(it) {
   return h('div', { class: `wk-it slot ${it.deep ? 'deep' : ''}`, 'data-wiki': it.ref, 'data-href': wikiAddr(it.ref, carryRec(it.ref)), 'data-title': `Wiki: ${it.name}`, title: it.ref },
-    h('span', { class: 'wk-ic' }, it.icon || '•'), h('span', { class: 'wk-nm' }, it.name), it.note ? h('span', { class: 'wk-note' }, it.note) : null,
+    wkIc(it.ref, it.icon || '•', 'wk-ic'), h('span', { class: 'wk-nm' }, it.name), it.note ? h('span', { class: 'wk-note' }, it.note) : null,
     it.value != null ? h('span', { class: 'wk-val', title: it.value }, it.value) : null);
 }
 function wikiItem(it) {
@@ -325,7 +328,7 @@ function traceText(tr, p) {
 /** Where the entry lives (server `place`): layer › repo › crate › module, how that layer relates to the rest, and
  *  what the glossary calls this thing (and its kind). */
 function wikiPlace(pl) {
-  const crumbs = pl.crumbs.flatMap((c, i) => [i ? h('span', { class: 'wk-sep' }, '›') : null, wikiLink(c.ref, `${c.icon || ''} ${c.name}`.trim(), 'wk-cr', c.title)]);
+  const crumbs = pl.crumbs.flatMap((c, i) => [i ? h('span', { class: 'wk-sep' }, '›') : null, wikiLink(c.ref, [c.icon ? wkIc(c.ref, c.icon, 'dico') : null, c.name], 'wk-cr', c.title)]);
   return h('div', { class: `wk-place layer-${pl.layer}` },
     h('div', { class: 'wk-crumbs' }, ...nn(crumbs)),
     pl.note ? h('div', { class: 'wk-pnote' }, pl.note) : null,
@@ -336,11 +339,11 @@ function wikiPage(p, trace = null) {
   const rec = p.record;
   box.replaceChildren(...nn([   // replaceChildren (unlike h) would print a null as text
     trace ? wikiCard(trace, p) : null,
-    h('div', { class: 'wk-head' }, h('span', { class: 'wk-hic' }, p.icon), h('div', {},
+    h('div', { class: 'wk-head' }, wkIc(p.key, p.icon, 'wk-hic'), h('div', {},
       h('div', { class: 'wk-name' }, p.name, h('span', { class: 'wk-kinds' }, ` (${(p.kinds || []).join('/')})`)),
       h('div', { class: 'wk-key mono' }, p.none ? trace.el.tag : p.key))),
     p.place ? wikiPlace(p.place) : null,
-    rec ? h('div', { class: 'wk-rec' }, WT_('Opened from '), h('span', { class: 'chip', 'data-href': addrOf(rec.entity, rec.id), 'data-title': rec.title || '', title: WT_('To the record'), onclick: () => { if (!wikiKeep()) wikiClose(); openIn(addrOf(rec.entity, rec.id), wikiHere()); } }, `${ENT(rec.entity)?.icon || ''} ${rec.title || '#' + rec.id}`), h('span', { class: 'muted' }, ` · id ${rec.id} · ${WT_('Version')} ${rec.version}`)) : null,
+    rec ? h('div', { class: 'wk-rec' }, WT_('Opened from '), h('span', { class: 'chip', 'data-href': addrOf(rec.entity, rec.id), 'data-title': rec.title || '', title: WT_('To the record'), onclick: () => { if (!wikiKeep()) wikiClose(); openIn(addrOf(rec.entity, rec.id), wikiHere()); } }, ENT(rec.entity) ? icoEl(rec.entity, undefined, 'dico') : null, rec.title || '#' + rec.id), h('span', { class: 'muted' }, ` · id ${rec.id} · ${WT_('Version')} ${rec.version}`)) : null,
     p.stats?.length ? h('div', { class: 'wk-stats' }, h('div', { class: 'wk-sh' }, WT_('Key facts')), h('dl', {}, p.stats.flatMap(s => [h('dt', { class: s.deep ? 'deep' : '' }, s.label), h('dd', { class: s.deep ? 'deep mono' : '' }, String(s.value))]))) : null,
     ...(p.sections || []).map(s => h('section', { class: `wk-sec wk-${s.id} ${s.items.every(i => i.deep) ? 'deep' : ''}` }, h('h3', {}, s.title), h('div', { class: 'wk-items' }, s.items.map(wikiItem))))]));
   box.scrollTop = 0;
