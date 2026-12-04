@@ -1720,7 +1720,11 @@ function renderBoard(host, V = S) {
       rows.slice(0, 200).forEach(r => list.append(cardEl(ek, r, cols, { drag: f.editable && !V.ro }, V)));
       if (rows.length > 200) list.append(h('div', { class: 'muted' }, t('more.n', { n: rows.length - 200 })));
       const ch = h('div', { class: 'ch', draggable: V.ro ? null : 'true', title: V.ro ? null : t('board.drag_hint') }, h('span', { class: 'nm', 'data-q': name ? qOpt(ek, f, name) : null }, name ? chip(ek, by, name) : h('span', { class: 'muted' }, t('group.none', { name: f.label }))), h('span', { class: 'n' }, rows.length));
-      const col = h('div', { class: `col ${V.cfg.color_groups && name ? 'o-' + colorOf(name) + ' tint' : ''}`, 'data-v': name ?? '' }, ch, list);
+      // an empty column is only its coloured background — give that background a tooltip naming the column:
+      // head = the option name (or "No <field>" in a None lane), body = the field label. Only while empty: a card
+      // has its own record tooltip, the header its own drag hint (ADR 0020: __tip spec + the data-tip anchor).
+      const colTip = rows.length ? null : { kind: 'object', head: name ?? t('group.none', { name: f.label }), body: f.label };
+      const col = h('div', { class: `col ${V.cfg.color_groups && name ? 'o-' + colorOf(name) + ' tint' : ''}`, 'data-v': name ?? '', tip: colTip, 'data-tip': colTip ? '' : null }, ch, list);
       // drag a column header onto another column to move it there (saved in the view, like the table's column drag)
       const me = gkey(name);
       if (V.ro) { board.append(col); continue; }
