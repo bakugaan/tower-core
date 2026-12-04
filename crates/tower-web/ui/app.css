@@ -754,6 +754,22 @@ body[data-layout="header"] #side .nav > span:first-child { flex: none; height: 1
    top-to-bottom (same height for every icon) and its own box left-to-right; the glyph items keep their padding. */
 body[data-layout="header"] #side .nav:has(.ico-img) { padding: 0; }
 body[data-layout="header"] #side .nav .ico-img { height: 100%; width: auto; display: block; }
+/* Door icons on every other surface (app.js icoEl, 2026-12-04): the same image (header layout) or glyph as the bar,
+   in front of a plain label. Default = one text line high, aspect ratio kept; `.dico` = inline with a label. */
+.ico-img { display: block; height: 1.3em; width: auto; }
+.dico { display: inline-flex; align-items: center; vertical-align: middle; margin-right: .3em; }
+#title .dico .ico-img { height: 1.5em; }
+#wtabs .wt .ic:has(.ico-img) { opacity: 1; }
+#wtabs .wt .ic .ico-img { height: 18px; }
+.scard .ic .ico-img { height: 36px; }
+#qs .hit .ph { display: grid; place-items: center; }
+#qs .hit .ph .ico-img { width: auto; height: 26px; object-fit: contain; background: none; }   /* not the cover thumb rule */
+.card .cov .cov-ic { display: contents; }
+.card .cov .cov-ic .ico-img { width: 40%; height: 40%; object-fit: contain; }
+.wk-ic .ico-img { width: 18px; height: 18px; object-fit: contain; }
+.wk-hic .ico-img { width: 40px; height: 40px; object-fit: contain; }
+.wk-empty .wk-big .ico-img { height: 64px; }
+#corner .cbtn .cic .ico-img { width: 30px; height: 30px; object-fit: contain; }
 /* Icon-only bar (2026-12-03): labels + the ⌘K hint vanish in the header layout; the name lives in the hover
    card (data-q module route, ADR 0020 §3a/§3d). The sidebar layout keeps both, unchanged. */
 body[data-layout="header"] #side .nav .lbl, body[data-layout="header"] #side .nav .n { display: none; }

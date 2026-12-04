@@ -1,7 +1,8 @@
 /* Kernel tooltip (ADR 0020): ONE styled element replacing the native HTML title tooltip everywhere, in both
    apps. One delegated title hijack turns every existing title= call site into a styled tooltip at once — none is
    rewritten (app code re-sets .title at runtime, so the hijack repeats on every hover). Spec shape:
-   {kind:'action'|'object', head, kbd?, src?, body?, sections?: [{icon?, head, rows: [[label, value], …]}]}.
+   {kind:'action'|'object', head, key?, kbd?, src?, body?, sections?: [{icon?, head, rows: [[label, value], …]}]}
+   (key = the door — entity key / module page id — whose icon the head wears, through app.js icoEl).
    Resolution order (ADR 0020 §3): explicit spec (el.__tip via h(…, {tip: {…}}), or data-tip-head/-kbd/-src/
    -body/-kind/-sections attributes) → nav route (§3a: an element whose data-q is {k:'module', id} asks
    zw.pages[id].tip, then zw.modules[id].tip, as tip(el, {id, token}); tipTtl on the same object = cache ms,
@@ -148,30 +149,26 @@
       });
   }
   // §3d module card (kernel nav hover): a {k:'module', id} token (nav item, corner tool) asks
-  // GET /api/wiki/lead/<id> → head = "icon Name", body = the first sentence of the module's lead in the docs
+  // GET /api/wiki/lead/<id> → head = the door's name, body = the first sentence of the module's lead in the docs
   // dir (modules/<id>.md, read server-side at runtime like all wiki prose; a doc edit shows without deploy).
+  // The head wears the door's icon through `key` (app.js icoEl — the same image or glyph as the nav item).
   // Plain fetch, never api(): a hover must not fire a login redirect; 404/any error = no card (the caller
   // falls back to the heading). Cached per token for the page's life — the module wiki is the live view.
-  function wikiTip(tok, el) {
+  function wikiTip(tok) {
     if ((tok.k !== 'module' && tok.k !== 'wiki') || tok.id == null) return null;
     const lang = window.zw?.wiki?.state?.lang === 'de' ? 'de' : 'en';
     return fetch(`/api/wiki/lead/${encodeURIComponent(tok.id)}?lang=${lang}`, { credentials: 'same-origin' })
       .then(r => (r.ok ? r.json() : null))
       .then(d => {
         if (!d || !d.body) return null;
-        // the card head wears the same icon as the nav item: an entity head carries the registry icon,
-        // a page module's icon lives only in the client page registry — take it off the anchor itself
-        let head = String(d.head || tok.t || '');
-        const ic = String(el?.firstElementChild?.textContent || '').trim();
-        if (ic && !head.startsWith(ic)) head = `${ic} ${head}`.trim();
-        return { kind: 'object', head, body: String(d.body) };
+        return { kind: 'object', key: String(tok.id).replace(/^(entity|module):/, ''), head: String(d.head || tok.t || ''), body: String(d.body) };
       })
       .catch(() => null);
   }
   function kernelTip(el) {
     const tok = tokenOf(el);
     if (!tok) return null;
-    return tok.k === 'module' || tok.k === 'wiki' ? wikiTip(tok, el) : entityTip(tok);
+    return tok.k === 'module' || tok.k === 'wiki' ? wikiTip(tok) : entityTip(tok);
   }
   // a resolved provider spec is cached (a second hover is instant) for ttl ms — unset = for the page's life,
   // 0 = never (the caller skips this); an empty answer is not cached
@@ -186,8 +183,8 @@
   function fallbackSpec(el) {
     const legacy = el.dataset.tip;
     if (legacy != null && String(legacy) !== '') return legacySpec(legacy);
-    const t = navProvider(el) && get(el, 'data-title');   // nav items only: elsewhere v0.5.0 behaviour is kept
-    return t ? { kind: 'action', head: t } : null;
+    const np = navProvider(el), t = np && get(el, 'data-title');   // nav items only: elsewhere v0.5.0 behaviour is kept
+    return t ? { kind: 'action', head: t, key: np.tok.id } : null;
   }
   function resolve(el) {   // → spec | Promise<spec> | null, in the ADR 0020 order
     if (el.__tip) return el.__tip;
@@ -205,10 +202,10 @@
         ttl = np.o.tipTtl;
         try { s = np.o.tip(el, { id: np.tok.id, token: np.tok }); } catch { s = null; }
         // §3d: the module's own card keeps everything it says — the kernel lead fills only what it leaves
-        // open (head = "icon Name", body = the explanation, lead above the module's own body).
-        if (s != null && s !== false) s = Promise.all([Promise.resolve(s), wikiTip(np.tok, el)]).then(([t, card]) => mergeLead(t, card));
+        // open (head = the door's name with its icon, body = the explanation, lead above the module's own body).
+        if (s != null && s !== false) s = Promise.all([Promise.resolve(s), wikiTip(np.tok)]).then(([t, card]) => mergeLead(t, card));
       }
-      if (s == null || s === false) s = wikiTip(np.tok, el);   // §3d default card for a nav without own tip
+      if (s == null || s === false) s = wikiTip(np.tok);   // §3d default card for a nav without own tip
     }
     if (s == null || s === false) { ttl = undefined; s = moduleTip(el); }
     if (s == null || s === false) s = kernelTip(el);
@@ -232,13 +229,19 @@
   };
   const lines = (box, body) => { for (const l of String(body).split('\n')) box.append(mk('div', 'zwtip-b', l)); return box; };
   const row = (l, v) => { const r = mk('div', 'zwtip-row'); r.append(mk('span', 'zwtip-l', l ?? ''), mk('span', 'zwtip-v', v ?? '')); return r; };
+  // the head text, after the door's icon when the spec names one (app.js icoEl; absent on pages without app.js)
+  const headEl = (tag, cls, spec) => {
+    const e = mk(tag, cls, spec.head ?? '');
+    if (spec.key != null && typeof icoEl === 'function') e.prepend(icoEl(String(spec.key), undefined, 'dico'));
+    return e;
+  };
   function render(spec) {
     ensure();
     tip.textContent = '';
     const kind = spec.kind === 'object' ? 'object' : 'action';
     tip.setAttribute('data-kind', kind);
     if (kind === 'object') {   // tt1: pale title bar, mono source line, body, icon-headed sections
-      if (spec.head != null && spec.head !== '') tip.append(mk('div', 'zwtip-t', spec.head));
+      if (spec.head != null && spec.head !== '') tip.append(headEl('div', 'zwtip-t', spec));
       if (spec.src != null && spec.src !== '') tip.append(mk('div', 'zwtip-src', spec.src));
       if (spec.body != null && spec.body !== '') tip.append(lines(mk('div', 'zwtip-body'), spec.body));
       for (const s of spec.sections || []) {
@@ -251,7 +254,7 @@
       }
     } else {                   // tt2: dark header (heading + kbd chip), divider, body
       const hd = mk('div', 'zwtip-h');
-      hd.append(mk('span', 'zwtip-hh', spec.head ?? ''));
+      hd.append(headEl('span', 'zwtip-hh', spec));
       const kb = kbdText(spec.kbd);
       if (kb) hd.append(mk('kbd', 'zwtip-k', kb));
       tip.append(hd);

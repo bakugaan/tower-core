@@ -92,7 +92,8 @@ const zwHook = (name, ...a) => Object.values(zw.modules).flatMap(m => typeof m[n
 /** Corner panel (ADR 0030) — fixed top-right, base window only, desktop only, on when /api/meta.app.corner
  *  (`zw.corner.on()` = shown right now). Two module hooks:
  *  `cornerGauges()` → elements built with `zw.corner.gauge({id, label, title})`, and `cornerTools()` →
- *  `[{id, order, icon, title, onClick(anchorEl), badge?, attrs?}]` (`badge` = a `zw.corner.badge()` handle).
+ *  `[{id, order, icon | key, title, onClick(anchorEl), badge?, attrs?}]` (`badge` = a `zw.corner.badge()` handle;
+ *  `key` = the door the tool opens — the tool wears that door's icon through icoEl instead of its own `icon`).
  *  A module builds its handles ONCE, keeps them and calls `set()` from its own poll; the kernel only places them. */
 zw.corner = {
   /** One status bar (label left, thin bar, value right). `set({value, max, text, tint, tip})`: value/max → fill
@@ -259,7 +260,7 @@ const qOpt = (ek, f, name) => (f && Q_OPTK.has(f.kind) && isOptName(ek, f, name)
 const isOptName = (ek, f, name) => !!f && typeof name === 'string' && OPTS(ek, f.key).some(o => o.name === name);
 /** `create` payload (ADR 0021): the toolbar "+ New" button; a quickbar slot of it creates a row of `ek` from any page. */
 const newLabel = ek => `+ ${NEW_LABEL[ek] || ENT(ek)?.singular || t('new')}`;
-const qCreate = ek => qPay({ k: 'create', e: ek, t: newLabel(ek), ...(ENT(ek)?.icon ? { i: ENT(ek).icon } : {}) });
+const qCreate = ek => qPay({ k: 'create', e: ek, t: newLabel(ek) });
 const qAct = (ek, a) => qPay({ k: 'action', a: a.id, m: a.module, e: ek, l: a.label.replace('{n}', '').trim(), ...(a.icon ? { i: a.icon } : {}) });
 const TEXTK = new Set(['title', 'text', 'email', 'phone', 'url']);
 
@@ -518,13 +519,15 @@ document.addEventListener('mousedown', e => { if (e.button === 0 && (e.shiftKey 
    global listeners; a plain click goes through openIn()/openDetail() — crumbs never write the hash themselves. */
 const CRUMB_MAX = 6;   // record chain: older records fold into „…“
 const sameRec = (ek, id) => x => x && x.ek === ek && x.id === id;
-/** items: [{t, href, go, cur, fold}] → <nav class="crumbs">; lead = a „›“ before the first item (after a header). */
+/** items: [{t, key?, href, go, cur, fold}] → <nav class="crumbs">; lead = a „›“ before the first item (after a header).
+ *  key = the door the crumb names (icoEl before the plain label t). */
 function crumbsEl(items, lead = false) {
   if (!items.length) return null;
   const n = items.length, nav = h('nav', { class: 'crumbs', 'aria-label': t('nav.path') });
   const segs = items.map((it, i) => {
-    const el = it.cur || !it.href ? h('span', { class: 'cr cur', 'aria-current': 'page', title: it.t }, it.t)
-      : h('a', { class: 'cr', href: it.href, 'data-href': it.href, 'data-title': it.t, title: t('crumb.back_to', { title: it.t }), onclick: ev => { ev.preventDefault(); it.go(); } }, it.t);
+    const ic = it.key ? icoEl(it.key, undefined, 'dico') : null;
+    const el = it.cur || !it.href ? h('span', { class: 'cr cur', 'aria-current': 'page', title: it.t }, ic, it.t)
+      : h('a', { class: 'cr', href: it.href, 'data-href': it.href, 'data-title': it.t, title: t('crumb.back_to', { title: it.t }), onclick: ev => { ev.preventDefault(); it.go(); } }, ic, it.t);
     el._go = it.go;
     return h('span', { class: `ci${it.fold ? ' fold' : ''}${i > 0 && i < n - 1 ? ' mid' : ''}` }, lead || i > 0 ? h('span', { class: 'sep', 'aria-hidden': 'true' }, '›') : null, el);
   });
@@ -553,13 +556,13 @@ function crumbsPage() {
     const [ek, rid] = (S.doc.of || '').split(':'), E = ENT(ek);
     if (!E || !+rid) return [];
     const eh = `#e=${ek}`, rh = addrOf(ek, +rid);
-    return [{ t: `${E.icon} ${E.label}`, href: eh, go: go(eh) }, { t: S.doc.ofTitle || `${E.singular} #${rid}`, href: rh, go: go(rh) }];
+    return [{ t: E.label, key: ek, href: eh, go: go(eh) }, { t: S.doc.ofTitle || `${E.singular} #${rid}`, href: rh, go: go(rh) }];
   }
   if (S.review) return [];
   const v = curView(), vs = viewsOf(S.entity), def = vs.find(x => !x.owner) || vs[0];
   return v && v !== def ? [{ t: v.name, cur: true }] : [];
 }
-/** Called right after every `$('#title').textContent = …`: appends the page trail after the header text. */
+/** Called by pageTitle (and right after every other `$('#title').textContent = …`): appends the page trail after the header text. */
 function renderCrumbs() {
   $('#pcrumbs')?.remove();
   const nav = crumbsEl(crumbsPage(), true);
@@ -581,7 +584,7 @@ function nextTrail(ek, id, opt = {}) {
 /** Record crumbs for the detail head (after the kind label). Record window: the page crumb comes first. */
 function crumbsRec(trail) {
   const items = [];
-  if (detailWin() && ENT(S.entity)) { const E = ENT(S.entity), href = `#e=${S.entity}`; items.push({ t: `${E.icon} ${E.label}`, href, go: () => openIn(href, 'here') }); }
+  if (detailWin() && ENT(S.entity)) { const href = `#e=${S.entity}`; items.push({ t: ENT(S.entity).label, key: S.entity, href, go: () => openIn(href, 'here') }); }
   const fold = Math.max(0, trail.length - CRUMB_MAX);
   trail.forEach((x, i) => {
     const E = ENT(x.ek), t = x.t || `${E?.singular || x.ek} #${x.id}`;
@@ -684,15 +687,27 @@ function wtInit() {
   wtRender();
 }
 function wtSoon() { clearTimeout(wtT); wtT = setTimeout(wtSync, 30); }
+/** The tab's title + own icon; a tab whose address names a door wears that door's icon instead (wtKey), so only a
+ *  document (no door) keeps one of its own. */
 function wtDescribe() {
-  if (/(^#|&)wiki=/.test(location.hash) && typeof WK !== 'undefined' && WK.page) return { title: `Wiki · ${WK.page.name}`, icon: '📖' };
-  if (S.detail) { const e = ENT(S.detail.entity); return { title: S.detail.row?.title || `${e.singular} #${S.detail.id}`, icon: e.icon }; }
-  if (S.start) return { title: t('start'), icon: '⌂' };
-  if (S.hist) return { title: t('history'), icon: '↺' };
+  if (/(^#|&)wiki=/.test(location.hash) && typeof WK !== 'undefined' && WK.page) return { title: `Wiki · ${WK.page.name}`, icon: '' };
+  if (S.detail) { const e = ENT(S.detail.entity); return { title: S.detail.row?.title || `${e.singular} #${S.detail.id}`, icon: '' }; }
+  if (S.start) return { title: t('start'), icon: '' };
+  if (S.hist) return { title: t('history'), icon: '' };
   if (S.doc) return { title: S.doc.name, icon: '📄' };
-  if (S.review) { const p = zw.pages[S.page]; return { title: p?.title || '', icon: p?.icon || '' }; }
+  if (S.review) return { title: zw.pages[S.page]?.title || '', icon: '' };
   const e = ENT(S.entity), v = curView();
-  return e ? { title: v ? `${e.label} · ${v.name}` : e.label, icon: e.icon } : { title: M?.app?.name || '', icon: '' };
+  return { title: e ? (v ? `${e.label} · ${v.name}` : e.label) : M?.app?.name || '', icon: '' };
+}
+/** The door a work tab's address belongs to (the record's entity, the view's entity, the page, Start, History,
+ *  the Wiki) — the tab wears its icon; null = no door (a document, an empty address). Restored tab sets of older
+ *  builds carry a glyph string in `icon`: the address wins over it. */
+function wtKey(href) {
+  const q = new URLSearchParams((href || '').slice(1));
+  if (q.has('wiki')) return 'wiki';
+  if (q.has('doc')) return null;
+  const ek = q.get('re') || q.get('e');
+  return ENT(ek) ? ek : pageOf(href);
 }
 function wtSync() {
   const t = WT.tabs.find(x => x.id === WT.active); if (!t) return;
@@ -727,7 +742,7 @@ function wtAdd(href, title = '', activate = false) {
   if (WT.tabs.length >= WT_MAX) { toast(window.t('tabs.max', { n: WT_MAX }), 'warn'); return; }
   const q = new URLSearchParams(href.slice(1)), e = ENT(q.get('re') || q.get('e'));
   const start = href === '#start', doc = q.has('doc'), wiki = q.has('wiki');
-  const t = { id: ++WT.seq, href, title: title || (start ? window.t('start') : doc ? window.t('doc.default_name') : wiki ? 'Wiki' : e?.label || window.t('tab')), icon: start ? '⌂' : doc ? '📄' : wiki ? '📖' : e?.icon || '', top: 0 };
+  const t = { id: ++WT.seq, href, title: title || (start ? window.t('start') : doc ? window.t('doc.default_name') : wiki ? 'Wiki' : e?.label || window.t('tab')), icon: doc ? '📄' : '', top: 0 };
   let at = WT.tabs.findIndex(x => x.id === WT.active) + 1;   // after the opener; repeated opens keep their order
   if (WT.insFrom === WT.active) { const j = WT.tabs.findIndex(x => x.id === WT.insAfter); if (j >= 0) at = j + 1; }
   WT.tabs.splice(at, 0, t); WT.insFrom = WT.active; WT.insAfter = t.id;
@@ -757,10 +772,10 @@ function wtRender() {
   if (s.hidden) return;
   requestAnimationFrame(() => document.body.style.setProperty('--wt-h', s.offsetHeight + 'px'));
   for (const t of WT.tabs) {
-    const el = h('div', { class: `wt ${t.id === WT.active ? 'on' : ''}`, draggable: 'true', title: t.title,
+    const k = wtKey(t.href), el = h('div', { class: `wt ${t.id === WT.active ? 'on' : ''}`, draggable: 'true', title: t.title,
       onclick: ev => { if (!ev.target.closest('.x')) wtActivate(t.id); },
       onauxclick: ev => { if (ev.button === 1) { ev.preventDefault(); wtClose(t.id); } } },
-      h('span', { class: 'ic' }, t.icon || ''), h('span', { class: 'nm' }, t.title || '…'),
+      k ? icoEl(k, undefined, 'ic') : h('span', { class: 'ic' }, t.icon || ''), h('span', { class: 'nm' }, t.title || '…'),
       WT.tabs.length < 2 ? null : h('button', { class: 'x', title: window.t('tabs.close') + (TAURI ? ` (${zw.keys.display('tabs.close')})` : ''), onclick: ev => { ev.stopPropagation(); wtClose(t.id); } }, '✕'));
     labelDrag(el, () => { wtDrag = t.id; });
     el.addEventListener('dragend', () => { wtDrag = null; $$('#wtabs .dropat').forEach(x => x.classList.remove('dropat')); });
@@ -879,15 +894,26 @@ const qHome = () => qPay({ k: 'module', id: HOME_ID, t: t('start') });
 /* .lbl wraps every #side nav label: the header layout renders the bar icon-only (CSS hides .lbl there);
    the name stays on the element via data-title for the hover card (ADR 0020 §3a/§3d). Sidebar keeps labels. */
 const navLbl = s => h('span', { class: 'lbl' }, s);
-/* Module icons: ONE path for every surface that shows a front door — header nav, quickbar slots, pipette ghost
-   (2026-12-03). A module sets zw.navIcons[key] = <image url|data-uri> (key = entity key, page id, or 'home' for
-   Start) or { still, gif } for an animated icon — the still (first frame) shows at rest, the gif runs only while
-   the image is hovered (re-assigning src restarts it at frame 1 and leaving resets the still). In the header
-   layout the image replaces the glyph on every surface; the sidebar layout keeps the glyph on every surface.
-   `id` = a `module` payload id (HOME_ID for Start). Sizing per surface: app.css (bar), quickbar.css (slots, ghost). */
-const navImg = id => document.body.dataset.layout === 'header' ? zw.navIcons?.[id === HOME_ID ? 'home' : id] : null;
-/** The glyph of a front door: Start's house, else the entity's or module page's icon. */
-const modGlyph = id => id === HOME_ID ? h('span', { html: HOME_SVG }) : ENT(id)?.icon || zw.pages[id]?.icon || '';
+/* Door icons: ONE path for every surface that shows a door (an entity, a module page, Start, a kernel door) —
+   header nav, quickbar slots, pipette ghost (2026-12-03), and the page title, work tabs, crumbs, the detail's kind
+   label, Start cards and sidebar pins, ⌘O hits, hover-card heads, corner tools, the wiki's entity/module entries,
+   history lines, document chips, the gallery's no-cover placeholder and the module bar buttons (doorBtn) (2026-12-04).
+   A module sets zw.navIcons[key] = <image url|data-uri> (key = entity key, page id, 'home' for Start, or a kernel
+   door: 'wiki', 'history', 'search') or { still, gif } for an animated icon — the still (first frame) shows at rest,
+   the gif runs only while the image is hovered (re-assigning src restarts it at frame 1 and leaving resets the
+   still). In the header layout the image replaces the glyph on every surface; the sidebar layout keeps the glyph on
+   every surface. The glyph has one source too: the entity's registry icon, else the page's zw.pages icon. A module
+   page that only opens an entity declares zw.pages[id].entity = <entity key> and wears that entity's icon.
+   Never write a door's glyph into a label string — render icoEl(key) next to the plain label. `id` = a `module`
+   payload id (HOME_ID for Start). Sizing: .ico-img in app.css (one text line by default, per-surface rules),
+   quickbar.css (slots, ghost). */
+const KERNEL_GLYPH = { wiki: '📖', history: '↺', search: '⌕' };
+const doorKey = id => ENT(id) ? id : zw.pages[id]?.entity || id;
+const navImg = id => document.body.dataset.layout === 'header' ? zw.navIcons?.[id === HOME_ID ? 'home' : doorKey(id)] : null;
+/** The glyph of a door: Start's house, else the entity's or module page's icon, else a kernel door's. */
+const modGlyph = id => id === HOME_ID ? h('span', { html: HOME_SVG }) : ENT(doorKey(id))?.icon || zw.pages[id]?.icon || KERNEL_GLYPH[id] || '';
+/** The label of a door: the entity's label, else the module page's title. */
+const doorLabel = id => id === HOME_ID ? t('start') : ENT(id)?.label || zw.pages[id]?.title || id;
 const icoEl = (id, glyph = modGlyph(id), cls = 'ico') => {
   const v = navImg(id);
   if (!v) return h('span', { class: cls }, glyph);
@@ -900,6 +926,21 @@ const icoEl = (id, glyph = modGlyph(id), cls = 'ico') => {
   }
   return h('span', { class: cls }, img);
 };
+/** The door a wiki entry stands for ('entity:<key>' / 'module:<id>' → its key), else null. */
+const wikiDoor = ref => { const m = /^(entity|module):(.+)$/.exec(ref || ''); return m ? m[2] : null; };
+/** The page header (#title): the door's icon + text (default: the door's label), then the page crumbs. */
+function pageTitle(key, text = doorLabel(key)) {
+  $('#title').replaceChildren(icoEl(key, undefined, 'dico'), text);
+  renderCrumbs();
+}
+/** A module bar button to another door of the app (ADR 0025 §4 sub-surface glue: an entity or a module page) —
+ *  the door's icon + label, its address in data-href. `mark` = the module's guard attribute (`data-<module>`),
+ *  label defaults to the door's own label. */
+function doorBtn(key, mark, title, label = doorLabel(key)) {
+  const pg = !ENT(key) && zw.pages[key], href = pg ? `#${key}` : `#e=${key}`;
+  return h('button', { class: 'btn', [mark]: key, title, 'data-href': href, 'data-title': label, onclick: () => { if (pg) pg.show(); else { S.review = false; selectEntity(key); } } },
+    icoEl(key, undefined, 'dico'), label);
+}
 function renderSide() {
   const side = $('#side');
   side.innerHTML = '';
@@ -910,7 +951,7 @@ function renderSide() {
   paintBusy();
   if (startSlots().length) side.append(h('div', { class: `nav home ${S.start ? 'on' : ''}`, 'data-href': '#start', 'data-title': 'Start', 'data-q': qHome(), onclick: () => { showStart(); $('#side').classList.remove('open'); } }, icoEl(HOME_ID), navLbl(t('start'))));
   const pins = sideSlots().map(sl => [sl, slotTarget(sl)]).filter(x => x[1]);
-  pins.forEach(([sl, t]) => side.append(h('div', { class: `nav pin ${S.start ? '' : sl.kind === 'view' && S.viewId === sl.id && !S.review ? 'on' : ''}`, 'data-href': t.href, 'data-title': t.title, title: t.sub, onclick: () => { S.start = false; t.go(); $('#side').classList.remove('open'); } }, h('span', {}, t.icon), h('span', { class: 'pnm lbl' }, t.title))));
+  pins.forEach(([sl, t]) => side.append(h('div', { class: `nav pin ${S.start ? '' : sl.kind === 'view' && S.viewId === sl.id && !S.review ? 'on' : ''}`, 'data-href': t.href, 'data-title': t.title, title: t.sub, onclick: () => { S.start = false; t.go(); $('#side').classList.remove('open'); } }, t.key ? icoEl(t.key) : h('span', {}, t.icon), h('span', { class: 'pnm lbl' }, t.title))));
   if (pins.length) side.append(h('div', { class: 'sep' }));
   const header = M.app?.layout === 'header';
   // nav = entity keys; in an app's nav list a module page id (zw.pages, e.g. '#queue') is a page link
@@ -929,7 +970,7 @@ function renderSide() {
   if (rest.length) { rest.forEach(k => side.append(nav(k))); side.append(h('div', { class: 'sep' })); }
   if (header) side.append(h('div', { class: 'grow' }));   // header bar: tools + menu sit at the right edge
   zwHook('side').forEach(el => side.append(el));
-  side.append(h('div', { class: `nav xr-only ${S.hist ? 'on' : ''}`, 'data-href': '#history', 'data-title': t('history'), onclick: () => { showHistory(); close(); } }, icoEl('history', '↺'), navLbl(t('history'))));
+  side.append(h('div', { class: `nav xr-only ${S.hist ? 'on' : ''}`, 'data-href': '#history', 'data-title': t('history'), onclick: () => { showHistory(); close(); } }, icoEl('history'), navLbl(t('history'))));
   const wikiTitle = t('wiki.button_title', { app: M.app?.name || '' });
   const openWiki = () => { close(); zw.wiki?.open(null); };
   // 0.8.1: the button carries the wiki's address (Ctrl/⌘/middle/right click = tab/window via the global listeners);
@@ -939,15 +980,15 @@ function renderSide() {
   // the Wiki is app-wide → global header, never #top (the view header holds only view-scoped controls)
   // corner on (ADR 0030): 📖 and the footer live in #corner — no 📖 nav entry, no footer, no .htools
   const corner = cornerOn();
-  if (!header && !corner) side.append(h('div', { class: 'nav', ...wikiAttrs }, icoEl('wiki', '📖'), navLbl('Wiki')));
-  side.append(h('div', { class: 'nav', onclick: () => openQS() }, icoEl('search', '⌕'), navLbl(t('search')), h('span', { class: 'n' }, zw.keys.display('search.open_alt'))));
+  if (!header && !corner) side.append(h('div', { class: 'nav', ...wikiAttrs }, icoEl('wiki'), navLbl('Wiki')));
+  side.append(h('div', { class: 'nav', onclick: () => openQS() }, icoEl('search'), navLbl(t('search')), h('span', { class: 'n' }, zw.keys.display('search.open_alt'))));
   if (corner) { renderCorner(); return; }
   if (!header) { side.append(footBox()); return; }
   // header bar: the footer (user, font size, theme, sign out, module foot lines) behind one menu button
   const mb = h('button', { class: 'btn hmenu', title: t('menu'), 'aria-label': t('menu') }, '☰');
   mb.addEventListener('click', e => { e.stopPropagation(); if (openPop?._anchor === mb) { closePop(); return; } const p = pop(mb, p => p.append(footBox())); p.classList.add('hfoot'); const r = mb.getBoundingClientRect(); p.style.left = Math.max(4, r.right - p.offsetWidth) + 'px'; });
   // 📖 + ☰ share one right-edge group: on a narrow screen the bar scrolls sideways and this group stays pinned
-  side.append(h('div', { class: 'htools' }, h('button', { class: 'btn', ...wikiAttrs }, '📖'), mb));
+  side.append(h('div', { class: 'htools' }, h('button', { class: 'btn', ...wikiAttrs }, icoEl('wiki', undefined, 'dico')), mb));
 }
 /** Font size S/M/L (per device) — the footer's row, and on its own the corner's F pop (ADR 0030). */
 const fontRow = (label = true) => h('div', { class: 'fsz', title: t('side.font_size') }, label ? t('side.font') : null,
@@ -991,13 +1032,13 @@ function renderCorner() {
     c.dataset.built = '1';
     const wikiClick = () => { clearTimeout(pendingOpen); pendingOpen = setTimeout(() => { pendingOpen = null; zw.wiki?.open(null); }, DBL_MS); };
     const kernel = [
-      { id: 'wiki', rank: 0, kernel: true, icon: '📖', title: t('wiki.button_title', { app: M.app?.name || '' }), attrs: { id: 'wikib', 'data-href': '#wiki=', 'data-title': 'Wiki', 'aria-label': 'Wiki' }, onClick: wikiClick },
+      { id: 'wiki', rank: 0, kernel: true, key: 'wiki', title: t('wiki.button_title', { app: M.app?.name || '' }), attrs: { id: 'wikib', 'data-href': '#wiki=', 'data-title': 'Wiki', 'aria-label': 'Wiki' }, onClick: wikiClick },
       { id: 'font', rank: 10, kernel: true, icon: 'F', title: t('corner.font'), onClick: b => cornerPop(b, p => p.append(fontRow(false)), 'cfont') },
       { id: 'settings', rank: 90, kernel: true, icon: '☰', title: t('corner.settings'), onClick: b => cornerPop(b, p => p.append(footBox(false)), 'hfoot') },
     ];
-    const tools = [...kernel, ...zwHook('cornerTools')].filter(x => x && x.id && x.icon).sort((a, b) => cornerRank(a) - cornerRank(b));
+    const tools = [...kernel, ...zwHook('cornerTools')].filter(x => x && x.id && (x.icon || x.key)).sort((a, b) => cornerRank(a) - cornerRank(b));
     ct.replaceChildren(...tools.map(x => {
-      const b = h('button', { class: 'cbtn', type: 'button', 'data-tool': x.id, title: x.title || null, 'aria-label': x.title || x.id, ...(x.attrs || {}) }, h('span', { class: 'cic' }, x.icon), x.badge?.el || null);
+      const b = h('button', { class: 'cbtn', type: 'button', 'data-tool': x.id, title: x.title || null, 'aria-label': x.title || x.id, ...(x.attrs || {}) }, x.key ? icoEl(x.key, undefined, 'cic') : h('span', { class: 'cic' }, x.icon), x.badge?.el || null);
       b.addEventListener('click', e => { e.stopPropagation(); x.onClick?.(b, e); });
       return b;
     }));
@@ -1053,8 +1094,7 @@ function selectEntity(ek, viewId) {
 function curView() { return M.views.find(v => v.id === S.viewId); }
 const VICON = { table: '▦', gallery: '▣', board: '▥', list: '☰', chart: '▤' };
 function renderTabs() {
-  const e = ENT(S.entity);
-  $('#title').textContent = `${e.icon} ${e.label}`; renderCrumbs();
+  pageTitle(S.entity);
   $('#gear').hidden = false;
   const tabs = $('#tabs'); tabs.innerHTML = '';
   for (const v of viewsOf(S.entity)) {
@@ -1545,7 +1585,7 @@ function cardEl(ek, r, cols, opts = {}, V = S) {
   const c = h('div', { class: `card ${V.sel.has(r.id) ? 'sel' : ''} ${r.col ? 'o-' + r.col + ' tint' : ''} ${r.m ? 'greyed' : ''}`, 'data-id': r.id, 'data-href': addrOf(ek, r.id), 'data-title': r.t || '', 'data-q': qRec(ek, r.id, r.t, colIdx('cover', V) >= 0 ? valOf(r, 'cover', V) : null), draggable: opts.drag ? 'true' : null, onclick: ev => { if (ev.target.closest('.ck,.chip.rel')) return; openDetail(ek, r.id); } });
   if (!V.ro) c.append(h('input', { type: 'checkbox', class: 'check ck', checked: V.sel.has(r.id), onclick: ev => { ev.stopPropagation(); toggleSel(r.id, ev.shiftKey); } }));
   const pm = previewMode(ek, V); const w = V.cfg.card_size === 'large' ? 640 : 160 * 2;
-  if (pm === 'cover') { const cov = valOf(r, V.cfg.cover || 'cover', V); c.append(h('div', { class: `cov ${V.cfg.fit_image !== false ? 'fit' : ''}` }, cov ? h('img', { src: thumb(cov, w), loading: 'lazy', alt: '' }) : ENT(ek).icon)); }
+  if (pm === 'cover') { const cov = valOf(r, V.cfg.cover || 'cover', V); c.append(h('div', { class: `cov ${V.cfg.fit_image !== false ? 'fit' : ''}` }, cov ? h('img', { src: thumb(cov, w), loading: 'lazy', alt: '' }) : icoEl(ek, undefined, 'cov-ic'))); }
   else if (pm === 'content') {
     const img = /!\[[^\]]*\]\(\/f\/([^)\s?]+)/.exec(r.x || '')?.[1];
     const txt = (r.x || '').replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/[#>*_`]/g, '').trim();
@@ -2238,7 +2278,7 @@ async function openDetailPanel(ek, id, refresh = false, opt = {}) {
   if (!refresh) {   // instant feedback: the frame opens empty with the loader while the row loads
     box.innerHTML = ''; box.classList.add('open'); box.dataset.mode = mode;
     $('#peekbg').classList.toggle('open', mode === 'center');
-    box.append(h('div', { class: 'dh' }, detailWin() ? null : h('button', { class: 'btn', title: t('detail.close'), onclick: leaveDetail }, mode === 'full' ? t('detail.back') : '✕'), h('span', { class: 'muted' }, `${e.icon} ${e.singular}`), crumbsRec(trail)), h('div', { class: 'db' }, waitBox()));
+    box.append(h('div', { class: 'dh' }, detailWin() ? null : h('button', { class: 'btn', title: t('detail.close'), onclick: leaveDetail }, mode === 'full' ? t('detail.back') : '✕'), h('span', { class: 'muted' }, icoEl(ek, undefined, 'dico'), e.singular), crumbsRec(trail)), h('div', { class: 'db' }, waitBox()));
   }
   let d;
   try { d = await api(`/api/rows/${ek}/${id}`); } catch (err) { if (seq === detailSeq) { if (detailWin() && !refresh) $('.db', box)?.replaceChildren(h('div', { class: 'muted' }, String(err?.message || err))); else if (!refresh) closeDetail(); fail(err); } return; }
@@ -2254,7 +2294,7 @@ async function openDetailPanel(ek, id, refresh = false, opt = {}) {
   const modes = [['side', '◨', t('detail.mode_side')], ['center', '◻', t('detail.mode_center')], ['full', '⛶', t('detail.mode_full')]];
   const head = h('div', { class: 'dh', 'data-q': qRec(ek, id, d.title, d.images?.[0]?.name) },
     detailWin() ? null : h('button', { class: 'btn', title: t('detail.close'), onclick: leaveDetail }, mode === 'full' ? t('detail.back') : '✕'),   // record window: the OS title bar closes it
-    h('span', { class: 'muted' }, `${e.icon} ${e.singular}`),
+    h('span', { class: 'muted' }, icoEl(ek, undefined, 'dico'), e.singular),
     crumbsRec(trail),   // ADR 0015: the walked record chain, after the kind label
     h('div', { style: 'flex:1' }),
     h('span', { class: 'modes' }, modes.map(([m, ic, t]) => h('button', { class: `btn sm ${m === mode ? 'on' : ''}`, title: t, 'data-mode': m, onclick: () => setMode(m) }, ic))),
@@ -2655,7 +2695,7 @@ async function showHistory() {
   if (S.detail || $('#detail').classList.contains('open')) closeDetail();
   S.review = true; S.start = false; S.hist = true; S.doc = null; renderSide();
   pageHash('#history');
-  $('#title').textContent = '↺ ' + t('history'); renderCrumbs(); $('#tabs').innerHTML = ''; $('#bar').innerHTML = ''; $('#selbar').classList.remove('on'); $('#gear').hidden = true;
+  pageTitle('history', t('history')); $('#tabs').innerHTML = ''; $('#bar').innerHTML = ''; $('#selbar').classList.remove('on'); $('#gear').hidden = true;
   const v = $('#view'); v.innerHTML = ''; v.append(waitBox());
   const sc = h('div', { class: 'scroll' }), list = h('div', { class: 'hist hist-all' });
   const more = h('button', { class: 'btn sm', style: 'margin:12px 0' }, t('history.more'));
@@ -2664,10 +2704,10 @@ async function showHistory() {
     more.disabled = true;
     const items = await api(`/api/history?limit=200${before ? `&before=${before}` : ''}`).catch(fail); if (!items || !S.hist) return;
     items.forEach(x => {
-      const e = ENT(x.entity), lab = e ? `${e.icon} ${x.title || `${e.singular} #${x.row_id}`}` : `${x.entity} #${x.row_id}`;
+      const e = ENT(x.entity), lab = e ? x.title || `${e.singular} #${x.row_id}` : `${x.entity} #${x.row_id}`, ic = e ? icoEl(x.entity, undefined, 'dico') : null;
       const fl = x.field ? ' ' + ((e && FLD(x.entity, x.field)?.label) || x.field) : '';
       list.append(h('div', { class: actorCls(x.actor) }, `${fmtDate(x.ts)} · `, h('span', { class: 'who' }, x.actor), ' · ',
-        e && !x.entity.startsWith('_') ? h('a', { href: '#', onclick: ev => { ev.preventDefault(); openDetail(x.entity, x.row_id, false, lab); } }, lab) : lab,
+        e && !x.entity.startsWith('_') ? h('a', { href: '#', onclick: ev => { ev.preventDefault(); openDetail(x.entity, x.row_id, false, lab); } }, ic, lab) : [ic, lab],
         ` · ${x.action}${fl}`, x.action === 'update' && x.field !== '_note' ? `: ${short(x.old)} → ${short(x.new)}` : ''));
     });
     n += items.length; before = items.length ? items[items.length - 1].id : before;
@@ -2715,7 +2755,7 @@ async function showDoc() {
   const url = `/d/${doc.id}/${encodeURIComponent(doc.name)}`, ext = (doc.ext || '').toLowerCase();
   const head = h('div', { class: 'docv-h' },
     h('span', { class: 'muted' }, [fmtBytes(doc.bytes || 0), doc.created ? fmtDate(doc.created) : ''].filter(Boolean).join(' · ')),
-    row ? h('span', { class: 'chip docv-of', 'data-href': addrOf(ek, +rid), 'data-title': row.title || '', title: t('doc.to_record'), onclick: () => openIn(addrOf(ek, +rid), 'here') }, `${ENT(ek).icon} ${row.title || `${ENT(ek).singular} #${rid}`}`) : null,
+    row ? h('span', { class: 'chip docv-of', 'data-href': addrOf(ek, +rid), 'data-title': row.title || '', title: t('doc.to_record'), onclick: () => openIn(addrOf(ek, +rid), 'here') }, icoEl(ek, undefined, 'dico'), row.title || `${ENT(ek).singular} #${rid}`) : null,
     h('span', { class: 'grow' }),
     h('button', { class: 'btn sm', onclick: () => openIn(url, 'system') }, TAURI ? t('ctx.open_with') : t('ctx.download')),
     h('button', { class: 'btn sm', title: t('ctx.copy_link'), onclick: () => copyToClipboard(absLink(url), t('toast.copied_link')) }, '🔗 ' + t('ctx.copy_link')));
@@ -2757,16 +2797,17 @@ async function toggleSide(sl) {
   await api('/api/prefs/sidebar', { method: 'PUT', body: slots.length ? { slots } : null }).catch(fail);
   toast(had ? t('side.unpinned') : t('side.pinned')); renderSide();
 }
-/** Resolve a slot for this viewer → {icon, title, sub, go, count?} or null (not visible → dropped). */
+/** Resolve a slot for this viewer → {icon | key, title, sub, subKey?, go, count?} or null (not visible → dropped).
+ *  key = the door whose icon a record slot wears (icoEl); subKey = the door named in a view slot's sub line. */
 function slotTarget(s) {
   if (s.kind === 'view') {
     const v = M.views.find(x => x.id === s.id); if (!v || !ENT(v.entity)) return null;
     const e = ENT(v.entity);
-    return { icon: VICON[v.type] || '▦', title: s.label || v.name, sub: `${e.icon} ${e.label}${v.owner ? ' · ' + window.t('view.only_mine') : ''}`, href: `#e=${v.entity}&v=${v.id}`, go: () => { S.review = false; selectEntity(v.entity, v.id); }, view: v };
+    return { icon: VICON[v.type] || '▦', title: s.label || v.name, sub: `${e.label}${v.owner ? ' · ' + window.t('view.only_mine') : ''}`, subKey: v.entity, href: `#e=${v.entity}&v=${v.id}`, go: () => { S.review = false; selectEntity(v.entity, v.id); }, view: v };
   }
   if (s.kind === 'record') {
     const [ek, id] = String(s.id).split(':'); const e = ENT(ek); if (!e || !+id) return null;
-    return { icon: e.icon, title: s.label || `${e.singular} #${id}`, sub: e.label, href: addrOf(ek, +id), go: () => openDetail(ek, +id, false, s.label || `${e.singular} #${id}`) };
+    return { key: ek, title: s.label || `${e.singular} #${id}`, sub: e.label, href: addrOf(ek, +id), go: () => openDetail(ek, +id, false, s.label || `${e.singular} #${id}`) };
   }
   return null;
 }
@@ -2774,7 +2815,7 @@ async function showStart() {
   if (S.detail || $('#detail').classList.contains('open')) closeDetail();
   S.review = true; S.start = true; S.hist = false; S.doc = null; renderSide();
   pageHash('#start');
-  $('#title').textContent = '⌂ ' + t('start'); renderCrumbs(); $('#tabs').innerHTML = ''; $('#bar').innerHTML = ''; $('#selbar').classList.remove('on'); $('#gear').hidden = true;
+  pageTitle(HOME_ID); $('#tabs').innerHTML = ''; $('#bar').innerHTML = ''; $('#selbar').classList.remove('on'); $('#gear').hidden = true;
   const box = $('#view'); box.innerHTML = '';
   const slots = startSlots();
   const shown = slots.map((s, i) => [s, i, slotTarget(s)]).filter(x => x[2]);
@@ -2808,7 +2849,7 @@ async function showStart() {
     if (t.view && s.display === 'inline') { const sec = inlineSection(s, t, asCard(i), gear(s, i, t)); dragWire($('.sih', sec), i); grid.append(sec); continue; }
     const n = h('span', { class: 'n muted' }, t.view ? '…' : '');
     const card = h('div', { class: 'scard', draggable: 'true', title: t.title, 'data-href': t.href || null, 'data-title': t.title, onclick: t.go },
-      h('span', { class: 'ic' }, t.icon), h('div', { class: 'grow' }, h('div', { class: 'nm' }, t.title), h('div', { class: 'muted small' }, t.sub)), n,
+      t.key ? icoEl(t.key, undefined, 'ic') : h('span', { class: 'ic' }, t.icon), h('div', { class: 'grow' }, h('div', { class: 'nm' }, t.title), h('div', { class: 'muted small' }, t.subKey ? icoEl(t.subKey, undefined, 'dico') : null, t.sub)), n,
       gear(s, i, t));
     dragWire(card, i);
     if (t.view) api('/api/query', { body: { entity: t.view.entity, config: t.view.config } }).then(d => { n.textContent = `${d.rows?.length ?? ''}`; }).catch(() => { n.textContent = ''; });
@@ -2885,7 +2926,7 @@ function inlineSection(s, t, cardBtn, gearBtn) {
     h('div', { class: 'sih', draggable: 'true' },
       h('span', { class: 'ic' }, t.icon),
       h('span', { class: 'nm', 'data-href': t.href, 'data-title': t.title, onclick: t.go }, t.title),
-      h('span', { class: 'muted small' }, t.sub), n, h('span', { class: 'grow' }),
+      h('span', { class: 'muted small' }, icoEl(t.subKey, undefined, 'dico'), t.sub), n, h('span', { class: 'grow' }),
       h('span', { class: 'all', 'data-href': t.href, 'data-title': t.title, onclick: t.go }, window.t('view.all')), cardBtn, gearBtn),
     body);
   api('/api/query', { body: { entity: v.entity, config: v.config } }).then(d => {
@@ -2913,24 +2954,26 @@ async function qsSearch() {
   const q = $('#qsi').value.trim();
   const nav = [];
   const ql = q.toLowerCase();
-  for (const e of M.entities) if (!ql || e.label.toLowerCase().includes(ql)) nav.push({ t: `${e.icon} ${e.label}`, e: t('qs.database'), href: `#e=${e.key}`, go: () => { S.review = false; selectEntity(e.key); } });
+  for (const e of M.entities) if (!ql || e.label.toLowerCase().includes(ql)) nav.push({ t: e.label, key: e.key, e: t('qs.database'), href: `#e=${e.key}`, go: () => { S.review = false; selectEntity(e.key); } });
   // module pages (`zw.pages`) and module tools (hook `commands()`) register themselves here, so ⌘O reaches every
   // module page and tool without a sidebar click; match on title, id and optional `keywords`
   const hit = (...xs) => !ql || xs.some(x => String(x || '').toLowerCase().includes(ql));
-  const lbl = (icon, title) => icon && !String(title).startsWith(icon) ? `${icon} ${title}` : title;
-  for (const [id, pg] of Object.entries(zw.pages)) if (pg.search !== false && hit(pg.title, id, pg.keywords) && !M.entities.some(e => e.label === pg.title)) nav.push({ t: lbl(pg.icon, pg.title), e: t('qs.module'), href: `#${id}`, go: () => pg.show() });
+  for (const [id, pg] of Object.entries(zw.pages)) if (pg.search !== false && hit(pg.title, id, pg.keywords) && !M.entities.some(e => e.label === pg.title)) nav.push({ t: pg.title, key: id, e: t('qs.module'), href: `#${id}`, go: () => pg.show() });
   for (const v of M.views) if (ql && v.name.toLowerCase().includes(ql)) nav.push({ t: v.name, e: t('qs.view', { label: ENT(v.entity).label }), href: `#e=${v.entity}&v=${v.id}`, go: () => { S.review = false; selectEntity(v.entity, v.id); } });
-  for (const c of zwHook('commands')) if (c?.title && c.run && hit(c.title, c.id, c.keywords)) nav.push({ t: lbl(c.icon, c.title), e: c.sub || t('qs.tool'), go: () => c.run() });
+  for (const c of zwHook('commands')) if (c?.title && c.run && hit(c.title, c.id, c.keywords)) nav.push({ t: c.title, icon: c.icon, e: c.sub || t('qs.tool'), go: () => c.run() });
   const rows = q.length >= 2 ? await api(`/api/search?q=${encodeURIComponent(q)}`).catch(() => []) : [];
   const wk = (await zw.wiki?.search(q, 6).catch(() => [])) || [];   // ADR 0014: group "Wiki"
   if ($('#qsi').value.trim() !== q) return;   // a newer keystroke won
   qsHits = [...rows.map(r => ({ t: r.title || '#' + r.id, cover: r.cover, e: ENT(r.entity).singular, href: addrOf(r.entity, r.id), go: () => openDetail(r.entity, r.id, false, r.title || '') })), ...nav].slice(0, 34)
-    .concat(wk.map(x => ({ t: `${x.icon} ${x.name}`, e: x.subgroup, grp: 'Wiki', wiki: true, href: zw.wiki.addr(x.key), go: () => zw.wiki.open(x.key) })));
+    .concat(wk.map(x => ({ t: x.name, key: wikiDoor(x.key), icon: x.icon, e: x.subgroup, grp: 'Wiki', wiki: true, href: zw.wiki.addr(x.key), go: () => zw.wiki.open(x.key) })));
   qsHl = 0; drawQS();
 }
+/** One hit: thumbnail (a record's cover), else the box with the hit's icon — a door's through icoEl (`key`), else
+ *  its own glyph (`icon`: a tool, a wiki entry that is no door) — then the plain label. */
 function drawQS() {
   const r = $('#qsr'); r.innerHTML = '';
-  qsHits.forEach((x, i) => (x.grp && x.grp !== qsHits[i - 1]?.grp ? r.append(h('div', { class: 'qs-g' }, x.grp)) : 0, r.append(h('div', { class: `hit ${i === qsHl ? 'hl' : ''} ${x.wiki ? 'wk-hit' : ''}`, 'data-href': x.href || null, 'data-title': x.t, onclick: () => { closeQS(); x.go(); } }, x.cover ? h('img', { src: thumb(x.cover), alt: '' }) : h('div', { class: 'ph' }), x.t, h('span', { class: 'e' }, x.e)))));
+  qsHits.forEach((x, i) => (x.grp && x.grp !== qsHits[i - 1]?.grp ? r.append(h('div', { class: 'qs-g' }, x.grp)) : 0, r.append(h('div', { class: `hit ${i === qsHl ? 'hl' : ''} ${x.wiki ? 'wk-hit' : ''}`, 'data-href': x.href || null, 'data-title': x.t, onclick: () => { closeQS(); x.go(); } },
+    x.cover ? h('img', { src: thumb(x.cover), alt: '' }) : h('div', { class: 'ph' }, x.key ? icoEl(x.key, x.icon || undefined, 'qic') : x.icon || null), x.t, h('span', { class: 'e' }, x.e)))));
 }
 
 /* ── find on page (desktop app only: WebKitGTK has no find bar; browsers keep their own) ── */
