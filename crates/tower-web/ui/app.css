@@ -649,6 +649,26 @@ body.wiki-pinned #detail.open { right: min(560px, 100vw); }
 .wk-key { font-size: var(--fs-xs); color: var(--muted); }
 .wk-rec { font-size: var(--fs-sm); margin: -2px 0 10px; display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .wk-rec .chip { cursor: pointer; }
+/* the clicked element (wikiTrace card) and the page's place in the system: plain type, rule lines, square corners */
+.wk-el { border: 1px solid var(--line); border-radius: var(--radius); padding: 7px 10px; margin-bottom: 12px; font-size: var(--fs-sm2); }
+.wk-el-h { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.wk-el-t, .wk-tl { font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.wk-el-s { font-family: var(--font-mono); font-size: var(--fs-sm); background: var(--well); padding: 0 5px; border-radius: var(--radius); word-break: break-all; }
+.wk-el-x { color: var(--ink-2); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wk-el-copy { margin-left: auto; }
+.wk-el-p { font-size: var(--fs-xs); color: var(--muted); margin-top: 4px; word-break: break-all; }
+.wk-el-w { font-size: var(--fs-sm); margin-top: 3px; }
+.wk-place { margin: -2px 0 12px; padding-bottom: 8px; border-bottom: 1px solid var(--line); font-size: var(--fs-sm2); }
+.wk-crumbs { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; }
+.wk-cr { white-space: nowrap; }
+.wk-sep { color: var(--muted); }
+.wk-pnote { color: var(--muted); font-size: var(--fs-sm); margin-top: 3px; }
+.wk-term { font-size: var(--fs-sm); margin-top: 3px; }
+.wk-tl { display: inline-block; min-width: 68px; }
+.wk-tn { font-weight: 600; }
+.wk-tx { color: var(--ink-2); }
+.wk-el a.wk-ln, .wk-place a.wk-ln { color: var(--accent-ink); text-decoration: none; cursor: pointer; }
+.wk-el a.wk-ln:hover, .wk-place a.wk-ln:hover { text-decoration: underline; }
 .wk-stats { background: var(--well); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 12px; margin-bottom: 12px; }
 .wk-sh, .wk-sec h3 { font-size: var(--fs-sm2); font-weight: 700; margin: 0 0 6px; padding-bottom: 4px; border-bottom: 1px solid var(--line); }
 .wk-stats dl { display: grid; grid-template-columns: max-content 1fr; gap: 3px 14px; margin: 0; font-size: var(--fs-sm2); }

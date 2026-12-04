@@ -8,7 +8,12 @@
    Modal overlay by default; "Anheften" docks it as a right side panel that follows the open record.
    Own back/forward stack (◀ ▶, Alt+←/→, ⌘[ / ⌘] on the Mac, mouse back/forward) while the wiki has focus.
 
-   wikiRef(el) — THE resolver from a UI element to an entry key — lives in tower-core's ui/resolve.js
+   The click verb never lands on an empty wiki: wikiTrace(el) (resolve.js) gives the ladder's key, else the page
+   around the element (its module, its entity view), else its frame area (main header, sub header, …); the element
+   itself rides along as the card on top of the page (selector path, text, area, page, "Copy for prompt"). Every
+   page carries its place in the system (server `place`: layer › repo › crate › module + glossary names).
+
+   wikiRef(el) / wikiTrace(el) — THE resolver from a UI element to an entry key — live in tower-core's ui/resolve.js
    (served as /resolve.js, loaded before this file; global `zwResolve`). */
 'use strict';
 
@@ -23,6 +28,9 @@ const WK_DE = {
   'Everything here is generated from the code: data model, modules, actions, jobs, MCP tools.': 'Alles hier wird aus dem Code erzeugt: Datenmodell, Module, Aktionen, Jobs, MCP-Werkzeuge.',
   'No entry for': 'Kein Eintrag für', 'Opened from ': 'Geöffnet von ', 'To the record': 'Zum Datensatz', 'Version': 'Version', 'Copy': 'Kopieren',
   'Language: English / German (remembered per user)': 'Sprache: Englisch / Deutsch (je Benutzer gemerkt)',
+  'Clicked': 'Geklickt', 'Copy for prompt': 'Für Prompt kopieren', 'Copy a reference to this element for a prompt': 'Verweis auf dieses Element für einen Prompt kopieren',
+  'Reference copied': 'Verweis kopiert', 'in': 'in', 'page': 'Seite', 'Glossary': 'Glossar', 'Kind': 'Art', 'Element': 'Element',
+  'No wiki entry explains this element yet.': 'Noch kein Wiki-Eintrag erklärt dieses Element.',
 };
 const WT_ = s => (WK.lang === 'de' && WK_DE[s] != null ? WK_DE[s] : s);
 const WK = {
@@ -40,10 +48,32 @@ const wikiMod = e => MAC ? e.metaKey : e.ctrlKey;
 document.addEventListener('mousedown', e => { if (e.button === 1 && wikiMod(e)) e.preventDefault(); }, true);   // no autoscroll / paste
 document.addEventListener('auxclick', e => {
   if (e.button !== 1 || !wikiMod(e)) return;
-  const r = wikiRef(e.target);
   e.preventDefault(); e.stopImmediatePropagation();
-  if (r) wikiOpen(r.key, r.rec); else wikiOpen(null);
+  wikiExplain(e.target);
 }, true);
+const wikiHas = k => !!k && !!WK.idx?.some(e => e.key === k);
+/** Explain an element (click verb, right-click „Im Wiki erklären“): the ladder's entry, else the page around it,
+ *  else its frame area — and the element card on top. Nothing explains it → the element page (card only). */
+async function wikiExplain(target) {
+  const tr = wikiTrace(target);
+  if (tr.ref) return wikiOpen(tr.ref.key, tr.ref.rec, true, tr);
+  await wikiIndex().catch(() => {});
+  return wikiOpen(traceKeys(tr).find(wikiHas) || '', null, true, tr);
+}
+/** Candidate keys of a trace, best first: in the page body or its headers the page (its module or entity) and
+ *  then the area; in any other area the area alone. */
+function traceKeys(tr) {
+  const page = tr.area?.page && tr.page ? tr.page.keys.map(pageModule) : [];
+  return [...page, ...(tr.area?.keys || [])];
+}
+/** `module:<page id>` → the module owning that page: as declared (zw.pages[id].module), else the longest module
+ *  id the page id starts with (`mediaqueue` → `media`). */
+function pageModule(k) {
+  if (!k.startsWith('module:') || wikiHas(k)) return k;
+  const id = k.slice(7);
+  const m = (WK.idx || []).filter(e => e.key.startsWith('module:') && id.startsWith(e.key.slice(7))).sort((a, b) => b.key.length - a.key.length)[0];
+  return m ? m.key : k;
+}
 /* plain click on a "→ Wiki" link (Alt-View) or a wiki slot outside the window */
 document.addEventListener('click', e => {
   if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
@@ -130,7 +160,7 @@ function wikiToggleLang() {
   if (!wasOpen) return;
   WK.open = false; wikiBuild(); WK.lang = M.me.prefs.wiki_lang;
   WK.el.classList.toggle('pinned', WK.pinned);
-  if (cur) wikiOpen(cur.key, cur.rec, false); else wikiOpen(null);
+  if (cur) wikiOpen(cur.key, cur.rec, false, cur.trace); else wikiOpen(null);
 }
 function wikiPin(on) {
   WK.pinned = on;
@@ -140,15 +170,16 @@ function wikiPin(on) {
   if (on && S.detail) wikiFollow(S.detail.entity, S.detail.id);
 }
 
-/** Open the wiki: `key` = an entry (null = the index on the last category), `rec` = the record it was opened from. */
-async function wikiOpen(key, rec = null, push = true) {
+/** Open the wiki: `key` = an entry (null = the index on the last category; '' with a trace = the element page),
+ *  `rec` = the record it was opened from, `trace` = the clicked element (wikiTrace) for the card on top. */
+async function wikiOpen(key, rec = null, push = true, trace = null) {
   wikiBuild();
   if (!WK.open) {
     WK.open = true; WK.el.classList.add('open');
     document.body.classList.toggle('wiki-pinned', WK.pinned);
   }
   await wikiIndex().catch(e => toast('Wiki: ' + e.message, 'warn'));
-  if (key) await wikiGo(key, rec, push);
+  if (key || trace) await wikiGo(key || '', rec, push, trace);
   else { wikiTabs(); wikiGrid(); if (!WK.page) wikiEmpty(); }
   if (!WK.pinned) $('.wk', WK.el).focus({ preventScroll: true });
 }
@@ -162,14 +193,19 @@ function wikiClose() {
   if (/(^#|&)wiki=/.test(location.hash)) history.replaceState(null, '', WK.restoreHash && !/wiki=/.test(WK.restoreHash) ? WK.restoreHash : baseHash());
   WK.restoreHash = null;
 }
-async function wikiGo(key, rec = null, push = true) {
+async function wikiGo(key, rec = null, push = true, trace = null) {
   if (push) {
     WK.hist = WK.hist.slice(0, WK.at + 1);
     const cur = WK.hist[WK.at];
-    if (!cur || cur.key !== key || cur.rec?.id !== rec?.id) { WK.hist.push({ key, rec }); if (WK.hist.length > 100) WK.hist.shift(); }
+    if (trace || !cur || cur.key !== key || cur.rec?.id !== rec?.id) { WK.hist.push({ key, rec, trace }); if (WK.hist.length > 100) WK.hist.shift(); }
     WK.at = WK.hist.length - 1;
   }
   const seq = ++WK.seq;
+  if (!key) {   // nothing explains the element: its card is the page
+    WK.page = { key: '', name: trace.el.text || trace.el.tag, icon: '⌖', kinds: [WT_('Element')], sections: [], none: true };
+    wikiTabs(); wikiGrid(); wikiPage(WK.page, trace); wikiPaintBar();
+    return;
+  }
   const withRec = rec && keyEntity(key) === rec.ek;
   let p;
   try { p = await api(`/api/wiki/${encodeURIComponent(key)}?lang=${WK.lang}${withRec ? `&record=${rec.id}` : ''}`); }
@@ -179,11 +215,11 @@ async function wikiGo(key, rec = null, push = true) {
   WK.page = p;
   if (S.win?.kind === 'wiki') document.title = `Wiki · ${p.name} · ${M.app?.name || ''}`;
   if (p.category && !WK.q) WK.cat = p.category;
-  wikiTabs(); wikiGrid(); wikiPage(p); wikiPaintBar();
+  wikiTabs(); wikiGrid(); wikiPage(p, trace); wikiPaintBar();
 }
 function wikiStep(d) {
   const n = WK.at + d; if (n < 0 || n >= WK.hist.length) return;
-  WK.at = n; const x = WK.hist[n]; wikiGo(x.key, x.rec, false);
+  WK.at = n; const x = WK.hist[n]; wikiGo(x.key, x.rec, false, x.trace);
 }
 /** Pinned: the panel follows the record opened in the app (a field page stays a field page of the new record). */
 function wikiFollow(ek, id) {
@@ -251,13 +287,59 @@ function wikiItem(it) {
   }
   return h('div', { class: `wk-it line ${it.deep ? 'deep' : ''}` }, h('span', { class: 'wk-nm' }, it.name), it.note ? h('span', { class: 'wk-note' }, it.note) : null);
 }
-function wikiPage(p) {
+/** A wiki link inside the page (a crumb, a glossary name, a card link): plain text when no such page exists. */
+function wikiLink(k, label, cls = '', title = '') {
+  if (!k || (WK.idx && !wikiHas(k))) return h('span', { class: cls, title: title || null }, label);
+  return h('a', { class: `wk-ln ${cls}`, 'data-wiki': k, 'data-href': wikiAddr(k), href: wikiAddr(k), title: title || k }, label);
+}
+/** The card of the clicked element (wikiTrace): its own selector step + text, the full selector path, the area
+ *  and page it sits in (as wiki links when they have a page) and "Copy for prompt". */
+function wikiCard(tr, p) {
+  const sel = tr.el.sel, last = sel.split(' > ').pop();
+  const areaKey = (tr.area?.keys || []).find(wikiHas), pageKey = (tr.page?.keys || []).map(pageModule).find(wikiHas);
+  const where = nn([
+    tr.area ? wikiLink(areaKey, tr.area.name, 'wk-el-a', tr.area.sel) : null,
+    tr.page && tr.area?.page ? h('span', { class: 'muted' }, ` · ${WT_('page')} `) : null,
+    tr.page && tr.area?.page ? wikiLink(pageKey, tr.page.name, 'wk-el-a', tr.page.hash) : null,
+  ]);
+  return h('div', { class: 'wk-el' },
+    h('div', { class: 'wk-el-h' }, h('span', { class: 'wk-el-t' }, WT_('Clicked')), h('code', { class: 'wk-el-s' }, last),
+      tr.el.text ? h('span', { class: 'wk-el-x' }, `“${tr.el.text}”`) : null,
+      h('button', { class: 'btn sm wk-el-copy', type: 'button', title: WT_('Copy a reference to this element for a prompt'), onclick: () => copyToClipboard(traceText(tr, p), WT_('Reference copied')) }, WT_('Copy for prompt'))),
+    sel !== last ? h('div', { class: 'wk-el-p mono' }, sel) : null,
+    where.length ? h('div', { class: 'wk-el-w' }, h('span', { class: 'muted' }, `${WT_('in')} `), ...where) : null,
+    p.none ? h('div', { class: 'wk-el-w muted' }, WT_('No wiki entry explains this element yet.')) : null);
+}
+/** The element as plain text to paste into a prompt: app + address, selector + text, extra data-*, area/page,
+ *  and the wiki entry it resolved to with its place in the system. */
+function traceText(tr, p) {
+  const L = [`${M.app?.name || ''} ${M.app_version || ''} · ${tr.page?.hash || location.hash || '#'}`.trim()];
+  L.push(`element: ${tr.el.sel}${tr.el.text ? ` "${tr.el.text}"` : ''}`);
+  const extra = Object.entries(tr.el.data).filter(([k, v]) => !tr.el.sel.includes(`[${k}="${v}"]`)).map(([k, v]) => `${k}="${v}"`);
+  if (extra.length) L.push(`attributes: ${extra.join(' ')}`);
+  const w = nn([tr.area && `${tr.area.name} (${tr.area.sel})`, tr.page && tr.area?.page && `page ${tr.page.name}`]);
+  if (w.length) L.push(`area: ${w.join(' · ')}`);
+  if (p?.key) L.push(`wiki: ${p.key} (${p.name})${p.place ? ` — ${p.place.crumbs.map(c => c.name).join(' › ')}` : ''}`);
+  return L.join('\n');
+}
+/** Where the entry lives (server `place`): layer › repo › crate › module, how that layer relates to the rest, and
+ *  what the glossary calls this thing (and its kind). */
+function wikiPlace(pl) {
+  const crumbs = pl.crumbs.flatMap((c, i) => [i ? h('span', { class: 'wk-sep' }, '›') : null, wikiLink(c.ref, `${c.icon || ''} ${c.name}`.trim(), 'wk-cr', c.title)]);
+  return h('div', { class: `wk-place layer-${pl.layer}` },
+    h('div', { class: 'wk-crumbs' }, ...nn(crumbs)),
+    pl.note ? h('div', { class: 'wk-pnote' }, pl.note) : null,
+    ...(pl.terms || []).map(t => h('div', { class: 'wk-term' }, h('span', { class: 'wk-tl' }, WT_(t.kind ? 'Kind' : 'Glossary')), wikiLink(t.ref, t.name, 'wk-tn'), t.note ? h('span', { class: 'wk-tx' }, ` — ${t.note}`) : null)));
+}
+function wikiPage(p, trace = null) {
   const box = $('.wk-page', WK.el);
   const rec = p.record;
   box.replaceChildren(...nn([   // replaceChildren (unlike h) would print a null as text
+    trace ? wikiCard(trace, p) : null,
     h('div', { class: 'wk-head' }, h('span', { class: 'wk-hic' }, p.icon), h('div', {},
       h('div', { class: 'wk-name' }, p.name, h('span', { class: 'wk-kinds' }, ` (${(p.kinds || []).join('/')})`)),
-      h('div', { class: 'wk-key mono' }, p.key))),
+      h('div', { class: 'wk-key mono' }, p.none ? trace.el.tag : p.key))),
+    p.place ? wikiPlace(p.place) : null,
     rec ? h('div', { class: 'wk-rec' }, WT_('Opened from '), h('span', { class: 'chip', 'data-href': addrOf(rec.entity, rec.id), 'data-title': rec.title || '', title: WT_('To the record'), onclick: () => { if (!wikiKeep()) wikiClose(); openIn(addrOf(rec.entity, rec.id), wikiHere()); } }, `${ENT(rec.entity)?.icon || ''} ${rec.title || '#' + rec.id}`), h('span', { class: 'muted' }, ` · id ${rec.id} · ${WT_('Version')} ${rec.version}`)) : null,
     p.stats?.length ? h('div', { class: 'wk-stats' }, h('div', { class: 'wk-sh' }, WT_('Key facts')), h('dl', {}, p.stats.flatMap(s => [h('dt', { class: s.deep ? 'deep' : '' }, s.label), h('dd', { class: s.deep ? 'deep mono' : '' }, String(s.value))]))) : null,
     ...(p.sections || []).map(s => h('section', { class: `wk-sec wk-${s.id} ${s.items.every(i => i.deep) ? 'deep' : ''}` }, h('h3', {}, s.title), h('div', { class: 'wk-items' }, s.items.map(wikiItem))))]));
@@ -292,4 +374,4 @@ addEventListener('hashchange', e => {
   wikiFromHash();
 });
 
-zw.wiki = { open: wikiOpen, close: wikiClose, ref: wikiRef, search: wikiSearch, addr: wikiAddr, follow: wikiFollow, fromHash: wikiFromHash, state: WK };
+zw.wiki = { open: wikiOpen, close: wikiClose, explain: wikiExplain, ref: wikiRef, trace: wikiTrace, search: wikiSearch, addr: wikiAddr, follow: wikiFollow, fromHash: wikiFromHash, state: WK };
