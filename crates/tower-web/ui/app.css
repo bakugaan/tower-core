@@ -832,7 +832,7 @@ body.wiki-window #wiki .wk-pin { display: none; }
   border-radius: 0; box-shadow: 0 6px 24px rgba(0,0,0,.35), inset 1px 1px 0 var(--line); }
 #corner[hidden] { display: none; }
 #corner .cx { flex: none; width: 6px; min-height: 22px; padding: 0; border: 0; border-radius: 0; cursor: pointer;
-  background: repeating-linear-gradient(135deg, var(--raised) 0 2px, var(--accent) 2px 4px); }
+  background: repeating-linear-gradient(135deg, var(--raised) 0 2px, color-mix(in srgb, var(--accent) 25%, var(--raised)) 2px 4px); }
 #corner .cx:hover { filter: brightness(1.25); }
 #corner .cbody { display: flex; flex-direction: column; gap: 6px; padding: 5px 0; }
 #corner .cbody[hidden], #corner .cg[hidden] { display: none; }
