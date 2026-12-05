@@ -96,11 +96,11 @@ const zwHook = (name, ...a) => Object.values(zw.modules).flatMap(m => typeof m[n
  *  `key` = the door the tool opens — the tool wears that door's icon through icoEl instead of its own `icon`).
  *  A module builds its handles ONCE, keeps them and calls `set()` from its own poll; the kernel only places them. */
 zw.corner = {
-  /** One status bar (label left, thin bar, value right). `set({value, max, text, tint, tip})`: value/max → fill
-   *  width; text = right-hand value (default the rounded %; '?' without a value); tint = '' | ok | warn | bad | off. */
+  /** One status bar (label left, value, thin bar on the right). `set({value, max, text, tint, tip})`: value/max → fill
+   *  width; text = the value left of the bar (default the rounded %; '?' without a value); tint = '' | ok | warn | bad | off. */
   gauge({ id, label, title } = {}) {
     const fill = h('i'), val = h('span', { class: 'cgv' }, '—');
-    const el = h('div', { class: 'cgg', 'data-gauge': id, title: title || null }, h('span', { class: 'cgl' }, label ?? ''), h('span', { class: 'cgb' }, fill), val);
+    const el = h('div', { class: 'cgg', 'data-gauge': id, title: title || null }, h('span', { class: 'cgl' }, label ?? ''), val, h('span', { class: 'cgb' }, fill));
     return { el, set({ value, max = 100, text, tint, tip } = {}) {
       const p = value == null || !max ? 0 : Math.max(0, Math.min(100, value / max * 100));
       fill.style.width = p + '%';
@@ -978,10 +978,10 @@ function renderSide() {
   const wikiClick = () => { clearTimeout(pendingOpen); pendingOpen = setTimeout(() => { pendingOpen = null; openWiki(); }, DBL_MS); };
   const wikiAttrs = { id: 'wikib', 'data-href': '#wiki=', 'data-title': 'Wiki', title: wikiTitle, 'aria-label': 'Wiki', onclick: wikiClick };
   // the Wiki is app-wide → global header, never #top (the view header holds only view-scoped controls)
-  // corner on (ADR 0030): 📖 and the footer live in #corner — no 📖 nav entry, no footer, no .htools
+  // corner on (ADR 0030): 📖, ⌕ and the footer live in #corner — no 📖/⌕ nav entry, no footer, no .htools
   const corner = cornerOn();
   if (!header && !corner) side.append(h('div', { class: 'nav', ...wikiAttrs }, icoEl('wiki'), navLbl('Wiki')));
-  side.append(h('div', { class: 'nav', onclick: () => openQS() }, icoEl('search'), navLbl(t('search')), h('span', { class: 'n' }, zw.keys.display('search.open_alt'))));
+  if (!corner) side.append(h('div', { class: 'nav', onclick: () => openQS() }, icoEl('search'), navLbl(t('search')), h('span', { class: 'n' }, zw.keys.display('search.open_alt'))));
   if (corner) { renderCorner(); return; }
   if (!header) { side.append(footBox()); return; }
   // header bar: the footer (user, font size, theme, sign out, module foot lines) behind one menu button
@@ -1005,7 +1005,7 @@ const footBox = (font = true) => h('div', { class: 'foot' },
 
 /* ── corner panel (ADR 0030) ─────────────────────────────────────────────
    #corner: fixed top-right like #qbar at the bottom, app chrome of the base window only (ADR 0029). Gauges
-   (zwHook('cornerGauges')) on top, tool buttons below — kernel 📖 (0) · F (10) · ☰ (90) plus the modules'
+   (zwHook('cornerGauges')) on top, tool buttons below — kernel 📖 (0) · ⌕ (5) · F (10) · ☰ (90) plus the modules'
    cornerTools() sorted by `order`. Tool buttons are built once (an open pop keeps its anchor); gauges are re-collected
    on every call (zw.corner.refresh() after a module's gauge set changed). It overlays the page (displaces nothing).
    Off per app (AppSpec.corner) and per user (AppSpec.corner_off): /api/meta.app.corner is already resolved for M.user. */
@@ -1033,6 +1033,7 @@ function renderCorner() {
     const wikiClick = () => { clearTimeout(pendingOpen); pendingOpen = setTimeout(() => { pendingOpen = null; zw.wiki?.open(null); }, DBL_MS); };
     const kernel = [
       { id: 'wiki', rank: 0, kernel: true, key: 'wiki', title: t('wiki.button_title', { app: M.app?.name || '' }), attrs: { id: 'wikib', 'data-href': '#wiki=', 'data-title': 'Wiki', 'aria-label': 'Wiki' }, onClick: wikiClick },
+      { id: 'search', rank: 5, kernel: true, key: 'search', title: `${t('search')} (${zw.keys.display('search.open_alt')})`, onClick: () => openQS() },
       { id: 'font', rank: 10, kernel: true, icon: 'F', title: t('corner.font'), onClick: b => cornerPop(b, p => p.append(fontRow(false)), 'cfont') },
       { id: 'settings', rank: 90, kernel: true, icon: '☰', title: t('corner.settings'), onClick: b => cornerPop(b, p => p.append(footBox(false)), 'hfoot') },
     ];
@@ -1054,7 +1055,7 @@ function renderCorner() {
 zw.corner.refresh = () => { if (M) renderCorner(); };
 function cornerFold() {
   const c = $('#corner'), cx = $('.cx', c), f = c.classList.contains('folded');
-  cx.textContent = f ? '▸' : '▾'; cx.title = t(f ? 'corner.expand' : 'corner.collapse'); cx.setAttribute('aria-label', cx.title);
+  cx.title = t(f ? 'corner.expand' : 'corner.collapse'); cx.setAttribute('aria-label', cx.title);
   $('.cbody', c).hidden = f;   // folded → the toggle alone (gauges and tools both gone)
   cornerSize();
 }

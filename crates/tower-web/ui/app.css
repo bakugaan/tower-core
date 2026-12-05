@@ -824,18 +824,19 @@ body.wiki-window #wiki .wk-pin { display: none; }
 
 /* ── Corner panel (ADR 0030): fixed top-right, flush against the viewport corner (no inset), square — no rounded
    corners anywhere on the panel or its parts. Same layer as #qbar, base window only.
-   Gauges on top (label · thin bar · value), square tool slots below, 6 per row; ▾/▸ toggles it: folded leaves only
-   the toggle itself in the corner. It floats OVER the page and displaces nothing: every bar and the content lay out
+   Gauges on top (label · value · thin bar), square tool slots below, 6 per row; the striped strip toggles it: folded
+   leaves only the strip in the corner. It floats OVER the page and displaces nothing: every bar and the content lay out
    exactly as without it (they may pass under the panel). */
-#corner { position: fixed; top: 0; right: 0; z-index: 25; display: flex; align-items: stretch; gap: 4px; padding: 5px;
+#corner { position: fixed; top: 0; right: 0; z-index: 25; display: flex; align-items: stretch; gap: 4px; padding: 0 5px 0 0;
   background: var(--raised); border: 1px solid; border-color: var(--line-strong) var(--well) var(--well) var(--line-strong);
   border-radius: 0; box-shadow: 0 6px 24px rgba(0,0,0,.35), inset 1px 1px 0 var(--line); }
 #corner[hidden] { display: none; }
-#corner .cx { flex: none; width: 16px; min-height: 22px; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--muted); cursor: pointer; font-size: var(--fs-2xs); line-height: 1; }
-#corner .cx:hover { background: var(--selected); color: var(--ink); }
-#corner .cbody { display: flex; flex-direction: column; gap: 6px; }
+#corner .cx { flex: none; width: 6px; min-height: 22px; padding: 0; border: 0; border-radius: 0; cursor: pointer;
+  background: repeating-linear-gradient(135deg, var(--accent) 0 3px, var(--o-gray) 3px 6px); }
+#corner .cx:hover { filter: brightness(1.25); }
+#corner .cbody { display: flex; flex-direction: column; gap: 6px; padding: 5px 0; }
 #corner .cbody[hidden], #corner .cg[hidden] { display: none; }
-#corner .cg { display: flex; flex-direction: column; gap: 4px; width: 241px; }
+#corner .cg { display: flex; flex-direction: column; gap: 4px; width: 241px; padding-right: 5px; }
 #corner .cgg { display: flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--ink-2); cursor: default; }
 #corner .cgl { flex: none; min-width: 12px; font-weight: 600; }
 #corner .cgb { flex: 1; height: 9px; background: var(--well); border: 1px solid; border-color: var(--well) var(--line) var(--line) var(--well); border-radius: 0; overflow: hidden; }
@@ -857,7 +858,7 @@ body.wiki-window #wiki .wk-pin { display: none; }
 #corner .cbadge[data-tint="warn"] { background: var(--warn); color: #000; }
 #corner .cbadge[data-tint="bad"] { background: var(--bad); color: #000; }
 #corner.folded { padding: 0; gap: 0; }
-#corner.folded .cx { width: 24px; min-height: 28px; }
+#corner.folded .cx { width: 14px; min-height: 28px; }
 @media (max-width: 700px) { #corner .cg { width: 150px; } }
 .pop.cpop { min-width: 0; }
 .pop.cfont .fsz { gap: 6px; }
