@@ -28,10 +28,12 @@
 body.q-armed, body.q-armed * { cursor: crosshair !important; }
 body.q-armed.q-no, body.q-armed.q-no * { cursor: not-allowed !important; }   /* C3: illegal drop target */
 .q-clip { position: fixed; left: -9999px; top: 0; opacity: 0; }
-/* Quickbar strip (ADR 0011 C1): 1×8 slots, fixed bottom-right above content and the record panel. */
-#qbar { position: fixed; right: 12px; bottom: 12px; z-index: 25; display: flex; gap: 4px; padding: 4px;
+/* Quickbar strip (ADR 0011 C1): 1×8 slots, fixed bottom-center above content and the record panel,
+   at half scale (one uniform transform scales slots, icons and paddings together). */
+#qbar { position: fixed; left: 50%; bottom: 12px; z-index: 25; display: flex; gap: 4px; padding: 4px;
   background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius);
-  box-shadow: 0 6px 24px rgba(0,0,0,.35); }
+  box-shadow: 0 6px 24px rgba(0,0,0,.35);
+  transform: translateX(-50%) scale(.5); transform-origin: bottom center; }
 #qbar .qslot { position: relative; width: 36px; height: 36px; display: grid; place-items: center; cursor: pointer;
   border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); font-size: 18px; user-select: none; }
 #qbar .qslot.full:hover { border-color: var(--accent); }
@@ -43,7 +45,7 @@ body.q-armed.q-no, body.q-armed.q-no * { cursor: not-allowed !important; }   /* 
 body.q-armed #qbar .qslot { border-color: var(--accent); border-style: solid; }
 body.xray #qbar { bottom: 44px; }
 body.record-window #qbar { display: none; }
-/* Clearance: the fixed strip (36 px slot + 2 × 4 px padding + 12 px offset + margin) must never cover the last
+/* Clearance: the fixed strip (~23 px tall at half scale + 12 px offset) plus margin must never cover the last
    rows of a scrolling page. In-flow scrolls of inline sections (.sbody > .scroll) grow with their rows instead. */
 body:has(#qbar) .scroll:not(.sbody > .scroll) { padding-bottom: 64px; }
 /* desktop only: same query as quickbar.js (Q has no meaning without a keyboard) */
