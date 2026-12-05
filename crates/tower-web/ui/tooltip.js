@@ -2,7 +2,9 @@
    apps. One delegated title hijack turns every existing title= call site into a styled tooltip at once — none is
    rewritten (app code re-sets .title at runtime, so the hijack repeats on every hover). Spec shape:
    {kind:'action'|'object', head, key?, kbd?, src?, body?, sections?: [{icon?, head, rows: [[label, value], …]}]}
-   (key = the door — entity key / module page id — whose icon the head wears, through app.js icoEl).
+   (key = the door — entity key / module page id — whose icon the head wears, through app.js icoEl. bg: a
+   background anchor — it yields to any record element under the cursor, so it names the space where there is
+   no entity. at_cursor: show by the pointer position instead of above the anchor box.)
    Resolution order (ADR 0020 §3): explicit spec (el.__tip via h(…, {tip: {…}}), or data-tip-head/-kbd/-src/
    -body/-kind/-sections attributes) → nav route (§3a: an element whose data-q is {k:'module', id} asks
    zw.pages[id].tip, then zw.modules[id].tip, as tip(el, {id, token}); tipTtl on the same object = cache ms,
@@ -24,6 +26,7 @@
   const cache = new Map();     // resolved provider specs {v, exp}, keyed by the element's data-q token
   const get = (el, a) => el.getAttribute(a);
   let epoch = 0;               // bumped by forget(): an answer fetched before a forget is never cached
+  let px = -1, py = -1, curSpec = null;   // last pointer position (client px) + the rendered spec — at_cursor placement
 
   function ensure() {          // the ONE singleton, created lazily on first show
     if (tip) return tip;
@@ -51,6 +54,9 @@
     if (q && (!el || el.contains(q)) && navProvider(q)) { if (el === q) hijack(q); return q; }
     const r = recordAnchor(e.target);   // the nearest record element (a value cell's row, a chip) with tip fields
     if (r && (!el || el.contains(r))) { if (el === r) hijack(r); return r; }
+    // a background tip (spec bg — the board column naming its own background) yields to ANY record element
+    // under the cursor: it speaks only where there is no entity, even when that entity has no record tooltip
+    if (el && el.__tip && el.__tip.bg && e.target.closest('[data-q]')) return null;
     return el ? hijack(el) : null;
   };
 
@@ -236,6 +242,7 @@
     return e;
   };
   function render(spec) {
+    curSpec = spec;   // position() reads at_cursor from the spec being drawn
     ensure();
     tip.textContent = '';
     const kind = spec.kind === 'object' ? 'object' : 'action';
@@ -265,12 +272,21 @@
 
   /* ── show / hide ──────────────────────────────────────────────────────────────────────────────────── */
   const FOCUSABLE = /^(A|BUTTON|INPUT|SELECT|TEXTAREA|SUMMARY)$/;
-  function position() {   // prefer ABOVE the anchor (Factorio style), flip below when out of room, clamp to the viewport
-    const r = anchor.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
-    let top = r.top - GAP - h;
-    if (top < EDGE) { const below = r.bottom + GAP; top = below + h > innerHeight - EDGE ? Math.max(EDGE, innerHeight - EDGE - h) : below; }
-    let left = r.left + r.width / 2 - w / 2;
-    left = Math.min(Math.max(left, EDGE), Math.max(EDGE, innerWidth - w - EDGE));
+  function position() {   // at_cursor specs sit by the pointer; others prefer ABOVE the anchor (Factorio style), flip below when out of room, clamp to the viewport
+    const w = tip.offsetWidth, h = tip.offsetHeight;
+    let top, left;
+    if (curSpec && curSpec.at_cursor && px >= 0) {
+      left = px + 14; top = py + 18;                             // below-right of the cursor
+      if (left + w > innerWidth - EDGE) left = px - 14 - w;      // flip left at the right edge
+      if (top + h > innerHeight - EDGE) top = py - 18 - h;       // flip above at the bottom edge
+      left = Math.max(EDGE, left); top = Math.max(EDGE, top);
+    } else {
+      const r = anchor.getBoundingClientRect();
+      top = r.top - GAP - h;
+      if (top < EDGE) { const below = r.bottom + GAP; top = below + h > innerHeight - EDGE ? Math.max(EDGE, innerHeight - EDGE - h) : below; }
+      left = r.left + r.width / 2 - w / 2;
+      left = Math.min(Math.max(left, EDGE), Math.max(EDGE, innerWidth - w - EDGE));
+    }
     tip.style.left = left + 'px';
     tip.style.top = top + 'px';
   }
@@ -320,7 +336,10 @@
   // the pipette owns the cursor while armed (quickbar.js): body.q-armed + #qghost — no tooltip then
   const armed = () => document.body.classList.contains('q-armed') || !!document.getElementById('qghost');
 
+  // the pointer position feeds at_cursor specs: recorded on every move and on entry (touch taps have no move)
+  document.addEventListener('pointermove', e => { px = e.clientX; py = e.clientY; }, { passive: true });
   document.addEventListener('pointerover', e => {
+    px = e.clientX; py = e.clientY;
     const el = anchorOf(e);
     if (!el) { if (anchor) hide(); return; }
     if (el === anchor || el === pending) return;   // still moving inside the same anchor
