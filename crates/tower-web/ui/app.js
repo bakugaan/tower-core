@@ -748,7 +748,7 @@ function wtAdd(href, title = '', activate = false) {
   WT.tabs.splice(at, 0, t); WT.insFrom = WT.active; WT.insAfter = t.id;
   if (activate) wtActivate(t.id); else { wtSave(); wtRender(); }
 }
-function wtNew() { wtAdd(startSlots().length ? '#start' : `#e=${S.entity}`, '', true); }
+function wtNew() { wtAdd(hasStart() ? '#start' : `#e=${S.entity}`, '', true); }
 function wtClose(id) {
   if (WT.tabs.length < 2) return;
   const i = WT.tabs.findIndex(x => x.id === id); if (i < 0) return;
@@ -838,7 +838,7 @@ async function boot() {
   else if (pg === 'history') showHistory();
   else if (zw.pages[pg]) zw.pages[pg].show();
   else if (v.get('doc')) showDoc();
-  else if (pg === 'start' || (!v.get('e') && startSlots().length)) showStart();
+  else if (pg === 'start' || (!v.get('e') && hasStart())) showStart();
   else selectEntity(S.entity, v.get('v') ? +v.get('v') : null);
   if (v.get('row')) openDetailPanel(v.get('re') || S.entity, +v.get('row'), false, { trail: bootTrail });   // boot (incl. a new window's own row) stays panel
   if (v.has('wiki')) zw.wiki?.fromHash(bootHash);
@@ -886,10 +886,12 @@ function navHeight() {
   document.documentElement.style.setProperty('--nav-h', (on ? side.offsetHeight : 0) + 'px');
   if (!navHeight.ro) { navHeight.ro = new ResizeObserver(() => navHeight()); navHeight.ro.observe(side); }
 }
-/** Home = Start when the user has slots, else the app's home entity (AppSpec.home). One rule for the app-name link,
- *  the Start nav entry and a quickbar `module` slot with id HOME_ID (pipette over either picks up `qHome()`). */
+/** Home = Start when the app's home is Start (AppSpec.home = HOME_ID) or the user has slots, else the app's home
+ *  entity (AppSpec.home). One rule for the app-name link, the Start nav entry and a quickbar `module` slot with id
+ *  HOME_ID (pipette over either picks up `qHome()`). */
 const HOME_ID = 'start';
-function goHome() { $('#side').classList.remove('open'); if (startSlots().length) showStart(); else { S.review = false; selectEntity(ENT(M.app?.home) ? M.app.home : M.entities[0].key); } }
+const hasStart = () => M?.app?.home === HOME_ID || startSlots().length > 0;
+function goHome() { $('#side').classList.remove('open'); if (hasStart()) showStart(); else { S.review = false; selectEntity(ENT(M.app?.home) ? M.app.home : M.entities[0].key); } }
 const qHome = () => qPay({ k: 'module', id: HOME_ID, t: t('start') });
 /* .lbl wraps every #side nav label: the header layout renders the bar icon-only (CSS hides .lbl there);
    the name stays on the element via data-title for the hover card (ADR 0020 §3a/§3d). Sidebar keeps labels. */
@@ -944,12 +946,12 @@ function doorBtn(key, mark, title, label = doorLabel(key)) {
 function renderSide() {
   const side = $('#side');
   side.innerHTML = '';
-  // the app name is the home link: Start when the user has slots, else the app's home entity (AppSpec.home)
-  const homeHref = startSlots().length ? '#start' : `#e=${ENT(M.app?.home) ? M.app.home : M.entities[0]?.key}`;
+  // the app name is the home link: Start when the app's home is Start or the user has slots, else the home entity
+  const homeHref = hasStart() ? '#start' : `#e=${ENT(M.app?.home) ? M.app.home : M.entities[0]?.key}`;
   side.append(h('div', { class: 'brand' }, h('a', { class: 'bname', href: homeHref, 'data-href': homeHref, 'data-title': t('start'), title: t('start'), 'data-q': qHome(), onclick: e => { if (e.button || e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); goHome(); } }, `${M.app?.name || ''}`), h('span', { class: 'ver' }, `v${M.app_version || ''}`),
     h('button', { class: 'btn sm pull', title: t('side.reload_title', { kb: zw.keys.display('app.reload') }), 'aria-label': t('side.reload_aria'), onclick: () => location.reload() }, '⤓')));
   paintBusy();
-  if (startSlots().length) side.append(h('div', { class: `nav home ${S.start ? 'on' : ''}`, 'data-href': '#start', 'data-title': 'Start', 'data-q': qHome(), onclick: () => { showStart(); $('#side').classList.remove('open'); } }, icoEl(HOME_ID), navLbl(t('start'))));
+  if (hasStart()) side.append(h('div', { class: `nav home ${S.start ? 'on' : ''}`, 'data-href': '#start', 'data-title': 'Start', 'data-q': qHome(), onclick: () => { showStart(); $('#side').classList.remove('open'); } }, icoEl(HOME_ID), navLbl(t('start'))));
   const pins = sideSlots().map(sl => [sl, slotTarget(sl)]).filter(x => x[1]);
   pins.forEach(([sl, t]) => side.append(h('div', { class: `nav pin ${S.start ? '' : sl.kind === 'view' && S.viewId === sl.id && !S.review ? 'on' : ''}`, 'data-href': t.href, 'data-title': t.title, title: t.sub, onclick: () => { S.start = false; t.go(); $('#side').classList.remove('open'); } }, t.key ? icoEl(t.key) : h('span', {}, t.icon), h('span', { class: 'pnm lbl' }, t.title))));
   if (pins.length) side.append(h('div', { class: 'sep' }));
@@ -2816,6 +2818,19 @@ function slotTarget(s) {
   }
   return null;
 }
+/** Start's module row, only when the app's home is Start (AppSpec.home = HOME_ID): every front door (AppSpec.nav)
+ *  as icon + label in the wiki's inline slot style (.wk-row / .wk-slots, wiki → Modules); a click opens the door
+ *  like its nav entry, Ctrl/⌘/middle click a tab or window (data-href), pipette = the nav entry's `module` slot. */
+function startDoors() {
+  const keys = M.app?.home === HOME_ID ? (M.app.nav || []).filter(k => ENT(k) || zw.pages[k]) : [];
+  if (!keys.length) return null;
+  return h('div', { class: 'wk-row sdoors' }, h('div', { class: 'wk-sg' }, t('start.modules')),
+    h('div', { class: 'wk-slots' }, keys.map(k => {
+      const pg = !ENT(k) && zw.pages[k], label = doorLabel(k);
+      return h('button', { class: 'wk-slot', type: 'button', 'data-href': pg ? `#${k}` : `#e=${k}`, 'data-wiki': pg ? `module:${k}` : null, 'data-title': label, 'data-q': qPay({ k: 'module', id: k, t: label }),
+        onclick: () => { if (pg) pg.show(); else { S.review = false; selectEntity(k); } } }, icoEl(k, undefined, 'wk-ic'), h('span', { class: 'wk-nm' }, label));
+    })));
+}
 async function showStart() {
   if (S.detail || $('#detail').classList.contains('open')) closeDetail();
   S.review = true; S.start = true; S.hist = false; S.doc = null; renderSide();
@@ -2824,7 +2839,8 @@ async function showStart() {
   const box = $('#view'); box.innerHTML = '';
   const slots = startSlots();
   const shown = slots.map((s, i) => [s, i, slotTarget(s)]).filter(x => x[2]);
-  if (!shown.length) { box.append(h('div', { class: 'empty-state' }, t('start.empty'))); return; }
+  const doors = startDoors();
+  if (!shown.length) { box.append(doors ? h('div', { class: 'scroll' }, doors) : h('div', { class: 'empty-state' }, t('start.empty'))); return; }
   const grid = h('div', { class: 'start' }); let dragI = null;
   const dragWire = (el, i) => {
     labelDrag(el, () => { dragI = i; });
@@ -2860,7 +2876,7 @@ async function showStart() {
     if (t.view) api('/api/query', { body: { entity: t.view.entity, config: t.view.config } }).then(d => { n.textContent = `${d.rows?.length ?? ''}`; }).catch(() => { n.textContent = ''; });
     grid.append(card);
   }
-  box.append(h('div', { class: 'scroll' }, grid));
+  box.append(h('div', { class: 'scroll' }, doors, grid));
 }
 
 /* Inline widget: full-width section — header (name, total, link to the full view) + the view's first `limit` rows

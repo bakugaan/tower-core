@@ -641,6 +641,8 @@ body.wiki-pinned #detail.open { right: min(560px, 100vw); }
 .wk-slot:hover { border-color: var(--line-strong); background: var(--raised); }
 .wk-slot.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
 .wk-slot .wk-nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Start's module row (app.js startDoors): the wiki's slot row, padded like the card grid below it */
+.sdoors { padding: 8px 14px 0; margin: 0; }
 .wk-page { flex: 1; overflow-y: auto; padding: 14px 18px 40px; min-width: 0; }
 .wk-head { display: flex; gap: 12px; align-items: center; margin-bottom: 10px; }
 .wk-hic { font-size: 2.143rem; width: 46px; height: 46px; display: flex; align-items: center; justify-content: center; background: var(--well); border: 1px solid var(--line); border-radius: var(--radius); }

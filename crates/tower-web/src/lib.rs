@@ -47,7 +47,8 @@ pub struct AppSpec {
     pub icon_ink: &'static str,
     /// 180 px apple-touch-icon (PNG bytes).
     pub touch_icon: &'static [u8],
-    /// Entity the UI opens first (None = the registry's first entity).
+    /// Entity the UI opens first (None = the registry's first entity). `Some("start")` = the Start page is home for
+    /// every user (slots or not) and lists the app's front doors (`nav`) on top as icon + label.
     pub home: Option<&'static str>,
     /// Entities listed first in the sidebar, in this order (a separator follows; the rest after it).
     pub nav: &'static [&'static str],
