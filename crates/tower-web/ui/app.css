@@ -60,7 +60,7 @@ a { color: var(--accent-ink); }
 #side .brand { font: 300 var(--fs-3xl)/1 Georgia, serif; letter-spacing: .02em; padding: 4px 6px 12px 8px; display: flex; align-items: baseline; }   /* right 6 + side padding 8 + border = ~15px to the edge */
 #side .brand .pull { margin-left: auto; font: 400 var(--fs-sm)/1.3 system-ui, sans-serif; letter-spacing: 0; align-self: center; }   /* ⤓ pull, top right of the side bar (0.10.41) */
 #side .brand .ver { font: 400 var(--fs-xs)/1 system-ui, sans-serif; color: var(--muted); margin-left: 8px; vertical-align: baseline; letter-spacing: 0; }
-body.xray #side .brand, body.xray #side .brand .ver { color: #a62f19; }   /* Alt-View: red logo + version (2026-12-05, was neon green) */
+body.xray #side .brand, body.xray #side .brand .ver { color: #c23634; }   /* Alt-View: red logo + version (2026-12-05, was neon green) */
 #side .nav { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--radius); cursor: pointer; color: var(--ink-2); }
 #side .nav:hover { background: var(--raised); }
 #side .nav.on { background: var(--selected); color: var(--ink); }
