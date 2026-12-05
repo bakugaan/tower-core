@@ -761,6 +761,7 @@ body[data-layout="header"] #side .nav .ico-img { height: 100%; width: auto; disp
 .ico-img { display: block; height: 1.3em; width: auto; }
 .dico { display: inline-flex; align-items: center; vertical-align: middle; margin-right: .3em; }
 #title .dico .ico-img { height: 1.5em; }
+#title .mcp-tag { margin-left: .5em; font: 600 var(--fs-xs)/1 var(--font-mono); letter-spacing: .06em; color: var(--accent-ink); vertical-align: middle; }
 #wtabs .wt .ic:has(.ico-img) { opacity: 1; }
 #wtabs .wt .ic .ico-img { height: 18px; }
 .scard .ic .ico-img { height: 36px; }

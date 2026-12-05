@@ -350,6 +350,8 @@ const I18N = {
     'widget.side_pin': 'An Seitenleiste anheften',
     'widget.side_unpin': 'Von Seitenleiste lösen',
     'widget.start_remove': 'Von Startseite entfernen',
+    'mcp.base': 'MCP: Agents erreichen diese Daten über die allgemeinen Tools (find, get, create, update)',
+    'mcp.plus': 'MCP+: eigene MCP-Tools des Moduls, dazu die allgemeinen (find, get, create, update)',
     'xray.meta': 'Alt-View · {ek} #{id} · Version {version} · {images} Bilder · {docs} Dokumente',
     'xray.wiki_hint': '\n→ Wiki: {kb}',
     // views.js sweep (ADR 0018)
@@ -690,6 +692,8 @@ const I18N = {
     'widget.side_pin': 'Pin to sidebar',
     'widget.side_unpin': 'Unpin from sidebar',
     'widget.start_remove': 'Remove from start page',
+    'mcp.base': 'MCP: agents reach this data through the generic tools (find, get, create, update)',
+    'mcp.plus': 'MCP+: the module\'s own MCP tools, plus the generic ones (find, get, create, update)',
     'xray.meta': 'Alt-View · {ek} #{id} · version {version} · {images} images · {docs} documents',
     'xray.wiki_hint': '\n→ Wiki: {kb}',
     // views.js sweep (ADR 0018)
