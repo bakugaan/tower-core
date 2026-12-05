@@ -7,7 +7,7 @@
   --card-line: var(--line); --card-line-hover: var(--line-strong);
   --ink: #f2f2f2; --ink-2: #d5d5db; --muted: #9191a4; --faint: #61617e;
   --accent: #6e6eff; --accent-ink: #b4b4ff; --accent-wash: #14144d; --brand: #0000f2;
-  --ok: #6effd6; --warn: #ffcd42; --bad: #ff8442; --xray-logo: #ff7a66;   /* Alt-View logo: warm coral red, ~4.5:1 on TriebWerk's dark green */
+  --ok: #6effd6; --warn: #ffcd42; --bad: #ff8442; --xray-logo: #ff7a66;   /* Alt-View logo: warm coral red, readable on navy and dark green */
   --o-default: #33335a; --o-gray: #44445e; --o-brown: #5a4330; --o-orange: #6b3f12; --o-yellow: #5e5212;
   --o-green: #12503f; --o-blue: #173f6b; --o-purple: #3f2a6b; --o-pink: #6b2a55; --o-red: #6b1f1f;
   --font: "Archivo", system-ui, -apple-system, "Segoe UI", sans-serif;
