@@ -930,10 +930,18 @@ const icoEl = (id, glyph = modGlyph(id), cls = 'ico') => {
 };
 /** The door a wiki entry stands for ('entity:<key>' / 'module:<id>' → its key), else null. */
 const wikiDoor = ref => { const m = /^(entity|module):(.+)$/.exec(ref || ''); return m ? m[2] : null; };
-/** The page header (#title): the door's icon + text (default: the door's label), then the page crumbs. */
+/** The page header (#title): the door's icon + text (default: the door's label), its Alt-View MCP tag, then the page crumbs. */
 function pageTitle(key, text = doorLabel(key)) {
-  $('#title').replaceChildren(icoEl(key, undefined, 'dico'), text);
+  const tag = mcpTag(key);
+  $('#title').replaceChildren(icoEl(key, undefined, 'dico'), text, ...(tag ? [tag] : []));
   renderCrumbs();
+}
+/** Alt-View tag of a door's MCP reach (`/api/meta.mcp`, derived from the MCP binary's modules): `MCP+` = its module
+ *  has own MCP tools, `MCP` = only the generic tools (find/get/create/update) reach it. A page answers for its module:
+ *  `zw.pages[key].module`, else the page key itself. */
+function mcpTag(key) {
+  const lvl = ENT(key) ? M.mcp?.entities?.[key] : M.mcp?.modules?.[zw.pages[key]?.module || key];
+  return lvl ? h('span', { class: 'mcp-tag xr-only', 'data-mcp': lvl, title: t(`mcp.${lvl}`) }, lvl === 'plus' ? 'MCP+' : 'MCP') : null;
 }
 /** A module bar button to another door of the app (ADR 0025 §4 sub-surface glue: an entity or a module page) —
  *  the door's icon + label, its address in data-href. `mark` = the module's guard attribute (`data-<module>`),

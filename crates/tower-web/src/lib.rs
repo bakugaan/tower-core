@@ -317,6 +317,7 @@ async fn meta(State(st): S, axum::Extension(u): axum::Extension<User>) -> R<Json
         "app_version": st.spec.app.version,
         "modules": modules_json(&st, &u.name),
         "actions": actions_json(&st, &u.name),
+        "mcp": MCP_REACH.get_or_init(|| mcp_reach(&st.modules)),
     });
     let m = out.as_object_mut().unwrap();
     st.db.read(|c| st.hooks.meta(c, &u.name, m))?;
@@ -328,6 +329,26 @@ fn modules_json(st: &AppState, user: &str) -> Value {
     json!(st.modules.iter().filter(|m| tower_core::module::permits(user, m.permission())).map(|m| json!({
         "id": m.id(), "label": m.label(), "permission": m.permission(), "jobs": m.job_kinds(),
     })).collect::<Vec<_>>())
+}
+
+/// [`mcp_reach`] of the app's modules, built on the first `/api/meta` (one `AppState` per process).
+static MCP_REACH: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+
+/// `/api/meta.mcp` (Alt-View tag after the page header): `{entities: {key: lvl}, modules: {id: lvl}}`.
+/// `plus` = the module contributes its own MCP tools, `base` = only the kernel's generic tools (find/get/create/update)
+/// reach its entities; a module with neither is absent. Read from the server's modules: every module with tools or
+/// entities is linked into the app's MCP binary too (a server-only module has neither).
+pub fn mcp_reach(mods: &[Arc<dyn Module>]) -> Value {
+    let (mut entities, mut modules) = (Map::new(), Map::new());
+    for m in mods {
+        let ents = m.entities();
+        let lvl = if !m.mcp_tools().is_empty() { "plus" } else if !ents.is_empty() { "base" } else { continue };
+        modules.insert(m.id().into(), lvl.into());
+        for e in ents {
+            entities.insert(e.key.into(), lvl.into());
+        }
+    }
+    json!({"entities": entities, "modules": modules})
 }
 
 /// `/api/meta.actions`: every registered row action of the visible modules, in module order.
