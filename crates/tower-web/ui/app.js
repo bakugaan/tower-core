@@ -638,7 +638,10 @@ async function ctxDelete(rec) {
 }
 /** The page header's own text (#title without its icon and tag): the label of a page pinned from its title. */
 const titleText = () => [...$('#title').childNodes].filter(n => n.nodeType === Node.TEXT_NODE).map(n => n.textContent).join('').replace(/^📄\s*/, '').trim();
-function ctxMenu(el, x, y, href = el.dataset.href || (ctxRecord(el) ? addrOf(S.entity, +el.closest('[data-id]').dataset.id) : ''), title = wtLabel(el)) {
+/** A right-clicked row / card / list item without data-title: its record's title from the loaded view data, so a
+ *  pin or work tab is named like the record, not after the row's concatenated cells. */
+const ctxTitle = el => { const rec = !el.dataset.title && ctxRecord(el); return rec ? S.data?.rows?.find(r => r.id === rec.id)?.t || '' : ''; };
+function ctxMenu(el, x, y, href = el.dataset.href || (ctxRecord(el) ? addrOf(S.entity, +el.closest('[data-id]').dataset.id) : ''), title = ctxTitle(el) || wtLabel(el)) {
   const k = ctxHints();
   const did = docIdOf(href), info = did && DOCS.get(did);
   const items = [];
@@ -976,7 +979,9 @@ function renderSide() {
   if (hasStart()) side.append(h('div', { class: `nav home ${S.start ? 'on' : ''}`, 'data-href': '#start', 'data-title': 'Start', 'data-q': qHome(), onclick: () => { showStart(); $('#side').classList.remove('open'); } }, icoEl(HOME_ID), navLbl(t('start'))));
   const pins = sideSlots().map((sl, i) => [sl, i, slotTarget(sl)]).filter(x => x[2]);   // i = index in the FULL list (drag)
   pins.forEach(([sl, i, t]) => {
-    const el = h('div', { class: 'nav pin', draggable: 'true', 'data-slot': `${sl.kind}:${sl.id}`, 'data-href': t.href, 'data-title': t.title, title: t.sub, onclick: () => { S.start = false; t.go(); $('#side').classList.remove('open'); } }, t.key ? icoEl(t.key) : h('span', {}, t.icon), h('span', { class: 'pnm lbl' }, t.title));
+    // no S.start reset here: each target leaves Start itself (selectEntity, page show(), hash routing), and a record
+    // opens over the page shown — clearing it first gave a record opened from Start the address '#undefined&re=…'
+    const el = h('div', { class: 'nav pin', draggable: 'true', 'data-slot': `${sl.kind}:${sl.id}`, 'data-href': t.href, 'data-title': t.title, title: t.sub, onclick: () => { t.go(); $('#side').classList.remove('open'); } }, t.key ? icoEl(t.key) : h('span', {}, t.icon), h('span', { class: 'pnm lbl' }, t.title));
     pinDrag(el, i); side.append(el);
   });
   pinsOn();
@@ -2924,9 +2929,9 @@ function pinDrag(el, i) {
 }
 /** Highlight the pins of what is shown: the page under the detail, its door and the open record (ADR 0010 amendment 6). */
 function pinsOn() {
-  const door = !S.review ? S.entity : !S.start && !S.hist && !S.doc ? S.page : null;
+  const door = S.start ? null : !S.review ? S.entity : !S.hist && !S.doc ? S.page : null;   // a record open over Start lights its own pin only
   const here = [slotOfHref(baseHash()), door ? { kind: 'module', id: door } : null, S.detail ? { kind: 'record', id: `${S.detail.entity}:${S.detail.id}` } : null].filter(Boolean);
-  $$('#side .nav.pin').forEach(el => el.classList.toggle('on', !S.start && here.some(x => `${x.kind}:${x.id}` === el.dataset.slot)));
+  $$('#side .nav.pin').forEach(el => el.classList.toggle('on', here.some(x => `${x.kind}:${x.id}` === el.dataset.slot)));
 }
 /** Resolve a slot for this viewer → {icon | key, title, sub, subKey?, href, go, count?} or null (not visible →
  *  dropped). key = the door whose icon the slot wears (icoEl); subKey = the door named in a view slot's sub line.

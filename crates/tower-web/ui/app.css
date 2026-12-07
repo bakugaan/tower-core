@@ -606,7 +606,7 @@ body.xray::after { content: "Alt-View"; position: fixed; right: 12px; bottom: 12
   background: var(--accent); color: #fff; font: 600 var(--fs-xs)/1.4 ui-monospace, monospace; pointer-events: none; }
 
 /* right-click menu (ADR 0013): a .pop at the pointer */
-.pop.ctx { padding: 4px; min-width: 230px; }
+.pop.ctx { padding: 4px; min-width: 230px; z-index: 65; }   /* above the ⌘O search (55) and the Wiki overlay (60): their hits and links have a right-click menu too */
 .pop.ctx .mi { display: flex; width: 100%; align-items: center; gap: 18px; justify-content: space-between; padding: 5px 9px; background: none; border: 0; border-radius: var(--radius); color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .pop.ctx .mi:hover, .pop.ctx .mi:focus-visible { background: var(--raised); outline: none; }
 .pop.ctx .mi .kb { color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
