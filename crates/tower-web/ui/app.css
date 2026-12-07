@@ -7,7 +7,7 @@
   --card-line: var(--line); --card-line-hover: var(--line-strong);
   --ink: #f2f2f2; --ink-2: #d5d5db; --muted: #9191a4; --faint: #61617e;
   --accent: #6e6eff; --accent-ink: #b4b4ff; --accent-wash: #14144d; --brand: #0000f2;
-  --spoil-blue: #4f8ef7;
+  --spoil-blue: #3d7dff;
   --ok: #6effd6; --warn: #ffcd42; --bad: #ff8442; --xray-logo: #ff7a66;   /* Alt-View logo: warm coral red, readable on navy and dark green */
   --o-default: #33335a; --o-gray: #44445e; --o-brown: #5a4330; --o-orange: #6b3f12; --o-yellow: #5e5212;
   --o-green: #12503f; --o-blue: #173f6b; --o-purple: #3f2a6b; --o-pink: #6b2a55; --o-red: #6b1f1f;
@@ -39,7 +39,7 @@
   --card-line: rgba(0,0,48,.30); --card-line-hover: rgba(0,0,48,.50);   /* cards/tiles: clearly visible edges (2026-11-04) */
   --ink: #10102a; --ink-2: #2a2a48; --muted: #5d5d78; --faint: #8a8aa0;
   --accent: #3838e0; --accent-ink: #2020a8; --accent-wash: #e4e4fb; --brand: #0000f2;
-  --spoil-blue: #2f6fed;
+  --spoil-blue: #1f5ce0;
   --ok: #0f8a68; --warn: #a87800; --bad: #c4471a; --xray-logo: #b0302a;   /* Alt-View logo: deep red, readable on light/tan */
   --o-default: #e6e6ee; --o-gray: #e1e1e8; --o-brown: #eadbcd; --o-orange: #f8dcc0; --o-yellow: #f5eab0;
   --o-green: #cdeedd; --o-blue: #cfe2f7; --o-purple: #e2d6f6; --o-pink: #f5d3e8; --o-red: #f6d0cc;
@@ -152,9 +152,9 @@ body.xray #side .brand, body.xray #side .brand .ver { color: var(--xray-logo); }
 .tint.r, .tint.r .c.frozen, .list .li.tint, .card.tint, .col.tint { background: color-mix(in srgb, var(--tint) 55%, transparent); }
 .tbl .r.tint .c.frozen { background: color-mix(in srgb, var(--tint) 55%, var(--bg)); }
 .tbl .r.tint:hover, .list .li.tint:hover { filter: brightness(1.15); }
-/* spoilage card: desaturates with age (--fresh 1..0) and gains an increasing blue tint (::after); before .greyed below so greyed-out wins by source order */
+/* spoilage card: desaturates with age (--fresh 1..0); the blue tint fades in from the corners inward — a vignette whose clear centre shrinks with age, over a flat wash — before .greyed below so greyed-out wins by source order */
 .card.spoil { filter: saturate(var(--fresh, 1)); transition: filter 60s linear; }
-.card.spoil::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: var(--spoil-blue); opacity: calc((1 - var(--fresh, 1)) * 0.25); transition: opacity 60s linear; }
+.card.spoil::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse at center, transparent calc(var(--fresh, 1) * 96% - 4%), var(--spoil-blue) 100%), color-mix(in srgb, var(--spoil-blue) 55%, transparent); opacity: calc((1 - var(--fresh, 1)) * 0.45); transition: opacity 60s linear; }
 /* greyed row (the view's Grey out condition, e.g. paused): greyed out in every overview, full again on hover */
 .tbl .r.greyed .c:not(.ck), .card.greyed, .list .li.greyed { opacity: .42; filter: grayscale(1); transition: opacity .15s var(--ease), filter .15s var(--ease); }
 .tbl .r.greyed:hover .c:not(.ck), .card.greyed:hover, .list .li.greyed:hover { opacity: .8; }
