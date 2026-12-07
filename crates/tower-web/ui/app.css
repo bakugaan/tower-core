@@ -150,6 +150,8 @@ body.xray #side .brand, body.xray #side .brand .ver { color: var(--xray-logo); }
 .tint.r, .tint.r .c.frozen, .list .li.tint, .card.tint, .col.tint { background: color-mix(in srgb, var(--tint) 55%, transparent); }
 .tbl .r.tint .c.frozen { background: color-mix(in srgb, var(--tint) 55%, var(--bg)); }
 .tbl .r.tint:hover, .list .li.tint:hover { filter: brightness(1.15); }
+/* spoilage card: desaturates with age (--fresh 1..0); before .greyed below so greyed-out wins by source order */
+.card.spoil { filter: saturate(var(--fresh, 1)); transition: filter 60s linear; }
 /* greyed row (the view's Grey out condition, e.g. paused): greyed out in every overview, full again on hover */
 .tbl .r.greyed .c:not(.ck), .card.greyed, .list .li.greyed { opacity: .42; filter: grayscale(1); transition: opacity .15s var(--ease), filter .15s var(--ease); }
 .tbl .r.greyed:hover .c:not(.ck), .card.greyed:hover, .list .li.greyed:hover { opacity: .8; }

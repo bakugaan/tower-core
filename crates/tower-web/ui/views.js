@@ -116,6 +116,7 @@ function vsLayout(b) {
     b.append(vsH(t('layout.card_preview')), vsSelect([['none', t('view.none')], ['cover', t('img.cover')], ['content', t('layout.page_content')]], previewMode(ek), v => { cfg.preview = v; }));
     b.append(vsH(t('layout.card_size')), h('div', { class: 'vs-seg' }, [['small', t('size.small')], ['medium', t('size.medium')], ['large', t('size.large')]].map(([v, l]) => h('button', { class: `btn sm ${(cfg.card_size || 'medium') === v ? 'on' : ''}`, 'data-size': v, onclick: () => { cfg.card_size = v; vsApply(false); } }, l))));
     b.append(vsToggle(t('layout.fit_image'), cfg.fit_image !== false, on => { if (on) delete S.cfg.fit_image; else S.cfg.fit_image = false; }, false));
+    b.append(vsToggle(t('layout.spoil'), !!cfg.spoil, on => setOpt('spoil', on)));
   }
   if (S.vtype === 'board') b.append(vsH(t('view.group_by')), vsSelect(ENT(ek).fields.filter(BOARDABLE).map(f => [f.key, f.label]), cfg.board_by, v => { cfg.board_by = v; delete cfg.hidden_groups; delete cfg.board_order; }));
   b.append(vsH(t('layout.open_in')), vsChoice([['side', t('open.side')], ['center', t('open.center')], ['full', t('open.full')]], openMode(), v => { cfg.open_in = v; }, false));
