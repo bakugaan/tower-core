@@ -152,12 +152,16 @@ body.xray #side .brand, body.xray #side .brand .ver { color: var(--xray-logo); }
 .tint.r, .tint.r .c.frozen, .list .li.tint, .card.tint, .col.tint { background: color-mix(in srgb, var(--tint) 55%, transparent); }
 .tbl .r.tint .c.frozen { background: color-mix(in srgb, var(--tint) 55%, var(--bg)); }
 .tbl .r.tint:hover, .list .li.tint:hover { filter: brightness(1.15); }
-/* spoilage card: desaturates with age (--fresh 1..0); the blue tint fades in from the corners inward — a vignette whose clear centre shrinks with age, over a flat wash — before .greyed below so greyed-out wins by source order */
+/* spoilage card: desaturates with age (--fresh 1..0); the blue tint fades in from the corners inward — a vignette whose clear centre shrinks with age, over a flat wash */
 .card.spoil { filter: saturate(var(--fresh, 1)); transition: filter 60s linear; }
 .card.spoil::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse at center, transparent calc(var(--fresh, 1) * 96% - 4%), var(--spoil-blue) 100%), color-mix(in srgb, var(--spoil-blue) 55%, transparent); opacity: calc((1 - var(--fresh, 1)) * 0.45); transition: opacity 60s linear; }
-/* greyed row (the view's Grey out condition, e.g. paused): greyed out in every overview, full again on hover */
-.tbl .r.greyed .c:not(.ck), .card.greyed, .list .li.greyed { opacity: .42; filter: grayscale(1); transition: opacity .15s var(--ease), filter .15s var(--ease); }
-.tbl .r.greyed:hover .c:not(.ck), .card.greyed:hover, .list .li.greyed:hover { opacity: .8; }
+/* greyed row (the view's Grey out condition, e.g. paused): diagonal grey stripes in every overview, stripes off on hover.
+   Rows get a ::after overlay (z 2: over the sticky frozen columns, under the z-3 sticky header) so the hatch runs
+   continuously across cells; cards and list items paint it as background-image behind their content. */
+.tbl .r.greyed::after { content: ''; position: absolute; inset: 0; pointer-events: none; z-index: 2; background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--muted) 50%, transparent) 0 3px, transparent 3px 9px); }
+.card.greyed, .list .li.greyed { background-image: repeating-linear-gradient(135deg, color-mix(in srgb, var(--muted) 50%, transparent) 0 3px, transparent 3px 9px); }
+.tbl .r.greyed:hover::after { display: none; }
+.card.greyed:hover, .list .li.greyed:hover { background-image: none; }
 .o-default.tint { --tint: var(--o-default); } .o-gray.tint { --tint: var(--o-gray); } .o-brown.tint { --tint: var(--o-brown); } .o-orange.tint { --tint: var(--o-orange); } .o-yellow.tint { --tint: var(--o-yellow); }
 .o-green.tint { --tint: var(--o-green); } .o-blue.tint { --tint: var(--o-blue); } .o-purple.tint { --tint: var(--o-purple); } .o-pink.tint { --tint: var(--o-pink); } .o-red.tint { --tint: var(--o-red); }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; background: var(--faint); flex: none; }
