@@ -72,10 +72,14 @@ impl Store {
         Ok(Stored { id: c.last_insert_rowid(), sha, ext: ext.to_string(), new: true })
     }
 
-    /// Store a document as-is (no HEIC/RAW conversion, dedup by hash). The extension comes from the content when
-    /// recognised, else from the file name (docx, xlsx, txt, …). Images still get thumbnails.
+    /// Store a document (dedup by hash). Camera pictures normalize like in `put` — HEIC and camera RAW with an
+    /// embedded JPEG preview become JPEG, so they get thumbnails and can be covers (ADR 0040); real documents
+    /// (PDF, Office, plain TIFF scans, …) keep their bytes. The extension comes from the content when
+    /// recognised, else from the file name (docx, xlsx, txt, …). Images get thumbnails.
     pub fn put_document(&self, c: &Connection, bytes: &[u8], orig_name: Option<&str>) -> Result<Stored> {
         anyhow::ensure!(!bytes.is_empty(), "empty file (0 bytes)");
+        let converted = normalize_camera(bytes)?;
+        let bytes = converted.as_deref().unwrap_or(bytes);
         let sha = hex::encode(Sha256::digest(bytes));
         if let Some((id, ext)) = c
             .query_row("SELECT id, ext FROM files WHERE sha256 = ?", [&sha], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
@@ -195,6 +199,18 @@ pub fn normalize(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
             return Ok(Some(j.to_vec()));
         }
         return ffmpeg_to_jpeg(bytes, "tif").map(Some);
+    }
+    Ok(None)
+}
+
+/// `normalize` for documents: HEIC and camera RAW (TIFF container with an embedded JPEG preview) become JPEG;
+/// a TIFF without that preview is a scanned document (maybe multi-page) and keeps its bytes.
+fn normalize_camera(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
+    if sniff(bytes).0 == "heic" {
+        return ffmpeg_to_jpeg(bytes, "heic").map(Some);
+    }
+    if bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*") {
+        return Ok(tiff_preview(bytes).map(<[u8]>::to_vec));
     }
     Ok(None)
 }
