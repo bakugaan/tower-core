@@ -981,7 +981,8 @@ function renderSide() {
   pins.forEach(([sl, i, t]) => {
     // no S.start reset here: each target leaves Start itself (selectEntity, page show(), hash routing), and a record
     // opens over the page shown — clearing it first gave a record opened from Start the address '#undefined&re=…'
-    const el = h('div', { class: 'nav pin', draggable: 'true', 'data-slot': `${sl.kind}:${sl.id}`, 'data-href': t.href, 'data-title': t.title, title: t.sub, onclick: () => { t.go(); $('#side').classList.remove('open'); } }, t.key ? icoEl(t.key) : h('span', {}, t.icon), h('span', { class: 'pnm lbl' }, t.title));
+    // the hover names the pin (the header layout shows the icon only), then where it lives
+    const el = h('div', { class: 'nav pin', draggable: 'true', 'data-slot': `${sl.kind}:${sl.id}`, 'data-href': t.href, 'data-title': t.title, title: t.sub ? `${t.title} · ${t.sub}` : t.title, onclick: () => { t.go(); $('#side').classList.remove('open'); } }, t.key ? icoEl(t.key) : h('span', {}, t.icon), h('span', { class: 'pnm lbl' }, t.title));
     pinDrag(el, i); side.append(el);
   });
   pinsOn();
