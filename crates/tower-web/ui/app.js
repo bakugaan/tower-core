@@ -75,7 +75,9 @@ Object.assign(zw, {
   flash(ek, list) { const until = Date.now() + 3000; for (const [id, fs] of list) for (const f of fs || []) FLASH.set(`${ek}:${id}:${f}`, until); flashNow(ek, list); },
   /** Extra pages of the app (ADR 0016 shell split): `pages[id] = {title, icon, show}` → address '#<id>', like Start / History.
    *  Optional: `addr()` = the page's full own address when it carries parameters ('#<id>&k=v', the base a record opens on),
-   *  `ownsEsc` = the page handles Esc itself (a page utility window then does not close on Esc, ADR 0029). */
+   *  `ownsEsc` = the page handles Esc itself (a page utility window then does not close on Esc, ADR 0029),
+   *  `crumbs()` = the page's crumbs after its header (ADR 0015), [{t, href, key?}] outermost first — e.g. the page it
+   *  was opened from; a click opens href here. */
   pages: {},
   /** Schema entity by key (the /api/meta payload; null before it loaded) — tooltip.js reads `tip_fields` from it. */
   entity(k) { return M?.entities?.find(e => e.key === k) || null; },
@@ -558,7 +560,7 @@ function crumbsPage() {
     const eh = `#e=${ek}`, rh = addrOf(ek, +rid);
     return [{ t: E.label, key: ek, href: eh, go: go(eh) }, { t: S.doc.ofTitle || `${E.singular} #${rid}`, href: rh, go: go(rh) }];
   }
-  if (S.review) return [];
+  if (S.review) return (zw.pages[S.page]?.crumbs?.() || []).map(c => ({ ...c, go: go(c.href) }));
   const v = curView(), vs = viewsOf(S.entity), def = vs.find(x => !x.owner) || vs[0];
   return v && v !== def ? [{ t: v.name, cur: true }] : [];
 }
