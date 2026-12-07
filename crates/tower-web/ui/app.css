@@ -357,8 +357,7 @@ body.has-wt #detail:not([data-mode="center"]) { top: var(--wt-h, 0px); }
 .docs .di.plus { display: flex; align-items: center; justify-content: center; font-size: var(--fs-4xl); color: var(--muted); border: 1px dashed var(--line-strong); border-radius: var(--radius); }
 .docs .doc.add { border-style: dashed; color: var(--muted); }
 .docs .dn { font-size: var(--fs-xs); line-height: 1.25; width: 100%; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.docs .da { position: absolute; top: 2px; right: 2px; display: none; gap: 3px; }
-.docs .dx { padding: 0 5px; }
+.docs .dx { position: absolute; top: 2px; right: 2px; display: none; padding: 0 5px; }
 .docs .doc.drop { outline: 2px solid var(--accent); outline-offset: 2px; }
 .docs.dragging .doc { opacity: .85; } .docs .doc.drop { opacity: 1; }
 .imgs .im > .ph { height: 150px; width: 112px; display: grid; place-items: center; border-radius: var(--radius); background: var(--well); }
@@ -742,17 +741,17 @@ body.wiki-pinned #detail.open { right: min(560px, 100vw); }
   .card:hover .ck { opacity: 1; }
   .imgs .im:hover .ia { display: flex; }
   .docs .doc.drag:hover::after { opacity: 1; }
-  .docs .doc:hover .da { display: flex; }
+  .docs .doc:hover .dx { display: block; }
   .scard:hover .sgear, .sinline:hover .sgear { opacity: 1; }
   .imgs.dragging .im .ia { display: none; }   /* after the hover rule: same specificity, order decides */
-  .docs.dragging .doc .da { display: none; }
+  .docs.dragging .doc .dx { display: none; }
 }
 @media (hover: none) {
   #wtabs .wt .x { visibility: visible; }
   .scard .sgear, .sinline .sgear { opacity: 1; }
   .card .ck { opacity: 1; }
   .imgs .im .ia { display: flex; }
-  .docs .doc .da { display: flex; }
+  .docs .doc .dx { display: block; }
   .props .pv > .pcopy { opacity: .7; }
 }
 

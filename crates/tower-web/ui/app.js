@@ -2669,8 +2669,6 @@ function docsSection(ek, id, d) {
   const docs = d.documents || [];
   const strip = h('div', { class: 'docs' });
   const imgDoc = x => !!x.thumb && DRAG_IMG_EXT.includes((x.ext || '').toLowerCase());
-  // ★ only where the documents ARE the cover: no image strip, and a cover field to show it (ADR 0040 §2)
-  const coverDoc = !d.deleted_at && !ENT(ek).has_images && FLD(ek, 'cover') ? docs.find(imgDoc) : undefined;
   const reorder = !TAURI && !d.deleted_at && docs.length > 1;   // desktop app: documents keep their file drag-out only
   const send = (ids, first) => api(`/api/docs/${first}`, { body: { op: 'order', order: ids } })
     .then(r => { pushUndo(r.batch, t('doc.reordered')); openDetail(ek, id, true); load(true); }).catch(fail);
@@ -2678,10 +2676,6 @@ function docsSection(ek, id, d) {
     const url = `/d/${doc.id}/${encodeURIComponent(doc.name)}`;
     DOCS.set(String(doc.id), { doc, ek, id });
     const draggable = TAURI ? true : imgDoc(doc);
-    const star = coverDoc && doc !== coverDoc && imgDoc(doc) ? h('button', { class: 'btn sm dx', title: t('img.set_cover'), onclick: ev => {
-      ev.preventDefault(); ev.stopPropagation();
-      api(`/api/docs/${doc.id}`, { body: { op: 'first' } }).then(r => { pushUndo(r.batch, t('img.cover_set')); openDetail(ek, id, true); load(true); }).catch(fail);
-    } }, '★') : null;
     strip.append(h('a', { ...stripReorderProps({ key: `doc:${ek}:${id}`, sel: '.docs', list: docs, i, on: reorder, bare: true, send }),
       class: 'doc' + (draggable ? ' drag' : ''), href: url, 'data-href': url, 'data-title': doc.name, onclick: ev => { ev.preventDefault(); openDoc(doc, url); },
       onmouseenter: TAURI ? (() => prepDrag(doc, url)) : draggable ? (ev => { const im = ev.currentTarget.querySelector('img.di'); if (im) warmOriginal(im, url); }) : null,
@@ -2689,10 +2683,10 @@ function docsSection(ek, id, d) {
       title: `${doc.name} · ${fmtBytes(doc.bytes)} · ${fmtDate(doc.created)}${TAURI ? ' · ' + t('drag.out_file') : draggable ? ' · ' + t('drag.share') : ''}${reorder ? ' · ' + t('doc.reorder_hint') : ''}` },
       doc.thumb ? coverImg({ class: 'di', src: thumb(doc.file, 160), loading: 'lazy', alt: '' }, () => docIcon(doc.ext)) : docIcon(doc.ext),
       h('div', { class: 'dn' }, doc.name),
-      d.deleted_at ? null : h('div', { class: 'da' }, star, h('button', { class: 'btn sm danger dx', title: t('doc.remove_title'), onclick: async ev => {
+      d.deleted_at ? null : h('button', { class: 'btn sm danger dx', title: t('doc.remove_title'), onclick: async ev => {
         ev.preventDefault(); ev.stopPropagation();
         if (await ask(t('doc.remove_q', { name: doc.name }), t('ms.remove'))) api(`/api/docs/${doc.id}/delete`, { body: {} }).then(() => openDetail(ek, id, true)).catch(fail);
-      } }, '✕'))));
+      } }, '✕')));
   });
   const pick = h('input', { type: 'file', multiple: true, hidden: true, accept: DOC_ACCEPT });
   pick.addEventListener('change', () => { uploadDocs(ek, id, pick.files); pick.value = ''; });

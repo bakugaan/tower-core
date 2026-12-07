@@ -604,7 +604,7 @@ pub fn undo(c: &mut Connection, actor: &str, batch: i64) -> Result<Vec<(String, 
                 update_cells(&tx, ub, actor, &ekey, id, None, &m)?;
             }
             "document" if field.as_deref() == Some(DOC_LINK_FIELD) => {
-                // a document moved first / reordered (doc_first, doc_reorder): put the old order back
+                // documents reordered (doc_reorder): put the old order back
                 let newv: Value = serde_json::from_str(&new).unwrap_or(Value::Null);
                 if !undo_doc_order(&tx, &ekey, id, &old)? {
                     continue;
@@ -684,7 +684,7 @@ pub const IMAGE_SWAP_FIELD: &str = "_image_file";
 /// Audit field of an image link added / removed / moved to the front (`add_image`, `remove_image`,
 /// `image_first`), reverted by `undo`. Older `_images` entries (plain names) stay non-undoable.
 pub const IMAGE_LINK_FIELD: &str = "_image_link";
-/// Audit field of a document moved to the front / reordered (`doc_first`, `doc_reorder`), reverted by `undo`.
+/// Audit field of a documents reorder (`doc_reorder`), reverted by `undo`.
 pub const DOC_LINK_FIELD: &str = "_doc_link";
 
 /// Image table + owner column of an entity with an image strip (`Entity::image_table`).
@@ -898,21 +898,9 @@ pub fn document_owner(tx: &Connection, doc: i64) -> Result<(String, i64)> {
     Ok(tx.query_row("SELECT entity, row_id FROM documents WHERE id = ? AND deleted_at IS NULL", [doc], |r| Ok((r.get(0)?, r.get(1)?)))?)
 }
 
-/// Make document `doc` the first one of its row (a cover formula over `documents` picks it up). Undoable
-/// (`_doc_link`): `undo` restores the previous order. Returns `(entity, row_id)`.
-pub fn doc_first(tx: &rusqlite::Transaction, batch: i64, actor: &str, doc: i64) -> Result<(String, i64)> {
-    let (ekey, rid) = document_owner(tx, doc)?;
-    let before = doc_order(tx, &ekey, rid)?;
-    tx.execute("UPDATE documents SET position = position + 1 WHERE entity = ? AND row_id = ?", params![ekey, rid])?;
-    tx.execute("UPDATE documents SET position = 0 WHERE id = ?", [doc])?;
-    let after = doc_order(tx, &ekey, rid)?;
-    audit(tx, batch, actor, &ekey, rid, "document", Some(DOC_LINK_FIELD), &before, &after)?;
-    bump(tx, entity(&ekey)?, rid)?;
-    Ok((ekey, rid))
-}
-
 /// Put the documents of `doc`'s row in the order `ids` (live document ids of that row; drag & drop). Ids missing
-/// from `ids` keep their relative order behind the listed ones. Undoable like `doc_first`. Returns `(entity, row_id)`.
+/// from `ids` keep their relative order behind the listed ones. Undoable (`_doc_link`): `undo` restores the previous
+/// order. Returns `(entity, row_id)`.
 pub fn doc_reorder(tx: &rusqlite::Transaction, batch: i64, actor: &str, doc: i64, ids: &[i64]) -> Result<(String, i64)> {
     let (ekey, rid) = document_owner(tx, doc)?;
     let before = doc_order(tx, &ekey, rid)?;

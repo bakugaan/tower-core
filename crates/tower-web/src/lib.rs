@@ -1003,20 +1003,19 @@ async fn image_op(State(st): S, axum::Extension(u): axum::Extension<User>, Path(
 
 #[derive(Deserialize)]
 struct DocOp {
-    /// "first" | "order" (with `order` = the row's document ids in the new order)
+    /// "order" (with `order` = the row's document ids in the new order); same body as the image op
     op: String,
     #[serde(default)]
     order: Vec<i64>,
 }
 
-/// `POST /api/docs/{id}` — move document `id` to the front or reorder its row's documents. Undoable (`_doc_link`).
+/// `POST /api/docs/{id}` — reorder the documents of `id`'s row. Undoable (`_doc_link`).
 async fn doc_op(State(st): S, axum::Extension(u): axum::Extension<User>, Path(doc): Path<i64>, Json(b): Json<DocOp>) -> R<Json<Value>> {
     let (ek, rid, batch) = st.db.write(|c| {
         let tx = c.transaction()?;
         let (ek, rid) = write::document_owner(&tx, doc)?;
         let batch = write::new_batch(&tx, &u.name, &format!("document {ek} #{rid} {}", b.op))?;
         match b.op.as_str() {
-            "first" => write::doc_first(&tx, batch, &u.name, doc)?,
             "order" => write::doc_reorder(&tx, batch, &u.name, doc, &b.order)?,
             _ => return Err(anyhow!("unknown op")),
         };
