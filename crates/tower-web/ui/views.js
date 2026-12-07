@@ -88,6 +88,7 @@ function vsMain(p) {
     item('views', '☰', t('view.all_views'), `${viewsOf(S.entity).length}`),
     h('div', { class: 'sep' }),
     act('pin', isPinned(S.viewId) ? '★' : '☆', isPinned(S.viewId) ? t('view.unpin') : t('view.pin'), () => { closePop(); const v = curView(); if (v) togglePin(v); }),
+    act('sidepin', isSidePinned({ kind: 'view', id: S.viewId }) ? '📌' : '📍', isSidePinned({ kind: 'view', id: S.viewId }) ? t('widget.side_unpin') : t('widget.side_pin'), () => { closePop(); toggleSide({ kind: 'view', id: S.viewId }); }),
     act('dup', '⧉', t('view.dup_title'), dupView),
     act('link', '🔗', t('view.copy_link'), copyViewLink),
     act('del danger', '🗑', t('view.delete_title'), deleteView));
