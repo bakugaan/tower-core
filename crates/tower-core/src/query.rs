@@ -77,6 +77,9 @@ pub struct ViewConfig {
     /// grey out: rows matching this condition render muted (dimmed, greyscale) in every layout
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub muted: Option<FilterNode>,
+    /// spoilage: gallery/board cards desaturate with age (created/edited anchors ride along in the row payload)
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub spoil: bool,
 }
 
 fn yes() -> bool {
@@ -472,6 +475,11 @@ impl<'a> Query<'a> {
             }
         }
         sel.push(muted);
+        // spoilage anchors at the END of the select list: col/x/m positions (5/6/7+nf) never move
+        if self.cfg.spoil {
+            sel.push("t.created_at".into());
+            sel.push("t.updated_at".into());
+        }
         sel_p.extend(p);
         let p = sel_p;
         for s in &self.cfg.sorts {
@@ -536,6 +544,11 @@ pub struct RowOut {
     /// greyed out: the row matches the view's `muted` condition
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub m: bool,
+    /// created_at / updated_at anchors — present only when the view enables `spoil`
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cr: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ed: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -613,7 +626,12 @@ pub fn run(c: &Connection, q: &Query, trash: bool) -> Result<Result_> {
         let col = r.get::<_, Option<String>>(5 + nf)?;
         let x = r.get::<_, Option<String>>(6 + nf)?;
         let m = r.get::<_, i64>(7 + nf)? != 0;
-        rows.push(RowOut { id: r.get(0)?, v: r.get(1)?, t: r.get::<_, Option<String>>(2)?.unwrap_or_default(), c: cells, g, s, col, x, m });
+        let (cr, ed) = if q.cfg.spoil {
+            (r.get::<_, Option<String>>(8 + nf)?, r.get::<_, Option<String>>(9 + nf)?)
+        } else {
+            (None, None)
+        };
+        rows.push(RowOut { id: r.get(0)?, v: r.get(1)?, t: r.get::<_, Option<String>>(2)?.unwrap_or_default(), c: cells, g, s, col, x, m, cr, ed });
     }
     // aggregations
     let agg_list: Vec<(usize, &Field, String)> = q
@@ -846,5 +864,38 @@ mod tests {
         let cfg: ViewConfig = serde_json::from_value(json!({"muted": cond})).unwrap();
         let r = run(&c, &Query::new(e, &cfg, None).unwrap(), false).unwrap();
         assert_eq!(serde_json::to_value(r.rows.iter().find(|r| r.t == "Cheap").unwrap()).unwrap().get("m"), None); // unmuted: no key
+    }
+
+    #[test]
+    fn spoilage_anchors_ride_only_when_enabled() {
+        crate::test_support::init();
+        let c = Connection::open_in_memory().unwrap();
+        crate::migrate(&c).unwrap();
+        c.execute_batch("INSERT INTO things (created_at, updated_at, name, price) VALUES ('2026-01-01T10:00:00', '2026-12-01T09:30:00', 'Old but edited', 5)").unwrap();
+        let e = registry().get("things").unwrap();
+        let cfg_on = ViewConfig { spoil: true, ..Default::default() };
+        let r = run(&c, &Query::new(e, &cfg_on, None).unwrap(), false).unwrap();
+        let row = r.rows.iter().find(|r| r.t == "Old but edited").unwrap();
+        assert_eq!(row.cr.as_deref(), Some("2026-01-01T10:00:00"));
+        assert_eq!(row.ed.as_deref(), Some("2026-12-01T09:30:00"));
+        // off: with an explicit column set the SQL does not even mention the timestamp columns
+        // (an empty column list would pull the entity's own created/edited fields into the select)
+        let cfg_off = ViewConfig { columns: vec![Column { field: "name".into(), width: None }], ..Default::default() };
+        let b = Query::new(e, &cfg_off, None).unwrap().build(false).unwrap();
+        assert!(!b.sql.contains("t.created_at") && !b.sql.contains("t.updated_at"));
+        let r = run(&c, &Query::new(e, &cfg_off, None).unwrap(), false).unwrap();
+        let row = r.rows.iter().find(|r| r.t == "Old but edited").unwrap();
+        assert!(row.cr.is_none() && row.ed.is_none());
+        let j = serde_json::to_value(row).unwrap();
+        assert!(j.get("cr").is_none() && j.get("ed").is_none());
+    }
+
+    #[test]
+    fn spoil_config_serializes_only_when_set() {
+        let j = serde_json::to_value(ViewConfig::default()).unwrap();
+        assert!(j.get("spoil").is_none());
+        let cfg: ViewConfig = serde_json::from_value(json!({"spoil": true})).unwrap();
+        assert!(cfg.spoil);
+        assert_eq!(serde_json::to_value(cfg).unwrap().get("spoil"), Some(&json!(true)));
     }
 }

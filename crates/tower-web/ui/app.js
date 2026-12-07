@@ -1597,11 +1597,39 @@ function setW(f, w) {
 }
 
 /* ── gallery / list / board ──────────────────────────────────────────── */
+/* Spoilage (view flag `spoil`): cards age out. Freshness comes from the row's created/edited anchors
+   (only sent when the flag is on) and is computed here — constants tunable without a Rust rebuild.
+   A 60 s timer retargets `--fresh`; the CSS filter transition fades continuously between ticks. */
+const SPOIL = { horizon_days: 30, edit_bump: 0.3 };   // tunable; refine over time
+function spoilFresh(r) {
+  const cr = r.cr ? new Date(r.cr).getTime() : NaN;   // local ISO, no Z — server and browser share the Tower clock
+  if (Number.isNaN(cr)) return null;                  // missing/unparseable → no effect
+  const ed = r.ed ? new Date(r.ed).getTime() : NaN;
+  const H = SPOIL.horizon_days * 864e5, now = Date.now();
+  const decay = ts => Math.max(0, 1 - (now - ts) / H);
+  let f = decay(cr);
+  if (!Number.isNaN(ed) && r.ed > r.cr) f += SPOIL.edit_bump * decay(ed);   // same ISO format: lexicographic = chronological
+  return Math.min(1, f);
+}
+let spoilTimer = 0;
+function spoilStart() { if (!spoilTimer) spoilTimer = setInterval(spoilTick, 60_000); }
+function spoilTick() {
+  if (!(S.cfg.spoil && ['gallery', 'board'].includes(S.vtype)) || !document.querySelector('.card.spoil')) { clearInterval(spoilTimer); spoilTimer = 0; return; }
+  document.querySelectorAll('.card.spoil').forEach(el => {
+    const f = spoilFresh({ cr: el.dataset.cr, ed: el.dataset.ed });
+    if (f !== null) el.style.setProperty('--fresh', f.toFixed(3));
+  });
+}
 /** Card preview: legacy views (no `preview` key) show the cover when the entity has one. */
 function previewMode(ek, V = S) { const p = V.cfg.preview; return ['none', 'cover', 'content'].includes(p) ? p : (V.cfg.cover || FLD(ek, 'cover')) ? 'cover' : 'none'; }
 function cardEl(ek, r, cols, opts = {}, V = S) {
   const c = h('div', { class: `card ${V.sel.has(r.id) ? 'sel' : ''} ${r.col ? 'o-' + r.col + ' tint' : ''} ${r.m ? 'greyed' : ''}`, 'data-id': r.id, 'data-href': addrOf(ek, r.id), 'data-title': r.t || '', 'data-q': qRec(ek, r.id, r.t, colIdx('cover', V) >= 0 ? valOf(r, 'cover', V) : null), draggable: opts.drag ? 'true' : null, onclick: ev => { if (ev.target.closest('.ck,.chip.rel')) return; openDetail(ek, r.id); } });
   if (!V.ro) c.append(h('input', { type: 'checkbox', class: 'check ck', checked: V.sel.has(r.id), onclick: ev => { ev.stopPropagation(); toggleSel(r.id, ev.shiftKey); } }));
+  if (V.cfg.spoil) {
+    const f = spoilFresh(r);
+    if (f !== null) { c.classList.add('spoil'); c.style.setProperty('--fresh', f.toFixed(3)); c.dataset.cr = r.cr || ''; c.dataset.ed = r.ed || ''; }
+    spoilStart();
+  }
   const pm = previewMode(ek, V); const w = V.cfg.card_size === 'large' ? 640 : 160 * 2;
   if (pm === 'cover') { const cov = valOf(r, V.cfg.cover || 'cover', V); c.append(h('div', { class: `cov ${V.cfg.fit_image !== false ? 'fit' : ''}` }, cov ? coverImg({ src: thumb(cov, w), loading: 'lazy', alt: '' }, () => icoEl(ek, undefined, 'cov-ic')) : icoEl(ek, undefined, 'cov-ic'))); }
   else if (pm === 'content') {
