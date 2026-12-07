@@ -1185,7 +1185,7 @@ pub const CONCEPTS: &[Concept] = &[
     Concept {
         key: "ui:start", name: "Start page", icon: "⌂", group: "Navigate", kinds: &["UI"], adrs: &["0010"],
         stats: &[("Address","#start"), ("Storage","user_prefs dashboard (per user)")],
-        how: &[("Pin","⚙ → „Auf Startseite“"), ("Arrange","Drag cards; ⚙ on a card: „Inline anzeigen“, „An Seitenleiste anheften“")],
+        how: &[("Pin","View ⚙ → „Auf Startseite“ · „An Seitenleiste anheften“ (each on its own)"), ("Arrange","Drag cards; ⚙ on a card: „Inline anzeigen“, „An Seitenleiste anheften“")],
         chain: &[("app.js showStart()","Cards from user_prefs dashboard"), ("PUT /api/prefs/{key}","tower_core::prefs::set (fixed key list prefs::KEYS)")],
         src: &[("crates/tower-core/src/prefs.rs","KEYS · set"), ("crates/tower-web/ui/app.js","showStart")],
         refs: &["ui:views"],

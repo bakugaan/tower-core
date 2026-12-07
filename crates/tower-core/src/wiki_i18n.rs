@@ -416,7 +416,7 @@ const DE: &[(&str, &str)] = &[
     // ui:start
     ("Start page", "Startseite"),
     ("user_prefs dashboard (per user)", "user_prefs dashboard (je Benutzer)"),
-    ("⚙ → „Auf Startseite“", "⚙ → Auf Startseite"),
+    ("View ⚙ → „Auf Startseite“ · „An Seitenleiste anheften“ (each on its own)", "Ansicht ⚙ → Auf Startseite · An Seitenleiste anheften (unabhängig voneinander)"),
     ("Arrange", "Ordnen"),
     ("Drag cards; ⚙ on a card: „Inline anzeigen“, „An Seitenleiste anheften“", "Karten ziehen; ⚙ auf einer Karte: Inline anzeigen, An Seitenleiste anheften"),
     ("Cards from user_prefs dashboard", "Karten aus user_prefs dashboard"),
