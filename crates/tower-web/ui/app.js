@@ -862,6 +862,15 @@ async function boot() {
   sse();
   appKeys(); xrayKeys();
   $('#menu').addEventListener('click', () => $('#side').classList.toggle('open'));
+  // Mobile drawer: a tap outside the open #side closes it. The ☰ is excluded (its own handler
+  // toggles), taps inside #side are the drawer's own business (nav items close it). No scrim:
+  // the tap still reaches what sits under the drawer, exactly as it did before.
+  document.addEventListener('click', e => {
+    const side = $('#side');
+    if (!side?.classList.contains('open')) return;
+    if (side.contains(e.target) || e.target.closest?.('#menu')) return;
+    side.classList.remove('open');
+  });
   $('#gear').addEventListener('click', e => viewSettings(e.currentTarget));
   $('#peekbg').addEventListener('click', leaveDetail);
   new ResizeObserver(() => requestAnimationFrame(fitTabs)).observe($('#top'));
