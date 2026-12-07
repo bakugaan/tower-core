@@ -1599,14 +1599,15 @@ function setW(f, w) {
 /* ── gallery / list / board ──────────────────────────────────────────── */
 /* Spoilage (view flag `spoil`): cards age out. Freshness comes from the row's created/edited anchors
    (only sent when the flag is on) and is computed here — constants tunable without a Rust rebuild.
-   A 60 s timer retargets `--fresh`; the CSS filter transition fades continuously between ticks. */
-const SPOIL = { horizon_days: 30, edit_bump: 0.3 };   // tunable; refine over time
+   Curve is front-loaded exponential (exp decay, TAU): most ageing shows in the first day, then flattens.
+   A 60 s timer retargets `--fresh`; the CSS filter/opacity transitions fade continuously between ticks. */
+const SPOIL = { tau_hours: 24, edit_bump: 0.3 };   // tunable; refine over time
 function spoilFresh(r) {
   const cr = r.cr ? new Date(r.cr).getTime() : NaN;   // local ISO, no Z — server and browser share the Tower clock
   if (Number.isNaN(cr)) return null;                  // missing/unparseable → no effect
   const ed = r.ed ? new Date(r.ed).getTime() : NaN;
-  const H = SPOIL.horizon_days * 864e5, now = Date.now();
-  const decay = ts => Math.max(0, 1 - (now - ts) / H);
+  const TAU = SPOIL.tau_hours * 36e5, now = Date.now();
+  const decay = ts => Math.exp(-Math.max(0, now - ts) / TAU);
   let f = decay(cr);
   if (!Number.isNaN(ed) && r.ed > r.cr) f += SPOIL.edit_bump * decay(ed);   // same ISO format: lexicographic = chronological
   return Math.min(1, f);
