@@ -339,6 +339,17 @@
     },
   });
 
+  /* Escape lets go of a text field: the focused input/textarea/select/contenteditable is blurred, so the digit keys
+     1–8 above work again without a click somewhere else first (the prompt page focuses its field when it opens).
+     Last in line: bubble phase on window + `defaultPrevented` = every other Escape owner (ask/editor dialogs, the
+     wiki, the pipette above) has run and claimed the key first — the pipette's Escape handler runs in capture and
+     preventDefaults, so the guard below skips it either way. */
+  window.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
+    const el = document.activeElement;
+    if (el?.closest?.('input,textarea,select,[contenteditable="true"]')) el.blur();
+  });
+
   window.addEventListener('keydown', e => {
     if (S.q && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); clear(); return; }
     if (e.key !== 'q' && e.key !== 'Q') return;
