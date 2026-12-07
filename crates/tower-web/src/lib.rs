@@ -822,7 +822,6 @@ async fn upload(State(st): S, axum::Extension(u): axum::Extension<User>, Path((e
         }
         let store = st.store.clone();
         let actor = u.name.clone();
-        let table = e.table;
         let has_images = e.has_images;
         let db = st.db.clone();
         let ekey = entity.clone();
@@ -835,10 +834,8 @@ async fn upload(State(st): S, axum::Extension(u): axum::Extension<User>, Path((e
                 if has_images {
                     write::add_row_image(&tx, batch, &actor, &ekey, id, s.id, None)?; // undoable
                 } else {
-                    let old: String = tx.query_row(&format!("SELECT note_md FROM {table} WHERE id = ?"), [id], |r| r.get(0))?;
-                    let mut m = Map::new();
-                    m.insert("_note".into(), json!(format!("{}\n\n![](/f/{name})", old.trim_end())));
-                    write::update_in(&tx, batch, &actor, &ekey, id, None, &m)?;
+                    // no image strip: the documents strip is the row's one image home (ADR 0040); undoable
+                    write::add_document(&tx, batch, &actor, &ekey, id, s.id, &clean_name(fname.as_deref(), &s.ext))?;
                 }
                 tx.commit()?;
                 Ok((name, batch))
@@ -1004,6 +1001,32 @@ async fn image_op(State(st): S, axum::Extension(u): axum::Extension<User>, Path(
     Ok(Json(json!({"ok": true, "batch": batch})))
 }
 
+#[derive(Deserialize)]
+struct DocOp {
+    /// "first" | "order" (with `order` = the row's document ids in the new order)
+    op: String,
+    #[serde(default)]
+    order: Vec<i64>,
+}
+
+/// `POST /api/docs/{id}` — move document `id` to the front or reorder its row's documents. Undoable (`_doc_link`).
+async fn doc_op(State(st): S, axum::Extension(u): axum::Extension<User>, Path(doc): Path<i64>, Json(b): Json<DocOp>) -> R<Json<Value>> {
+    let (ek, rid, batch) = st.db.write(|c| {
+        let tx = c.transaction()?;
+        let (ek, rid) = write::document_owner(&tx, doc)?;
+        let batch = write::new_batch(&tx, &u.name, &format!("document {ek} #{rid} {}", b.op))?;
+        match b.op.as_str() {
+            "first" => write::doc_first(&tx, batch, &u.name, doc)?,
+            "order" => write::doc_reorder(&tx, batch, &u.name, doc, &b.order)?,
+            _ => return Err(anyhow!("unknown op")),
+        };
+        tx.commit()?;
+        Ok((ek, rid, batch))
+    })?;
+    emit(&st, &ek, &[rid], &u.name, Some(batch));
+    Ok(Json(json!({"ok": true, "batch": batch})))
+}
+
 // ── global history (Alt-View page, 0.10.41) ─────────────────────────────────
 
 #[derive(Deserialize)]
@@ -1111,6 +1134,7 @@ pub fn router(st: Arc<AppState>, app_routes: Router<Arc<AppState>>) -> Router {
         .route("/api/upload/{entity}/{id}", post(upload))
         .route("/api/images/{id}", post(image_op))
         .route("/api/docs/{entity}/{id}", post(doc_upload))
+        .route("/api/docs/{id}", post(doc_op))
         .route("/api/docs/{id}/delete", post(doc_delete))
         .route("/d/{id}/{name}", get(doc_file))
         .route("/api/history", get(history_list))

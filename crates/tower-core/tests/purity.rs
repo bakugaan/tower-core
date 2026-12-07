@@ -32,6 +32,7 @@ const ALLOW: &[(&str, &str, &str)] = &[
     ("views.rs", r#""order""#, "stored audit action name (view reorder)"),
     // The image-order request body `{op: "order", order: [ids]}` of `POST /api/images/{id}` (client + server).
     ("lib.rs", r#""order" => write::row_image_reorder"#, "image-order op name (API)"),
+    ("lib.rs", r#""order" => write::doc_reorder"#, "document-order op name (API, same body as the image op)"),
     ("lib.rs", "order: Vec<i64>,", "image-order request field (API)"),
     ("app.js", "op: 'order', order: ids", "image-order request body (API)"),
     // Saved-view reorder endpoint `PUT /api/views/order` and the option reorder `/api/options/…/order`.

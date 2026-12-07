@@ -351,6 +351,11 @@ function chip(ek, fk, name) {
 function loader(size = '') { return h('span', { class: `ql-loader${size ? ' ql-loader--' + size : ''}`, role: 'status', 'aria-label': t('aria.loading') }, ...Array.from({ length: 6 }, () => h('i'))); }
 const waitBox = () => h('div', { class: 'zw-wait' }, loader('lg'));
 function thumb(name, w = 160) { return name ? `/f/${name}?w=${w}&v=2` : null; }
+/** A cover / thumbnail <img> that swaps itself for `fallback()` (the site's no-cover look; nothing = removed) when the
+ *  file cannot be decoded, so an undecodable file never shows as a broken tile (ADR 0040). */
+function coverImg(attrs, fallback) {
+  return h('img', { ...attrs, onerror: ev => { const f = fallback && fallback(); if (f) ev.currentTarget.replaceWith(f); else ev.currentTarget.remove(); } });
+}
 
 /** Render a cell value into a node. */
 function renderVal(ek, f, v, compact = true, id) {   // id = the row (multi chips carry their own value payload)
@@ -368,7 +373,7 @@ function renderVal(ek, f, v, compact = true, id) {   // id = the row (multi chip
     case 'url': return h('a', { href: v, onclick: ev => { ev.preventDefault(); ev.stopPropagation(); openIn(v, 'window'); } }, v);
     case 'email': return h('a', { href: `mailto:${v}` }, v);
     case 'phone': return h('a', { href: `tel:${v}` }, v);
-    case 'image': return h('img', { src: thumb(v), loading: 'lazy', alt: '' });
+    case 'image': return coverImg({ src: thumb(v), loading: 'lazy', alt: '' });
     default: return compact ? String(v).split('\n')[0] : String(v);
   }
 }
@@ -1252,7 +1257,7 @@ function searchPicker({ entity, placeholder, onPick, create = false, createLabel
     if (my !== seq) return;   // a newer keystroke already searched
     if (limit) res = res.slice(0, limit);
     list.innerHTML = '';
-    res.forEach(r => list.append(h('div', { class: 'opt', onclick: () => pick(r) }, r.cover ? h('img', { src: thumb(r.cover), alt: '' }) : null, r.t || '#' + r.id)));
+    res.forEach(r => list.append(h('div', { class: 'opt', onclick: () => pick(r) }, r.cover ? coverImg({ src: thumb(r.cover), alt: '' }) : null, r.t || '#' + r.id)));
     const name = q.trim();
     const canCreate = typeof create === 'function' || (create && FLD(entity, te?.title_field)?.editable);
     if (canCreate) list.append(h('div', { class: 'opt opt-new', onclick: async () => {
@@ -1523,7 +1528,7 @@ function renderTable(host, V = S) {
     const r = it.r;
     const el = h('div', { class: `r ${V.sel.has(r.id) ? 'sel' : ''} ${S.detail?.entity === ek && S.detail?.id === r.id ? 'act' : ''} ${r.col ? 'o-' + r.col + ' tint' : ''} ${r.m ? 'greyed' : ''}`, style: `${wrap ? '' : `top:${idx * RH}px;`}width:${totalW}px`, 'data-id': r.id, 'data-q': qRec(ek, r.id, r.t, hasThumb ? valOf(r, 'cover', V) : null) });
     el.append(V.ro ? h('div', { class: 'c ck frozen', style: 'left:0' }) : h('div', { class: 'c ck frozen', style: 'left:0', onclick: ev => { if (ev.target === ev.currentTarget) toggleSel(r.id, ev.shiftKey); } }, h('input', { type: 'checkbox', class: 'check', checked: V.sel.has(r.id), onclick: ev => { ev.stopPropagation(); toggleSel(r.id, ev.shiftKey); } })));
-    if (hasThumb) { const tv = valOf(r, 'cover', V); el.append(h('div', { class: 'c th frozen', 'data-f': 'cover', 'data-q': tv ? qPay({ k: 'file', e: ek, id: r.id, name: tv }) : null, style: `left:34px;width:${TH_W}px` }, tv ? h('img', { src: thumb(tv), loading: 'lazy', alt: '', title: t('table.image_view'), onclick: ev => { ev.stopPropagation(); thumbLightbox(ek, r.id, tv); } }) : null)); }
+    if (hasThumb) { const tv = valOf(r, 'cover', V); el.append(h('div', { class: 'c th frozen', 'data-f': 'cover', 'data-q': tv ? qPay({ k: 'file', e: ek, id: r.id, name: tv }) : null, style: `left:34px;width:${TH_W}px` }, tv ? coverImg({ src: thumb(tv), loading: 'lazy', alt: '', title: t('table.image_view'), onclick: ev => { ev.stopPropagation(); thumbLightbox(ek, r.id, tv); } }) : null)); }
     cols.forEach((f, i) => {
       const v = valOf(r, f.key, V);
       const isTitle = f.key === e.title_field;
@@ -1598,11 +1603,11 @@ function cardEl(ek, r, cols, opts = {}, V = S) {
   const c = h('div', { class: `card ${V.sel.has(r.id) ? 'sel' : ''} ${r.col ? 'o-' + r.col + ' tint' : ''} ${r.m ? 'greyed' : ''}`, 'data-id': r.id, 'data-href': addrOf(ek, r.id), 'data-title': r.t || '', 'data-q': qRec(ek, r.id, r.t, colIdx('cover', V) >= 0 ? valOf(r, 'cover', V) : null), draggable: opts.drag ? 'true' : null, onclick: ev => { if (ev.target.closest('.ck,.chip.rel')) return; openDetail(ek, r.id); } });
   if (!V.ro) c.append(h('input', { type: 'checkbox', class: 'check ck', checked: V.sel.has(r.id), onclick: ev => { ev.stopPropagation(); toggleSel(r.id, ev.shiftKey); } }));
   const pm = previewMode(ek, V); const w = V.cfg.card_size === 'large' ? 640 : 160 * 2;
-  if (pm === 'cover') { const cov = valOf(r, V.cfg.cover || 'cover', V); c.append(h('div', { class: `cov ${V.cfg.fit_image !== false ? 'fit' : ''}` }, cov ? h('img', { src: thumb(cov, w), loading: 'lazy', alt: '' }) : icoEl(ek, undefined, 'cov-ic'))); }
+  if (pm === 'cover') { const cov = valOf(r, V.cfg.cover || 'cover', V); c.append(h('div', { class: `cov ${V.cfg.fit_image !== false ? 'fit' : ''}` }, cov ? coverImg({ src: thumb(cov, w), loading: 'lazy', alt: '' }, () => icoEl(ek, undefined, 'cov-ic')) : icoEl(ek, undefined, 'cov-ic'))); }
   else if (pm === 'content') {
     const img = /!\[[^\]]*\]\(\/f\/([^)\s?]+)/.exec(r.x || '')?.[1];
     const txt = (r.x || '').replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/[#>*_`]/g, '').trim();
-    c.append(h('div', { class: `cov ${V.cfg.fit_image !== false ? 'fit' : ''} ${img ? '' : 'txt'}` }, img ? h('img', { src: thumb(img, w), loading: 'lazy', alt: '' }) : txt ? h('div', { class: 'ctext' }, txt.slice(0, 300)) : ''));
+    c.append(h('div', { class: `cov ${V.cfg.fit_image !== false ? 'fit' : ''} ${img ? '' : 'txt'}` }, img ? coverImg({ src: thumb(img, w), loading: 'lazy', alt: '' }, () => icoEl(ek, undefined, 'cov-ic')) : txt ? h('div', { class: 'ctext' }, txt.slice(0, 300)) : ''));
   }
   const bd = h('div', { class: 'bd' }, h('div', { class: 'tt' }, r.t || t('table.no_title')));
   for (const f of cols) {
@@ -1683,7 +1688,7 @@ function renderList(host, V = S) {
     for (const r of rows) {
       const cov = valOf(r, 'cover', V);
       const pv = h('div', { class: 'pv' }); cols.forEach(f => { if (f.key === ENT(V.entity).title_field) return; const v = valOf(r, f.key, V); const n = renderVal(V.entity, f, v, true, r.id); if (n != null) pv.append(h('span', { class: `pvi${f.editable && !V.trash && !V.ro ? ' ed' : ''}${XRF(f)}`, 'data-f': f.key, 'data-q': qCell(V.entity, f, v, r.id) }, ...[n].flat())); });
-      sc.append(h('div', { class: `li ${r.col ? 'o-' + r.col + ' tint' : ''} ${r.m ? 'greyed' : ''}`, 'data-id': r.id, 'data-href': addrOf(V.entity, r.id), 'data-title': r.t || '', 'data-q': qRec(V.entity, r.id, r.t, cov), onclick: () => openDetail(V.entity, r.id) }, colIdx('cover', V) >= 0 ? (cov ? h('img', { src: thumb(cov), loading: 'lazy', alt: '' }) : h('div', { class: 'ph' })) : null, h('div', { class: 'tt' }, r.t || t('table.no_title')), pv));
+      sc.append(h('div', { class: `li ${r.col ? 'o-' + r.col + ' tint' : ''} ${r.m ? 'greyed' : ''}`, 'data-id': r.id, 'data-href': addrOf(V.entity, r.id), 'data-title': r.t || '', 'data-q': qRec(V.entity, r.id, r.t, cov), onclick: () => openDetail(V.entity, r.id) }, colIdx('cover', V) >= 0 ? (cov ? coverImg({ src: thumb(cov), loading: 'lazy', alt: '' }, () => h('div', { class: 'ph' })) : h('div', { class: 'ph' })) : null, h('div', { class: 'tt' }, r.t || t('table.no_title')), pv));
     }
   }, rerender, V);
   host.append(sc);
@@ -2335,14 +2340,16 @@ async function openDetailPanel(ek, id, refresh = false, opt = {}) {
   if (e.has_images) {
     const imgs = h('div', { class: 'imgs', 'data-f': 'cover' });
     const list = d.images || [];
-    (list).forEach((im, i) => imgs.append(h('div', { class: 'im', 'data-q': qPay({ k: 'file', e: ek, id, name: im.name }), ...imgReorderProps(ek, id, d, list, i, imgDragProps(im)) },
-      h('img', { src: thumb(im.name, 640), loading: 'lazy', alt: im.alt || '', draggable: 'false', onclick: () => lightbox(d.images, i, { entity: ek, id, deleted: !!d.deleted_at }) }),
+    const send = (ids, first) => api(`/api/images/${first}`, { body: { op: 'order', order: ids, entity: ek } })
+      .then(r => { pushUndo(r.batch, t('img.reordered')); openDetail(ek, id, true); load(true); }).catch(fail);
+    (list).forEach((im, i) => imgs.append(h('div', { class: 'im', 'data-q': qPay({ k: 'file', e: ek, id, name: im.name }), ...stripReorderProps({ key: `img:${ek}:${id}`, sel: '.imgs', list, i, on: !d.deleted_at, out: imgDragProps(im), hint: t('img.reorder_hint'), icon: true, send }) },
+      coverImg({ src: thumb(im.name, 640), loading: 'lazy', alt: im.alt || '', draggable: 'false', onclick: () => lightbox(d.images, i, { entity: ek, id, deleted: !!d.deleted_at }) }, () => h('div', { class: 'ph' }, icoEl(ek, undefined, 'cov-ic'))),
       h('div', { class: 'ia' },
         i > 0 ? h('button', { class: 'btn sm', title: t('img.set_cover'), onclick: () => api(`/api/images/${im.id}`, { body: { op: 'first', entity: ek } }).then(r => { pushUndo(r.batch, t('img.cover_set')); openDetail(ek, id, true); load(true); }).catch(fail) }, '★') : null,
         h('button', { class: 'btn sm danger', title: t('ms.remove'), onclick: async () => { if (await ask(t('img.remove_q'), t('ms.remove'))) api(`/api/images/${im.id}`, { body: { op: 'delete', entity: ek } }).then(r => { pushUndo(r.batch, t('img.removed')); openDetail(ek, id, true); load(true); }).catch(fail); } }, '✕')))));
     body.append(imgs);
   }
-  const dz = h('div', { class: 'drop-zone', onclick: () => $('#filepick').click() }, e.has_images ? t('img.add_hint', { kb: MOD }) : t('img.add_note_hint'));
+  const dz = h('div', { class: 'drop-zone', onclick: () => $('#filepick').click() }, t('img.add_hint', { kb: MOD }));
   dz.addEventListener('dragover', ev => { ev.preventDefault(); dz.classList.add('over'); });
   dz.addEventListener('dragleave', () => dz.classList.remove('over'));
   dz.addEventListener('drop', ev => { ev.preventDefault(); dz.classList.remove('over'); upload(ek, id, ev.dataTransfer.files); });
@@ -2459,7 +2466,7 @@ async function linkedView(sec, te, fk, id, label, cols) {
     const cov = d.fields.includes('cover') ? r.c[d.fields.indexOf('cover')] : undefined;
     const pv = h('span', { class: 'pv' });
     cols.forEach(k => { const f = FLD(te, k); const v = f && r.c[d.fields.indexOf(k)]; const n = f && renderVal(te, f, v, true, r.id); if (n != null) { pv.append(h('span', { class: `pvi${f.editable ? ' ed' : ''}`, 'data-f': k, 'data-q': qCell(te, f, v, r.id) }, ...[n].flat())); pv.append(' '); } });
-    box.append(h('div', { class: 'lr', 'data-href': addrOf(te, r.id), 'data-title': r.t || '', 'data-q': qRec(te, r.id, r.t, cov || null), onclick: ev => { if (!ev.target.closest('.chip.rel')) openDetail(te, r.id, false, r.t || '', { chain: true }); } }, cov !== undefined ? (cov ? h('img', { src: thumb(cov), alt: '' }) : h('div', { class: 'ph' })) : null, h('span', { class: 'tt' }, r.t), pv));
+    box.append(h('div', { class: 'lr', 'data-href': addrOf(te, r.id), 'data-title': r.t || '', 'data-q': qRec(te, r.id, r.t, cov || null), onclick: ev => { if (!ev.target.closest('.chip.rel')) openDetail(te, r.id, false, r.t || '', { chain: true }); } }, cov !== undefined ? (cov ? coverImg({ src: thumb(cov), alt: '' }, () => h('div', { class: 'ph' })) : h('div', { class: 'ph' })) : null, h('span', { class: 'tt' }, r.t), pv));
   }
   const agg = Object.entries(d.aggs).map(([k, v]) => `${t('agg.sum')} ${eur.format(v || 0)}`).join(' · ');
   box.append(h('div', { class: 'lf' }, t('rows.n', { n: d.rows.length }) + (agg ? ' · ' + agg : '')));
@@ -2578,27 +2585,32 @@ function dragIcon(box) {
   ic.src = c.toDataURL('image/jpeg', 0.8);
   box._dragIcon = ic;
 }
-let imgDrag = null;   // { row, from } while a product image is dragged
-function imgReorderProps(ek, id, d, list, i, out) {
-  const reorder = !d.deleted_at && list.length > 1;
+let stripDrag = null;   // { key, from } while a strip tile (image or document) is dragged to reorder
+/* Drag-to-reorder props for tile `i` of a strip (images 0.9.7, documents ADR 0040). `sel` = the strip's selector,
+   `key` = strip + row, so a tile only lands in its own strip; `send(ids, firstId)` stores the new sequence.
+   `out` = the tile's own drag-out props (desktop app), chained first. `icon`: pre-render the drag picture (image
+   tiles, see dragIcon). `bare`: never touch dataTransfer and let the drag start on an inner element — document tiles
+   keep the browser's own link / image drag, so a drag into another app still carries the file. */
+function stripReorderProps({ key, sel, list, i, on, out = {}, hint = null, icon = false, bare = false, send }) {
+  const reorder = on && list.length > 1;
   if (!reorder && !out.ondragstart) return {};
-  const ours = () => reorder && imgDrag && imgDrag.row === `${ek}:${id}`;
-  const stripOf = ev => ev.currentTarget.closest('.imgs');
+  const ours = () => reorder && stripDrag && stripDrag.key === key;
+  const stripOf = ev => ev.currentTarget.closest(sel);
   return {
     draggable: 'true',
-    title: out.title || (reorder ? t('img.reorder_hint') : null),
-    onmouseenter: ev => { dragIcon(ev.currentTarget); if (out.onmouseenter) out.onmouseenter(ev); },
+    title: out.title || (reorder ? hint : null),
+    onmouseenter: ev => { if (icon) dragIcon(ev.currentTarget); if (out.onmouseenter) out.onmouseenter(ev); },
     ondragstart: ev => {
-      if (ev.target !== ev.currentTarget) return;
+      if (!bare && ev.target !== ev.currentTarget) return;
       if (out.ondragstart) out.ondragstart(ev);
       if (ev.defaultPrevented) return;   // desktop fallback drag (copy not ready): no reorder this time
       const ic = ev.currentTarget._dragIcon, r = ev.currentTarget.getBoundingClientRect();
       if (ic && ic.complete && ic.naturalWidth) ev.dataTransfer.setDragImage(ic, Math.min(ev.clientX - r.left, ic.naturalWidth), Math.min(ev.clientY - r.top, ic.naturalHeight));
-      if (reorder) imgDrag = { row: `${ek}:${id}`, from: i };
-      if (!out.ondragstart) { ev.dataTransfer.setData('text/plain', ''); ev.dataTransfer.effectAllowed = 'move'; }
+      if (reorder) stripDrag = { key, from: i };
+      if (!out.ondragstart && !bare) { ev.dataTransfer.setData('text/plain', ''); ev.dataTransfer.effectAllowed = 'move'; }
       stripOf(ev)?.classList.add('dragging');
     },
-    ondragend: ev => { imgDrag = null; stripOf(ev)?.classList.remove('dragging'); },
+    ondragend: ev => { stripDrag = null; stripOf(ev)?.classList.remove('dragging'); },
     ondragenter: ev => { if (ours()) ev.preventDefault(); },
     ondragover: ev => { if (!ours()) return; ev.preventDefault(); ev.currentTarget.classList.add('drop'); },
     ondragleave: ev => { if (!ev.currentTarget.contains(ev.relatedTarget)) ev.currentTarget.classList.remove('drop'); },
@@ -2607,12 +2619,11 @@ function imgReorderProps(ek, id, d, list, i, out) {
       ev.preventDefault(); ev.stopPropagation();
       ev.currentTarget.classList.remove('drop');
       stripOf(ev)?.classList.remove('dragging');
-      const from = imgDrag.from; imgDrag = null;
+      const from = stripDrag.from; stripDrag = null;
       if (from === i) return;
       const ids = list.map(x => x.id);
       const [x] = ids.splice(from, 1); ids.splice(i, 0, x);
-      api(`/api/images/${list[from].id}`, { body: { op: 'order', order: ids, entity: ek } })
-        .then(r => { pushUndo(r.batch, t('img.reordered')); openDetail(ek, id, true); load(true); }).catch(fail);
+      send(ids, list[from].id);
     },
   };
 }
@@ -2657,29 +2668,41 @@ function warmOriginal(img, url) {
 function docsSection(ek, id, d) {
   const docs = d.documents || [];
   const strip = h('div', { class: 'docs' });
-  for (const doc of docs) {
+  const imgDoc = x => !!x.thumb && DRAG_IMG_EXT.includes((x.ext || '').toLowerCase());
+  // ★ only where the documents ARE the cover: no image strip, and a cover field to show it (ADR 0040 §2)
+  const coverDoc = !d.deleted_at && !ENT(ek).has_images && FLD(ek, 'cover') ? docs.find(imgDoc) : undefined;
+  const reorder = !TAURI && !d.deleted_at && docs.length > 1;   // desktop app: documents keep their file drag-out only
+  const send = (ids, first) => api(`/api/docs/${first}`, { body: { op: 'order', order: ids } })
+    .then(r => { pushUndo(r.batch, t('doc.reordered')); openDetail(ek, id, true); load(true); }).catch(fail);
+  docs.forEach((doc, i) => {
     const url = `/d/${doc.id}/${encodeURIComponent(doc.name)}`;
     DOCS.set(String(doc.id), { doc, ek, id });
-    const draggable = TAURI ? true : !!doc.thumb && DRAG_IMG_EXT.includes((doc.ext || '').toLowerCase());
-    strip.append(h('a', { class: 'doc' + (draggable ? ' drag' : ''), href: url, 'data-href': url, 'data-title': doc.name, onclick: ev => { ev.preventDefault(); openDoc(doc, url); },
+    const draggable = TAURI ? true : imgDoc(doc);
+    const star = coverDoc && doc !== coverDoc && imgDoc(doc) ? h('button', { class: 'btn sm dx', title: t('img.set_cover'), onclick: ev => {
+      ev.preventDefault(); ev.stopPropagation();
+      api(`/api/docs/${doc.id}`, { body: { op: 'first' } }).then(r => { pushUndo(r.batch, t('img.cover_set')); openDetail(ek, id, true); load(true); }).catch(fail);
+    } }, '★') : null;
+    strip.append(h('a', { ...stripReorderProps({ key: `doc:${ek}:${id}`, sel: '.docs', list: docs, i, on: reorder, bare: true, send }),
+      class: 'doc' + (draggable ? ' drag' : ''), href: url, 'data-href': url, 'data-title': doc.name, onclick: ev => { ev.preventDefault(); openDoc(doc, url); },
       onmouseenter: TAURI ? (() => prepDrag(doc, url)) : draggable ? (ev => { const im = ev.currentTarget.querySelector('img.di'); if (im) warmOriginal(im, url); }) : null,
-      ondragstart: TAURI ? (ev => nativeDrag(ev, doc, url)) : null,
-      title: `${doc.name} · ${fmtBytes(doc.bytes)} · ${fmtDate(doc.created)}${TAURI ? ' · ' + t('drag.out_file') : draggable ? ' · ' + t('drag.share') : ''}` },
-      doc.thumb ? h('img', { class: 'di', src: thumb(doc.file, 160), loading: 'lazy', alt: '' }) : docIcon(doc.ext),
+      ...(TAURI ? { ondragstart: ev => nativeDrag(ev, doc, url) } : {}),   // browser: the reorder props' own dragstart
+      title: `${doc.name} · ${fmtBytes(doc.bytes)} · ${fmtDate(doc.created)}${TAURI ? ' · ' + t('drag.out_file') : draggable ? ' · ' + t('drag.share') : ''}${reorder ? ' · ' + t('doc.reorder_hint') : ''}` },
+      doc.thumb ? coverImg({ class: 'di', src: thumb(doc.file, 160), loading: 'lazy', alt: '' }, () => docIcon(doc.ext)) : docIcon(doc.ext),
       h('div', { class: 'dn' }, doc.name),
-      d.deleted_at ? null : h('button', { class: 'btn sm danger dx', title: t('doc.remove_title'), onclick: async ev => {
+      d.deleted_at ? null : h('div', { class: 'da' }, star, h('button', { class: 'btn sm danger dx', title: t('doc.remove_title'), onclick: async ev => {
         ev.preventDefault(); ev.stopPropagation();
         if (await ask(t('doc.remove_q', { name: doc.name }), t('ms.remove'))) api(`/api/docs/${doc.id}/delete`, { body: {} }).then(() => openDetail(ek, id, true)).catch(fail);
-      } }, '✕')));
-  }
+      } }, '✕'))));
+  });
   const pick = h('input', { type: 'file', multiple: true, hidden: true, accept: DOC_ACCEPT });
   pick.addEventListener('change', () => { uploadDocs(ek, id, pick.files); pick.value = ''; });
   if (!d.deleted_at) strip.append(h('div', { class: 'doc add', title: t('docs.add'), onclick: () => pick.click() }, h('div', { class: 'di plus' }, '+'), h('div', { class: 'dn' }, t('add'))));
   const sec = h('div', { class: 'docs-sec' }, h('div', { class: 'section-h' }, t('docs.title') + (docs.length ? ` · ${docs.length}` : '')), strip, pick);
   if (!d.deleted_at) {
-    sec.addEventListener('dragover', ev => { if ([...(ev.dataTransfer?.types || [])].includes('Files')) { ev.preventDefault(); sec.classList.add('over'); } });
+    // a tile dragged inside the strip is a reorder, never an upload (an image drag may carry it as a file)
+    sec.addEventListener('dragover', ev => { if (!stripDrag && [...(ev.dataTransfer?.types || [])].includes('Files')) { ev.preventDefault(); sec.classList.add('over'); } });
     sec.addEventListener('dragleave', ev => { if (!sec.contains(ev.relatedTarget)) sec.classList.remove('over'); });
-    sec.addEventListener('drop', ev => { ev.preventDefault(); ev.stopPropagation(); sec.classList.remove('over'); uploadDocs(ek, id, ev.dataTransfer.files); });
+    sec.addEventListener('drop', ev => { if (stripDrag) return; ev.preventDefault(); ev.stopPropagation(); sec.classList.remove('over'); uploadDocs(ek, id, ev.dataTransfer.files); });
   }
   return sec;
 }
@@ -3004,7 +3027,7 @@ async function qsSearch() {
 function drawQS() {
   const r = $('#qsr'); r.innerHTML = '';
   qsHits.forEach((x, i) => (x.grp && x.grp !== qsHits[i - 1]?.grp ? r.append(h('div', { class: 'qs-g' }, x.grp)) : 0, r.append(h('div', { class: `hit ${i === qsHl ? 'hl' : ''} ${x.wiki ? 'wk-hit' : ''}`, 'data-href': x.href || null, 'data-title': x.t, onclick: () => { closeQS(); x.go(); } },
-    x.cover ? h('img', { src: thumb(x.cover), alt: '' }) : h('div', { class: 'ph' }, x.key ? icoEl(x.key, x.icon || undefined, 'qic') : x.icon || null), x.t, h('span', { class: 'e' }, x.e)))));
+    x.cover ? coverImg({ src: thumb(x.cover), alt: '' }, () => h('div', { class: 'ph' }, x.key ? icoEl(x.key, x.icon || undefined, 'qic') : x.icon || null)) : h('div', { class: 'ph' }, x.key ? icoEl(x.key, x.icon || undefined, 'qic') : x.icon || null), x.t, h('span', { class: 'e' }, x.e)))));
 }
 
 /* ── find on page (desktop app only: WebKitGTK has no find bar; browsers keep their own) ── */
