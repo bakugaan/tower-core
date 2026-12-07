@@ -1,5 +1,5 @@
-//! Per-user preferences (ADR 0010): personal arrangement, not business data — the Start page layout and later
-//! the quickbar slots. Values are JSON; slot objects `{kind: view|record|module|filter, id, label?, icon?}` only
+//! Per-user preferences (ADR 0010): personal arrangement, not business data — the Start page layout, the sidebar
+//! pins and the quickbar slots. Values are JSON; slot objects `{kind: view|record|module|link|action|create, id, label?, icon?}` only
 //! *reference* views / records, so nothing here knows about ownership: the renderer drops slots the viewer
 //! cannot see. Not audited. Delivered in `/api/meta.me.prefs`.
 
