@@ -609,9 +609,10 @@ document.addEventListener('auxclick', e => {
 }, true);
 /* ── right-click menu (ADR 0013 §1/§2) ───────────────────────────────────
    One capture-phase listener: on any element with data-href the app shows its own menu (popover machinery, same close
-   rules and drag guard); everywhere else the native menu stays. Never taken: Shift+right-click, inputs/editors (same
-   noOpenTarget rule as the modifier clicks), or a text selection inside the clicked element. The menu acts on the
-   one element clicked, never on the row selection; every item is openIn() or a clipboard write. */
+   rules and drag guard); everywhere else the native menu stays — except the page title (#title), which stands for the
+   page shown (baseHash). Never taken: Shift+right-click, inputs/editors (same noOpenTarget rule as the modifier
+   clicks), or a text selection inside the clicked element. The menu acts on the one element clicked, never on the
+   row selection; every item is openIn(), a clipboard write or the sidebar pin toggle (ADR 0010 amendment 6). */
 const absLink = href => href.startsWith('/') ? location.origin + href : `${location.origin}/${href}`;
 function ctxHints() {
   // ADR 0012 (amended 2026-11-24): the tab hint is Shift+click (or middle-click) everywhere; the window hint names
@@ -635,8 +636,10 @@ async function ctxDelete(rec) {
   if (S.detail?.entity === rec.ek && S.detail?.id === rec.id) closeDetail();
   pushUndo(r.batch, t('row.deleted')); load(true);
 }
-function ctxMenu(el, x, y) {
-  const href = el.dataset.href || (ctxRecord(el) ? addrOf(S.entity, +el.closest('[data-id]').dataset.id) : ''), title = wtLabel(el), k = ctxHints();
+/** The page header's own text (#title without its icon and tag): the label of a page pinned from its title. */
+const titleText = () => [...$('#title').childNodes].filter(n => n.nodeType === Node.TEXT_NODE).map(n => n.textContent).join('').replace(/^📄\s*/, '').trim();
+function ctxMenu(el, x, y, href = el.dataset.href || (ctxRecord(el) ? addrOf(S.entity, +el.closest('[data-id]').dataset.id) : ''), title = wtLabel(el)) {
+  const k = ctxHints();
   const did = docIdOf(href), info = did && DOCS.get(did);
   const items = [];
   if (did) items.push([t('ctx.open'), '', () => info ? openDoc(info.doc, href) : openIn(href, 'tab', title, { activate: true })]);
@@ -645,6 +648,8 @@ function ctxMenu(el, x, y) {
   items.push(null, [t('ctx.copy_link'), '', () => copyToClipboard(absLink(href), t('toast.copied_link'))]);
   // ADR 0014: the same verb as MOD + middle click — never empty (element card, page, area fall back)
   if (zw.wiki) items.push([t('ctx.wiki_explain'), `${MOD}+Mittelklick`, () => zw.wiki.explain(el)]);
+  const pin = slotOfHref(href, title);   // ADR 0010 amendment 6: anything with an address can be pinned
+  if (pin) items.push(null, [isSidePinned(pin) ? t('widget.side_unpin') : t('widget.side_pin'), '', () => toggleSide(pin)]);
   const rec = ctxRecord(el);   // Delete = the kernel soft delete (trash), undo toast like the bulk trash; always last
   if (rec) items.push(null, [t('ctx.delete'), '', () => ctxDelete(rec), 'danger']);
   const p = pop(el, p => {
@@ -666,11 +671,13 @@ function ctxMenu(el, x, y) {
 }
 document.addEventListener('contextmenu', e => {
   if (e.shiftKey || justDragged() || noOpenTarget(e.target) || openEditor) return;
-  const el = e.target.closest('[data-href]') || (ctxRecord(e.target) && e.target.closest('[data-id]')); if (!el || !(el.dataset.href || ctxRecord(el))) return;
+  const hit = e.target.closest('[data-href]') || (ctxRecord(e.target) && e.target.closest('[data-id]'));
+  const el = hit && (hit.dataset.href || ctxRecord(hit)) ? hit : e.target.closest('#title'); if (!el) return;
   const s = getSelection();
   if (s && !s.isCollapsed && s.toString().trim() && el.contains(s.anchorNode)) return;   // keep native "Copy"
   e.preventDefault(); e.stopPropagation();
-  ctxMenu(el, e.clientX, e.clientY);
+  if (el.id === 'title') ctxMenu(el, e.clientX, e.clientY, baseHash(), titleText());   // the page shown (no address of its own)
+  else ctxMenu(el, e.clientX, e.clientY);
 }, true);
 
 const WT_MAX = 20;
@@ -720,7 +727,7 @@ function wtSync() {
   const t = WT.tabs.find(x => x.id === WT.active); if (!t) return;
   t.href = location.hash || `#e=${S.entity}`;
   Object.assign(t, wtDescribe());
-  wtSave(); wtRender();
+  wtSave(); wtRender(); pinsOn();
 }
 function wtSave() {
   if (S.win) return;   // utility window: no work tabs — never overwrite the remembered tab set
@@ -967,8 +974,12 @@ function renderSide() {
     h('button', { class: 'btn sm pull', title: t('side.reload_title', { kb: zw.keys.display('app.reload') }), 'aria-label': t('side.reload_aria'), onclick: () => location.reload() }, '⤓')));
   paintBusy();
   if (hasStart()) side.append(h('div', { class: `nav home ${S.start ? 'on' : ''}`, 'data-href': '#start', 'data-title': 'Start', 'data-q': qHome(), onclick: () => { showStart(); $('#side').classList.remove('open'); } }, icoEl(HOME_ID), navLbl(t('start'))));
-  const pins = sideSlots().map(sl => [sl, slotTarget(sl)]).filter(x => x[1]);
-  pins.forEach(([sl, t]) => side.append(h('div', { class: `nav pin ${S.start ? '' : sl.kind === 'view' && S.viewId === sl.id && !S.review ? 'on' : ''}`, 'data-href': t.href, 'data-title': t.title, title: t.sub, onclick: () => { S.start = false; t.go(); $('#side').classList.remove('open'); } }, t.key ? icoEl(t.key) : h('span', {}, t.icon), h('span', { class: 'pnm lbl' }, t.title))));
+  const pins = sideSlots().map((sl, i) => [sl, i, slotTarget(sl)]).filter(x => x[2]);   // i = index in the FULL list (drag)
+  pins.forEach(([sl, i, t]) => {
+    const el = h('div', { class: 'nav pin', draggable: 'true', 'data-slot': `${sl.kind}:${sl.id}`, 'data-href': t.href, 'data-title': t.title, title: t.sub, onclick: () => { S.start = false; t.go(); $('#side').classList.remove('open'); } }, t.key ? icoEl(t.key) : h('span', {}, t.icon), h('span', { class: 'pnm lbl' }, t.title));
+    pinDrag(el, i); side.append(el);
+  });
+  pinsOn();
   if (pins.length) side.append(h('div', { class: 'sep' }));
   const header = M.app?.layout === 'header';
   // nav = entity keys; in an app's nav list a module page id (zw.pages, e.g. '#queue') is a page link
@@ -2334,6 +2345,8 @@ async function openDetailPanel(ek, id, refresh = false, opt = {}) {
   try { d = await api(`/api/rows/${ek}/${id}`); } catch (err) { if (seq === detailSeq) { if (detailWin() && !refresh) $('.db', box)?.replaceChildren(h('div', { class: 'muted' }, String(err?.message || err))); else if (!refresh) closeDetail(); fail(err); } return; }
   if (seq !== detailSeq || (!refresh && !box.classList.contains('open'))) return;   // superseded or closed meanwhile
   S.detail = { entity: ek, id, row: d };
+  const pinned = sideSlots().find(x => sameSlot(x, { kind: 'record', id: `${ek}:${id}` }));   // a record pin's label follows the title (ADR 0010 amendment 6)
+  if (pinned && d.title && pinned.label !== d.title) saveSide(sideSlots().map(x => x === pinned ? { ...x, label: d.title } : x));
   if (d.title) trail[trail.length - 1] = { ek, id, t: d.title };   // the loaded title names the current crumb
   zw.wiki?.follow(ek, id);
   markActive();
@@ -2351,6 +2364,8 @@ async function openDetailPanel(ek, id, refresh = false, opt = {}) {
     d.deleted_at ? h('span', { class: 'chip o-red' }, t('detail.in_trash')) : null,
     ...actionButtons(ek, 'row', { get ids() { return [id]; }, live: !d.deleted_at, after: () => openDetail(ek, id, true) }),
     ...zwHook('detailButtons', ek, d, id),
+    (() => { const sl = { kind: 'record', id: `${ek}:${id}`, label: d.title || undefined }, on = isSidePinned(sl);
+      return h('button', { class: `btn sm${on ? ' on' : ''}`, title: on ? t('widget.side_unpin') : t('widget.side_pin'), onclick: async () => { await toggleSide(sl); openDetail(ek, id, true); } }, on ? '📌' : '📍'); })(),
     h('button', { class: 'btn sm', title: t('ctx.copy_link'), onclick: () => { navigator.clipboard?.writeText(`${location.origin}/#e=${S.entity}&re=${ek}&row=${id}`); toast(t('toast.copied_link'), '', null, false); } }, '🔗'),
     d.deleted_at ? h('button', { class: 'btn sm', onclick: async () => { const r = await api(`/api/trash/${ek}`, { body: { ids: [id], restore: true } }).catch(fail); if (r) { pushUndo(r.batch, t('row.restored')); openDetail(ek, id, true); load(true); } } }, t('sel.restore'))
       : h('button', { class: 'btn sm danger', onclick: async () => { if (!await ask(t('sel.to_trash_q'), t('sel.to_trash'))) return; const r = await api(`/api/trash/${ek}`, { body: { ids: [id] } }).catch(fail); if (r) { if (detailWin()) { pushUndo(r.batch, t('row.deleted')); closeRecWin(t('row.trashed')); return; } pushUndo(r.batch, t('row.deleted')); closeDetail(); load(true); } } }, t('delete')));
@@ -2847,20 +2862,75 @@ async function togglePin(v) {
   await saveSlots(had ? startSlots().filter(s => !(s.kind === 'view' && s.id === v.id)) : [...startSlots(), { kind: 'view', id: v.id }]);
   toast(had ? t('start.unpinned') : t('start.pinned')); renderSide();
 }
-/* Sidebar pins (ADR 0010 part 4): user_prefs "sidebar" = {slots: [{kind, id}]} — same slot objects as the Start
-   page, rendered under ⌂ Start in pin order; independent of the Start list. */
+/* Sidebar pins (ADR 0010 part 4, amendment 6): user_prefs "sidebar" = {slots: [{kind, id, label?}]} — the Start and
+   quickbar slot kinds view · record · module · link, rendered under ⌂ Start in the user's order (drag to reorder);
+   independent of the Start list. Anything with an address can be pinned (slotOfHref). */
 const sideSlots = () => M?.me?.prefs?.sidebar?.slots || [];
 const sameSlot = (a, b) => a.kind === b.kind && String(a.id) === String(b.id);
 const isSidePinned = sl => sideSlots().some(x => sameSlot(x, sl));
+/** An address → the sidebar slot it pins, or null (Start, a front door, a form, external). The one rule of what is
+ *  pinnable (ADR 0010 amendment 6). `label` names records and plain addresses; views and doors keep their live name. */
+function slotOfHref(href, label = '') {
+  if (!href) return null;
+  const lab = label ? { label } : {};
+  const did = docIdOf(href);
+  if (did) return { kind: 'link', id: docAddr(did), ...lab };
+  if (!href.startsWith('#')) return null;   // external, another path
+  const q = new URLSearchParams(href.slice(1));
+  if (q.has('form')) return null;
+  const wiki = /(?:^#|&)wiki=([^&]*)/.exec(href);
+  if (wiki) return { kind: 'link', id: `#wiki=${wiki[1]}`, ...lab };   // the entry only: pinned from two pages = one slot
+  if (q.get('doc')) return { kind: 'link', id: `#doc=${q.get('doc')}` + (q.get('of') ? `&of=${q.get('of')}` : ''), ...lab };
+  const row = +q.get('row'), re = q.get('re');
+  if (row && ENT(re)) return { kind: 'record', id: `${re}:${row}`, ...lab };
+  const doors = M.app?.nav || [], pg = pageOf(href);
+  if (pg === 'start') return null;
+  if (pg) return pg !== 'history' && href === `#${pg}` ? (doors.includes(pg) ? null : { kind: 'module', id: pg }) : { kind: 'link', id: href, ...lab };
+  const ek = q.get('e'), v = +q.get('v'); if (!ENT(ek)) return null;
+  if (v > 0) return { kind: 'view', id: v };
+  return doors.includes(ek) ? null : { kind: 'module', id: ek };
+}
+/* Windows of one browser / desktop app share the pin list (ADR 0010 amendment 6): a write in a record window
+   repaints the base window's sidebar instead of being overwritten by its stale copy on the next toggle. */
+const prefsBus = window.BroadcastChannel ? new BroadcastChannel('zw-prefs') : null;
+prefsBus?.addEventListener('message', e => { if (e.data?.key !== 'sidebar' || !M) return; ((M.me ||= {}).prefs ||= {}).sidebar = e.data.value || undefined; if (!S.win) renderSide(); });
+async function saveSide(slots) {
+  const value = slots.length ? { slots } : null;
+  ((M.me ||= {}).prefs ||= {}).sidebar = value || undefined;
+  prefsBus?.postMessage({ key: 'sidebar', value });
+  if (!S.win) renderSide();   // utility windows have no sidebar (ADR 0029)
+  await api('/api/prefs/sidebar', { method: 'PUT', body: value }).catch(fail);
+}
 async function toggleSide(sl) {
   const had = isSidePinned(sl);
-  const slots = had ? sideSlots().filter(x => !sameSlot(x, sl)) : [...sideSlots(), { kind: sl.kind, id: sl.id }];
-  ((M.me ||= {}).prefs ||= {}).sidebar = slots.length ? { slots } : undefined;
-  await api('/api/prefs/sidebar', { method: 'PUT', body: slots.length ? { slots } : null }).catch(fail);
-  toast(had ? t('side.unpinned') : t('side.pinned')); renderSide();
+  await saveSide(had ? sideSlots().filter(x => !sameSlot(x, sl)) : [...sideSlots(), { kind: sl.kind, id: sl.id, ...(sl.label ? { label: sl.label } : {}) }]);
+  toast(had ? t('side.unpinned') : t('side.pinned'));
 }
-/** Resolve a slot for this viewer → {icon | key, title, sub, subKey?, go, count?} or null (not visible → dropped).
- *  key = the door whose icon a record slot wears (icoEl); subKey = the door named in a view slot's sub line. */
+let pinDragI = null;   // index in sideSlots() of the pin being dragged (a variable, not a dataTransfer type: WebKitGTK)
+/** Sidebar pins reorder by drag (ADR 0010 amendment 6) — the Start card pattern (showStart dragWire). `i` = the
+ *  slot's index in the FULL sideSlots() list, so slots the viewer cannot see keep their place. */
+function pinDrag(el, i) {
+  el.querySelectorAll('img').forEach(im => { im.draggable = false; });   // header layout: an icon image must not start its own drag (labelDrag ignores drags whose target is not el)
+  labelDrag(el, () => { pinDragI = i; });
+  el.addEventListener('dragend', () => { pinDragI = null; $$('#side .nav.pin.dropat').forEach(x => x.classList.remove('dropat')); });
+  el.addEventListener('dragenter', e => { if (pinDragI != null) e.preventDefault(); });
+  el.addEventListener('dragover', e => { if (pinDragI != null && pinDragI !== i) { e.preventDefault(); el.classList.add('dropat'); } });
+  el.addEventListener('dragleave', () => el.classList.remove('dropat'));
+  el.addEventListener('drop', e => {
+    e.preventDefault(); el.classList.remove('dropat');
+    const from = pinDragI; pinDragI = null; if (from == null || from === i) return;
+    const a = [...sideSlots()]; a.splice(i, 0, ...a.splice(from, 1)); saveSide(a);
+  });
+}
+/** Highlight the pins of what is shown: the page under the detail, its door and the open record (ADR 0010 amendment 6). */
+function pinsOn() {
+  const door = !S.review ? S.entity : !S.start && !S.hist && !S.doc ? S.page : null;
+  const here = [slotOfHref(baseHash()), door ? { kind: 'module', id: door } : null, S.detail ? { kind: 'record', id: `${S.detail.entity}:${S.detail.id}` } : null].filter(Boolean);
+  $$('#side .nav.pin').forEach(el => el.classList.toggle('on', !S.start && here.some(x => `${x.kind}:${x.id}` === el.dataset.slot)));
+}
+/** Resolve a slot for this viewer → {icon | key, title, sub, subKey?, href, go, count?} or null (not visible →
+ *  dropped). key = the door whose icon the slot wears (icoEl); subKey = the door named in a view slot's sub line.
+ *  One resolver for Start, sidebar and quickbar (ADR 0010 amendment 6, ADR 0011). */
 function slotTarget(s) {
   if (s.kind === 'view') {
     const v = M.views.find(x => x.id === s.id); if (!v || !ENT(v.entity)) return null;
@@ -2870,6 +2940,20 @@ function slotTarget(s) {
   if (s.kind === 'record') {
     const [ek, id] = String(s.id).split(':'); const e = ENT(ek); if (!e || !+id) return null;
     return { key: ek, title: s.label || `${e.singular} #${id}`, sub: e.label, href: addrOf(ek, +id), go: () => openDetail(ek, +id, false, s.label || `${e.singular} #${id}`) };
+  }
+  if (s.kind === 'module') {
+    if (s.id === HOME_ID) return { key: HOME_ID, title: s.label || window.t('start'), sub: M.app?.name || '', href: '#start', go: () => goHome() };   // app name / Start nav (qHome)
+    const e = ENT(s.id); if (e) return { key: s.id, title: e.label, sub: window.t('qs.database'), href: `#e=${s.id}`, go: () => { S.review = false; selectEntity(s.id); } };
+    const pg = zw.pages[s.id]; return pg ? { icon: modGlyph(s.id) || '▤', key: s.id, title: pg.title, sub: M.app?.name || '', href: `#${s.id}`, go: () => pg.show() } : null;
+  }
+  if (s.kind === 'link') {   // a plain address: a module page's sub-address, a document, a wiki page, History
+    const addr = String(s.id), pg = pageOf(addr), page = zw.pages[pg] ? pg : null, doc = /(^#|&)doc=/.test(addr);
+    const key = page || (/(^#|&)wiki=/.test(addr) ? 'wiki' : pg === 'history' ? 'history' : null);
+    return { icon: s.icon || (doc ? '📄' : modGlyph(key) || '↗'), key: s.icon ? null : key, title: s.label || addr,
+      sub: page ? zw.pages[page].title : key === 'wiki' ? 'Wiki' : key === 'history' ? window.t('history') : doc ? window.t('doc.default_name') : '', href: addr,
+      // a module page: push the address, then show() — the page reads its state from the hash (a plain hash write is
+      // skipped by the kernel listener when the click handler already cleared S.start and the page id did not change)
+      go: page ? () => { if (location.hash !== addr) history.pushState(null, '', addr); zw.pages[page].show(); } : () => openIn(addr, 'here') };
   }
   return null;
 }

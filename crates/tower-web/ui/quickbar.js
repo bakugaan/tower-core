@@ -146,11 +146,7 @@
   function resolve(s) {
     if (s.kind === 'view') { const r = slotTarget(s); return r && { icon: r.icon, title: r.title, go: r.go }; }
     if (s.kind === 'record') { const r = slotTarget(s); return r && { key: r.key, title: r.title, go: r.go }; }
-    if (s.kind === 'module') {
-      if (s.id === HOME_ID) return { key: HOME_ID, title: s.label || t('start'), go: () => goHome() };   // app name / Start nav (app.js qHome)
-      const e = ENT(s.id); if (e) return { key: s.id, title: e.label, go: () => { S.review = false; selectEntity(s.id); } };
-      const pg = zw.pages[s.id]; return pg ? { icon: modGlyph(s.id) || '▤', key: s.id, title: pg.title, go: () => pg.show() } : null;
-    }
+    if (s.kind === 'module' || s.kind === 'link') { const r = slotTarget(s); return r && { icon: r.icon, key: r.key, title: r.title, go: r.go }; }   // one resolver with Start and the sidebar (app.js)
     if (s.kind === 'action') {
       const [m, a] = String(s.id).split('.');
       const act = (M.actions || []).find(x => x.module === m && x.id === a && !x.hidden);
@@ -163,12 +159,6 @@
       const e = ENT(s.id); if (!e) return null;
       const pay = JSON.parse(qCreate(s.id));
       return { icon: e.icon || '+', key: s.id, title: pay.t, pay, go: () => newRow(s.id) };
-    }
-    if (s.kind === 'link') {
-      const pg = linkPage(s.id); if (!pg) return null;
-      return { icon: s.icon || modGlyph(pg) || '↗', key: s.icon ? null : pg, title: s.label || s.id, // push the address, then show() — the page reads its state from the hash (a plain hash write is skipped by the
-      // kernel listener when the click handler already cleared S.start and the page id did not change)
-      go: () => { if (location.hash !== s.id) history.pushState(null, '', s.id); zw.pages[pg].show(); } };
     }
     return null;
   }

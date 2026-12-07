@@ -465,6 +465,7 @@ body.has-wt #detail:not([data-mode="center"]) { top: var(--wt-h, 0px); }
 .sinline .sbody .pad { padding: 10px 12px; }
 .sinline .lf { padding: 6px 12px; }
 #side .nav.pin .pnm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+#side .nav.pin.dropat { box-shadow: inset 0 2px 0 var(--accent-ink); }   /* drag-to-reorder target (ADR 0010 amendment 6) */
 .btn.danger-fill { background: var(--bad); border-color: var(--bad); color: #fff; }
 #toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); z-index: 70; display: flex; flex-direction: column; gap: 6px; align-items: center; }
 #toast .t { cursor: pointer; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius); padding: 8px 14px; box-shadow: 0 6px 24px rgba(0,0,0,.4); display: flex; gap: 12px; align-items: center; }
@@ -792,6 +793,7 @@ body[data-layout="header"] #side .nav .ico-img { height: 100%; width: auto; disp
    card (data-q module route, ADR 0020 §3a/§3d). The sidebar layout keeps both, unchanged. */
 body[data-layout="header"] #side .nav .lbl, body[data-layout="header"] #side .nav .n { display: none; }
 body[data-layout="header"] #side .sep { flex: none; width: 1px; height: 18px; margin: 0 6px; }
+body[data-layout="header"] #side .nav.pin.dropat { box-shadow: inset 2px 0 0 var(--accent-ink); }   /* horizontal bar: the marker is a vertical line */
 body[data-layout="header"] #side .grow { flex: 1 1 0; min-width: 8px; }
 /* 📖 + ☰: pinned at the right edge at every width — when pins + nav overflow the bar scrolls sideways under it */
 body[data-layout="header"] #side .htools { flex: none; display: flex; align-items: center; gap: 4px; margin-left: 4px; position: sticky; right: 0; z-index: 1; background: var(--bg); box-shadow: -8px 0 8px var(--bg); }
