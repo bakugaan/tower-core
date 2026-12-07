@@ -164,7 +164,7 @@ body.xray #side .brand, body.xray #side .brand .ver { color: var(--xray-logo); }
 /* greyed row (the view's Grey out condition, e.g. paused): diagonal grey stripes in every overview, stripes off on hover.
    All three layouts paint it as a ::after overlay (z 2: over the sticky frozen columns, under the z-3 sticky header),
    so the hatch runs continuously across cells and over card covers; hover clears it. */
-.tbl .r.greyed::after, .card.greyed::after, .list .li.greyed::after { content: ''; position: absolute; inset: 0; pointer-events: none; z-index: 2; background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--muted) 50%, transparent) 0 3px, transparent 3px 9px); }
+.tbl .r.greyed::after, .card.greyed::after, .list .li.greyed::after { content: ''; position: absolute; inset: 0; pointer-events: none; z-index: 2; background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--muted) 35%, transparent) 0 3px, transparent 3px 9px); }
 .list .li.greyed { position: relative; }
 .tbl .r.greyed:hover::after, .card.greyed:hover::after, .list .li.greyed:hover::after { display: none; }
 .o-default.tint { --tint: var(--o-default); } .o-gray.tint { --tint: var(--o-gray); } .o-brown.tint { --tint: var(--o-brown); } .o-orange.tint { --tint: var(--o-orange); } .o-yellow.tint { --tint: var(--o-yellow); }
