@@ -61,10 +61,10 @@ pub struct ViewConfig {
     /// show select/status options without rows as empty groups (default: hidden, as before)
     #[serde(default, skip_serializing_if = "is_false")]
     pub show_empty_groups: bool,
-    /// true: the record hover tooltip also shows the entity's `progress` field next to the title
-    /// (bookmarks — the field is not in tip_fields there, so the UI asks for it via `?extra=`)
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub tip_progress: bool,
+    /// the record hover tooltip's field in this view (`/tip?body=<key>`): a text field becomes the tooltip's
+    /// body, any other kind its first row; `""` = Off (no body). Absent: the entity's `tip_fields` rule.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tip_field: Option<String>,
     /// board: tint each column with its option colour
     #[serde(default, skip_serializing_if = "is_false")]
     pub color_groups: bool,
@@ -724,18 +724,20 @@ pub fn get_row(c: &Connection, entity: &Entity, id: i64) -> Result<Option<serde_
     Ok(Some(m))
 }
 
-/// The hover-tooltip read of one live row: its title plus only the entity's `tip_fields`, in their
-/// order, as `{t, fields:[{key,label,kind,value}]}`. `extra` names one more field of the entity to
-/// append after the tip fields (the view's "Progress in tooltip" setting sends `progress` for entities
-/// that carry the field but do not list it); an unknown key is ignored. None = no such live row.
+/// The hover-tooltip read of one live row: its title plus the entity's `tip_fields`, in their order, as
+/// `{t, fields:[{key,label,kind,value}], last}`. `body` is the view's tooltip field: absent = the entity's
+/// `tip_fields` alone (the UI shows their first text field as the body); `Some("")` = no body (the text
+/// fields of `tip_fields` are left out); `Some(key)` = that field first, then the non-text `tip_fields` (a
+/// text field becomes the body, any other kind the first row). `track` names the field whose newest change
+/// closes the tooltip as `last: {field, label, value, actor, ts}` (absent = the entity's first status field;
+/// no such field or no change on record = null). Unknown keys count as absent. None = no such live row.
 /// Lighter than [`get_row`]: no note, images, documents or history.
-pub fn get_tip(c: &Connection, entity: &Entity, id: i64, extra: Option<&str>) -> Result<Option<Value>> {
-    let mut fields: Vec<&Field> = entity.tip_fields.iter().filter_map(|k| entity.field(k)).collect();
-    if let Some(f) = extra.and_then(|k| entity.field(k)) {
-        if !fields.iter().any(|x| x.key == f.key) {
-            fields.push(f);
-        }
-    }
+pub fn get_tip(c: &Connection, entity: &Entity, id: i64, body: Option<&str>, track: Option<&str>) -> Result<Option<Value>> {
+    let tip = entity.tip_fields.iter().filter_map(|k| entity.field(k));
+    let fields: Vec<&Field> = match body.filter(|k| k.is_empty() || entity.field(k).is_some()) {
+        None => tip.collect(),
+        Some(k) => entity.field(k).into_iter().chain(tip.filter(|f| f.kind != Kind::Text && f.key != k)).collect(),
+    };
     let mut sel = vec![format!("{} AS _title", entity.title_expr("t"))];
     sel.extend(fields.iter().map(|f| f.expr.clone()));
     let sql = format!("SELECT {} FROM {} t WHERE t.id = ? AND t.deleted_at IS NULL", sel.join(", "), entity.table);
@@ -746,7 +748,23 @@ pub fn get_tip(c: &Connection, entity: &Entity, id: i64, extra: Option<&str>) ->
     for (i, f) in fields.iter().enumerate() {
         out.push(json!({"key": f.key, "label": f.label, "kind": f.kind, "value": sql_to_json(Some(f), r.get::<_, SqlValue>(1 + i)?)}));
     }
-    Ok(Some(json!({"t": r.get::<_, Option<String>>(0)?, "fields": out})))
+    let title: Option<String> = r.get(0)?;
+    let tracked = track.and_then(|k| entity.field(k)).or_else(|| entity.fields.iter().find(|f| f.kind == Kind::Status));
+    let last = match tracked {
+        Some(f) => last_change(c, entity, id, f)?,
+        None => Value::Null,
+    };
+    Ok(Some(json!({"t": title, "fields": out, "last": last})))
+}
+
+/// The newest audit-log change of one field of one row as `{field, label, value, actor, ts}`, else null.
+fn last_change(c: &Connection, entity: &Entity, id: i64, f: &Field) -> Result<Value> {
+    let mut st = c.prepare_cached("SELECT new, actor, ts FROM audit_log WHERE entity = ? AND row_id = ? AND field = ? ORDER BY id DESC LIMIT 1")?;
+    let mut it = st.query(rusqlite::params![entity.key, id, f.key])?;
+    let Some(r) = it.next()? else { return Ok(Value::Null) };
+    let new: Option<String> = r.get(0)?;
+    let value = new.and_then(|s| serde_json::from_str::<Value>(&s).ok()).unwrap_or(Value::Null);
+    Ok(json!({"field": f.key, "label": f.label, "value": value, "actor": r.get::<_, String>(1)?, "ts": r.get::<_, String>(2)?}))
 }
 
 /// Relation picker: rows of one entity whose title matches.
@@ -838,23 +856,77 @@ mod tests {
         c.execute("INSERT INTO things (created_at, updated_at, name, price, tags) VALUES ('', '', 'Lamp', 12.5, '[\"a\"]')", []).unwrap();
         let mut e = registry().get("things").unwrap().clone();
         e.tip_fields = &["tags", "price"];
-        let tip = get_tip(&c, &e, 1, None).unwrap().unwrap();
+        let tip = get_tip(&c, &e, 1, None, None).unwrap().unwrap();
         assert_eq!(tip["t"], json!("Lamp"));
-        let keys = |v: &Value| v["fields"].as_array().unwrap().iter().map(|f| f["key"].as_str().unwrap().to_string()).collect::<Vec<_>>();
         assert_eq!(keys(&tip), vec!["tags", "price"]); // declared order, nothing else
         assert_eq!(tip["fields"][0]["value"], json!(["a"]));
         assert_eq!(tip["fields"][1]["kind"], json!("money"));
         assert_eq!(tip["fields"][1]["label"], json!("Price"));
-        // `extra` appends one more field of the entity (the view's progress-in-tooltip setting); an
-        // unknown key is ignored; an entity without tip fields answers with the extra field alone
-        assert_eq!(keys(&get_tip(&c, &e, 1, Some("name")).unwrap().unwrap()), vec!["tags", "price", "name"]);
-        assert_eq!(keys(&get_tip(&c, &e, 1, Some("nope")).unwrap().unwrap()), vec!["tags", "price"]);
+        assert_eq!(tip["last"], Value::Null); // no status field, nothing tracked
+        // `body` puts the view's field first; an unknown key counts as absent; an entity without tip fields
+        // answers with the body field alone
+        assert_eq!(keys(&get_tip(&c, &e, 1, Some("name"), None).unwrap().unwrap()), vec!["name", "tags", "price"]);
+        assert_eq!(keys(&get_tip(&c, &e, 1, Some("price"), None).unwrap().unwrap()), vec!["price", "tags"]);
+        assert_eq!(keys(&get_tip(&c, &e, 1, Some("nope"), None).unwrap().unwrap()), vec!["tags", "price"]);
         let mut bare = registry().get("things").unwrap().clone();
         bare.tip_fields = &[];
-        assert_eq!(keys(&get_tip(&c, &bare, 1, Some("price")).unwrap().unwrap()), vec!["price"]);
+        assert_eq!(keys(&get_tip(&c, &bare, 1, Some("price"), None).unwrap().unwrap()), vec!["price"]);
         c.execute("UPDATE things SET deleted_at = 'x' WHERE id = 1", []).unwrap();
-        assert!(get_tip(&c, &e, 1, None).unwrap().is_none()); // trashed rows answer nothing
-        assert!(get_tip(&c, &e, 99, None).unwrap().is_none());
+        assert!(get_tip(&c, &e, 1, None, None).unwrap().is_none()); // trashed rows answer nothing
+        assert!(get_tip(&c, &e, 99, None, None).unwrap().is_none());
+    }
+
+    fn keys(v: &Value) -> Vec<String> {
+        v["fields"].as_array().unwrap().iter().map(|f| f["key"].as_str().unwrap().to_string()).collect()
+    }
+
+    /// `things` plus a text field `summary` and a status field `stage` (columns added to the test table).
+    fn staged(c: &Connection) -> Entity {
+        c.execute_batch("ALTER TABLE things ADD COLUMN summary TEXT; ALTER TABLE things ADD COLUMN stage TEXT;").unwrap();
+        c.execute("INSERT INTO things (created_at, updated_at, name, price, summary, stage) VALUES ('', '', 'Lamp', 3, 'half done', 'open')", []).unwrap();
+        let mut e = registry().get("things").unwrap().clone();
+        e.fields.push(crate::schema::col("summary", "Summary", Kind::Text));
+        e.fields.push(crate::schema::col("stage", "Stage", Kind::Status));
+        e.tip_fields = &["summary", "price", "stage"];
+        e
+    }
+
+    #[test]
+    fn tip_body_override_and_off() {
+        crate::test_support::init();
+        let c = Connection::open_in_memory().unwrap();
+        crate::migrate(&c).unwrap();
+        let e = staged(&c);
+        // absent: today's rule, every tip field (the UI makes the first text field the body)
+        assert_eq!(keys(&get_tip(&c, &e, 1, None, None).unwrap().unwrap()), vec!["summary", "price", "stage"]);
+        // a non-text body comes first and the text tip fields step aside (no second body)
+        assert_eq!(keys(&get_tip(&c, &e, 1, Some("stage"), None).unwrap().unwrap()), vec!["stage", "price"]);
+        assert_eq!(keys(&get_tip(&c, &e, 1, Some("summary"), None).unwrap().unwrap()), vec!["summary", "price", "stage"]);
+        // `body=` empty: no body at all, only the non-text tip fields
+        assert_eq!(keys(&get_tip(&c, &e, 1, Some(""), None).unwrap().unwrap()), vec!["price", "stage"]);
+    }
+
+    #[test]
+    fn tip_last_names_the_newest_change_of_the_tracked_field() {
+        crate::test_support::init();
+        let c = Connection::open_in_memory().unwrap();
+        crate::migrate(&c).unwrap();
+        let e = staged(&c);
+        assert_eq!(get_tip(&c, &e, 1, None, None).unwrap().unwrap()["last"], Value::Null); // no history yet
+        for (actor, old, new) in [("philip", "open", "in-progress"), ("mcp:agent", "in-progress", "done")] {
+            let b = crate::write::new_batch(&c, actor, "move").unwrap();
+            crate::write::audit_pub(&c, b, actor, "things", 1, "update", Some("stage"), &json!(old), &json!(new)).unwrap();
+        }
+        let b = crate::write::new_batch(&c, "philip", "price").unwrap();
+        crate::write::audit_pub(&c, b, "philip", "things", 1, "update", Some("price"), &json!(3), &json!(4)).unwrap();
+        // absent track = the first status field; the price write after it does not count
+        let last = &get_tip(&c, &e, 1, None, None).unwrap().unwrap()["last"];
+        assert_eq!((last["field"].clone(), last["label"].clone(), last["value"].clone(), last["actor"].clone()), (json!("stage"), json!("Stage"), json!("done"), json!("mcp:agent")));
+        assert!(last["ts"].as_str().is_some_and(|s| !s.is_empty()));
+        // an explicit track follows that field; an unknown one falls back to the status field
+        assert_eq!(get_tip(&c, &e, 1, None, Some("price")).unwrap().unwrap()["last"]["value"], json!(4));
+        assert_eq!(get_tip(&c, &e, 1, None, Some("nope")).unwrap().unwrap()["last"]["value"], json!("done"));
+        assert_eq!(get_tip(&c, &e, 1, None, Some("tags")).unwrap().unwrap()["last"], Value::Null);
     }
 
     #[test]

@@ -1,7 +1,8 @@
 /* Kernel tooltip (ADR 0020): ONE styled element replacing the native HTML title tooltip everywhere, in both
    apps. One delegated title hijack turns every existing title= call site into a styled tooltip at once — none is
    rewritten (app code re-sets .title at runtime, so the hijack repeats on every hover). Spec shape:
-   {kind:'action'|'object', head, key?, kbd?, src?, body?, sections?: [{icon?, head, rows: [[label, value], …]}]}
+   {kind:'action'|'object', head, key?, kbd?, src?, body?, sections?: [{icon?, head, rows: [[label, value], …]}],
+    last?: {head, actor, cls, date}}
    (key = the door — entity key / module page id — whose icon the head wears, through app.js icoEl. bg: a
    background anchor — it yields to any record element under the cursor, so it names the space where there is
    no entity. at_cursor: show by the pointer position instead of above the anchor box.)
@@ -12,7 +13,9 @@
    kernel providers keyed on the element's data-q token → the hijacked legacy title string. Record provider
    (§3, live since kernel 0.8.0): a {k:'record', e, id} token whose entity declares `tip_fields` (schema in
    /api/meta, read via zw.entity) asks GET /api/rows/<e>/<id>/tip → head = record title, body = the first text
-   field, one section of rows = the rest; an entity with empty tip_fields gets no record tooltip (the old
+   field, one section of rows = the rest, closing line = who last changed the lane field (`last`); inside the
+   current view the view's tooltip field (`?body=`) and board lane (`?track=`) shape it; an entity with empty
+   tip_fields gets no record tooltip unless the view names a field (the old
    fallback is unchanged). Its answer is cached for the page's life with NO expiry; zw.tip.forget(e, id) —
    called by app.js on every SSE row event — drops it when that record changes. Kernel vocabulary only: entity / wiki / token. Plain ES, no deps, CSP-safe
    (no inline handlers). Loaded after /keys.js (uses zw.keys.display) and before /app.js. */
@@ -111,25 +114,30 @@
     const o = [z.pages && z.pages[tok.id], z.modules && z.modules[tok.id]].find(o => o && typeof o.tip === 'function');
     return o ? { o, tok } : { o: null, tok };
   }
-  // The view's "Progress in tooltip" setting (views.js): while the current view has it on, an entity that
-  // carries a `progress` field but does not list it among its tip_fields (e.g. bookmarks) gets a record
-  // tooltip too, the field appended after the title — the plans insight, opt-in per view. S is app.js
-  // state, a global at hover time (guarded: this file loads before app.js; a TDZ read is caught).
-  function progTip(tok) {
+  // The current view's tooltip setting (views.js, cfg.tip_field): a record of the view's own entity asks with
+  // body = that field ('' = Off; absent in the view = no parameter, the entity's tip_fields rule) and track =
+  // the board's lane field (the closing "who moved it" line). S is app.js state, a global at hover time
+  // (guarded: this file loads before app.js; a TDZ read is caught). null = not the view's entity.
+  function viewTip(tok) {
     try {
-      if (typeof S === 'undefined' || !S.cfg || !S.cfg.tip_progress || !tok || tok.k !== 'record' || tok.e !== S.entity) return false;
-      const z = window.zw || {};
-      const e = typeof z.entity === 'function' ? z.entity(tok.e) : null;
-      return !!e && (e.fields || []).some(f => f.key === 'progress') && !(e.tip_fields || []).includes('progress');
-    } catch { return false; }
+      if (typeof S === 'undefined' || !S.cfg || !tok || tok.k !== 'record' || tok.e !== S.entity) return null;
+      return { body: S.cfg.tip_field, track: S.cfg.board_by || null };
+    } catch { return null; }
   }
-  // the schema entity of a record token when it declares tip fields or the progress setting applies, else null
+  const tipQuery = v => {
+    const p = [];
+    if (v && v.body != null) p.push('body=' + encodeURIComponent(v.body));
+    if (v && v.track) p.push('track=' + encodeURIComponent(v.track));
+    return p.length ? '?' + p.join('&') : '';
+  };
+  // the schema entity of a record token when it declares tip fields or the view names a tooltip field, else null
   function tipEntity(tok) {
     if (!tok || tok.k !== 'record' || tok.e == null || tok.id == null) return null;
     const z = window.zw || {};
     const e = typeof z.entity === 'function' ? z.entity(tok.e) : null;
     if (!e) return null;
-    return (Array.isArray(e.tip_fields) && e.tip_fields.length) || progTip(tok) ? e : null;
+    const v = viewTip(tok);
+    return (Array.isArray(e.tip_fields) && e.tip_fields.length) || (v && v.body) ? e : null;
   }
   // walk up from the hovered node to the nearest data-q element carrying a record token with tip fields; the
   // open record page's own header/body (.dh/.db) are not anchors (the record is on screen already)
@@ -149,12 +157,23 @@
     return Array.isArray(v) ? v.map(x => (x && typeof x === 'object' ? x.t ?? '' : x)).join(', ') : String(v);
   };
   const blank = v => v == null || v === '' || v === false || (Array.isArray(v) && !v.length);
+  // the closing line from the answer's `last` (newest change of the tracked field): label → value · actor · dd.mm.,
+  // the actor tinted like the record history (app.js actorCls: me / the other human / a machine)
+  function lastLine(last, e) {
+    if (!last || !last.actor) return null;
+    const f = (e.fields || []).find(x => x.key === last.field) || { kind: 'text', label: last.label };
+    const ts = String(last.ts || ''), date = ts.length >= 10 ? `${ts.slice(8, 10)}.${ts.slice(5, 7)}.` : '';
+    let cls = 'by-machine';
+    try { if (typeof actorCls === 'function') cls = actorCls(last.actor); } catch { /* app.js not loaded */ }
+    return { head: `${last.label} → ${blank(last.value) ? '—' : plain(f, last.value)}`, actor: String(last.actor), cls, date };
+  }
   // Kernel providers, keyed on the element's data-q token (ADR 0020 §3): the record provider (entity + id →
-  // title, body and rows from the entity's tip_fields) and the wiki provider (not built yet: null).
+  // title, body and rows from the entity's tip_fields / the view's tooltip field, closing last-change line) and
+  // the wiki provider.
   function entityTip(tok) {
     const e = tipEntity(tok);
     if (!e) return null;
-    return fetch(`/api/rows/${encodeURIComponent(tok.e)}/${encodeURIComponent(tok.id)}/tip${progTip(tok) ? '?extra=progress' : ''}`, { credentials: 'same-origin' })
+    return fetch(`/api/rows/${encodeURIComponent(tok.e)}/${encodeURIComponent(tok.id)}/tip${tipQuery(viewTip(tok))}`, { credentials: 'same-origin' })
       .then(r => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
       .then(d => {
         const fs = (d.fields || []).filter(x => !blank(x.value));
@@ -164,6 +183,8 @@
         const spec = { kind: 'object', head: d.t || tok.t || '' };
         if (bi >= 0) spec.body = String(fs[bi].value);
         if (rows.length) spec.sections = [{ rows }];
+        const last = lastLine(d.last, e);
+        if (last) spec.last = last;
         return spec;
       });
   }
@@ -209,8 +230,10 @@
     if (el.__tip) return el.__tip;
     const a = attrSpec(el); if (a) return a;
     const key0 = get(el, 'data-q');
-    // the progress-in-tooltip setting changes what a record answers: cache that answer under its own key
-    const key = key0 != null && progTip(tokenOf(el)) ? key0 + '|p' : key0;
+    // the view's tooltip field / lane field change what a record answers: cache that answer under its own key
+    // (token + NUL + the tip query; a data-q token never holds a NUL)
+    const q = key0 != null ? tipQuery(viewTip(tokenOf(el))) : '';
+    const key = q ? key0 + '\0' + q : key0;
     if (key != null && cache.has(key)) {
       const c = cache.get(key);
       if (c.exp > Date.now()) return c.v;
@@ -273,6 +296,11 @@
         sec.append(sh);
         for (const r of s.rows || []) sec.append(row(r[0], r[1]));
         tip.append(sec);
+      }
+      if (spec.last) {          // closing line: label → value · actor · date (record provider)
+        const l = mk('div', 'zwtip-last', `${spec.last.head} · `);
+        l.append(mk('span', spec.last.cls || 'by-machine', spec.last.actor), document.createTextNode(spec.last.date ? ` · ${spec.last.date}` : ''));
+        tip.append(l);
       }
     } else {                   // tt2: dark header (heading + kbd chip), divider, body
       const hd = mk('div', 'zwtip-h');
@@ -379,12 +407,12 @@
     show(el);
   });
   // Record-change invalidation (no TTL): drop every cached answer whose token names this record — the same record
-  // appears under several tokens (card with cover, chip without), so match on the parsed {e, id}; the
-  // progress-in-tooltip variant ("|p" suffix) carries the same token and goes with it.
+  // appears under several tokens (card with cover, chip without), so match on the parsed {e, id}; the view-setting
+  // variants (NUL + tip query suffix) carry the same token and go with it.
   function forget(e, id) {
     epoch++;
     for (const k of [...cache.keys()]) {
-      let t; try { t = JSON.parse(k.endsWith('|p') ? k.slice(0, -2) : k); } catch { continue; }
+      let t; try { t = JSON.parse(k.split('\0')[0]); } catch { continue; }
       if (t && t.k === 'record' && String(t.e) === String(e) && String(t.id) === String(id)) cache.delete(k);
     }
   }
