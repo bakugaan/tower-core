@@ -63,7 +63,6 @@ function recOf(s) { const m = /^([a-z_]+):(\d+)$/.exec(s || ''); return m ? { ek
 /** The app frame's areas, innermost first: [selector, name, wiki keys that explain it (best first)]. Names and
  *  term keys are the glossary's (glossary.md › UI); `page` = the area shows the current page (module page or view). */
 const TRACE_AREAS = [
-  ['#wiki', 'Wiki window', ['ui:wiki']],
   ['#qs', 'Quick search', ['ui:search']],
   ['#qbar', 'Quick bar', ['ui:quickbar', 'term:quickbar']],
   ['#qghost', 'Pipette', ['ui:pipette']],
@@ -107,6 +106,7 @@ function tracePage() {
   if (S.hist) return { name: 'History', hash, keys: ['ui:undo'] };
   if (S.doc) return { name: 'Document', hash, keys: [] };
   if (S.review && zw.pages[S.page]) {
+    if (S.page === 'wiki') return { name: 'Wiki', hash, page: 'wiki', keys: ['ui:wiki'] };   // the wiki page (ADR 0045 §6)
     const pg = zw.pages[S.page];
     return { name: pg.title || S.page, hash, page: S.page, keys: [`module:${pg.module || S.page}`] };
   }

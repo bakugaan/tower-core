@@ -20,7 +20,7 @@ const I18N = {
     // conflict toast
     'conflict.reload': 'Konflikt: {msg}. Zeile wurde neu geladen.',
     // crumbs / nav
-    'nav.path': 'Pfad', 'crumb.back_to': 'Zurück zu {title}',
+    'nav.path': 'Pfad', 'nav.back': 'Zurück', 'crumb.back_to': 'Zurück zu {title}',
     // view types + ⚙ view settings panel (views.js)
     'view.table': 'Tabelle', 'view.gallery': 'Galerie', 'view.list': 'Liste', 'view.board': 'Board',
     'view.settings': 'Ansichtseinstellungen',
@@ -134,7 +134,7 @@ const I18N = {
     // footer stats
     'foot.filled': 'Gefüllte', 'foot.label': 'Fußzeile · {field}',
     // detail / doc viewer
-    'detail.close': 'Schließen', 'detail.back': '← Zurück', 'detail.deleted': 'Gelöscht',
+    'detail.close': 'Schließen', 'detail.deleted': 'Gelöscht',
     'delete': 'Löschen',
     'img.add_hint': '📷 Bilder hinzufügen — ziehen, einfügen ({kb}+V) oder tippen für Kamera/Fotos',
     'detail.change_link': 'Verknüpfung ändern',
@@ -403,7 +403,7 @@ const I18N = {
     'actions': 'Actions', 'actions.menu': '⚡ Actions ▾',
     'ok': 'OK', 'cancel': 'Cancel',
     'conflict.reload': 'Conflict: {msg}. The row was reloaded.',
-    'nav.path': 'Path', 'crumb.back_to': 'Back to {title}',
+    'nav.path': 'Path', 'nav.back': 'Back', 'crumb.back_to': 'Back to {title}',
     'view.table': 'Table', 'view.gallery': 'Gallery', 'view.list': 'List', 'view.board': 'Board',
     'view.settings': 'View settings',
     'view.new': 'New view', 'view.rename': 'Rename', 'view.delete': 'Delete',
@@ -495,7 +495,7 @@ const I18N = {
     'date.next_7': 'next 7 days', 'date.next_30': 'next 30 days',
     'filter.checked': 'checked', 'filter.not_checked': 'not checked',
     'foot.filled': 'Filled', 'foot.label': 'Footer · {field}',
-    'detail.close': 'Close', 'detail.back': '← Back', 'detail.deleted': 'Deleted',
+    'detail.close': 'Close', 'detail.deleted': 'Deleted',
     'delete': 'Delete',
     'img.add_hint': '📷 Add images — drag, paste ({kb}+V) or tap for camera/photos',
     'detail.change_link': 'Change link',

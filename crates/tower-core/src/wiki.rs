@@ -34,7 +34,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-/// A tab of the wiki window. `ready = false` tabs are reserved for Part 3 (prose, guides) and stay empty.
+/// A tab of the wiki page. `ready = false` tabs are reserved for Part 3 (prose, guides) and stay empty.
 #[derive(Serialize, Clone, Copy, Debug)]
 pub struct Category {
     pub id: &'static str,
@@ -1127,9 +1127,9 @@ pub const CONCEPTS: &[Concept] = &[
         refs: &["ui:wiki", "platform:modules"],
     },
     Concept {
-        key: "ui:wiki", name: "Wiki", icon: "📖", group: "View", kinds: &["UI", "Reference"], adrs: &["0014"],
-        stats: &[("Open","📖 at the top · Ctrl/⌘ + middle click on something · Ctrl/⌘+K · right click „Im Wiki erklären“"), ("Address","#wiki=<key>")],
-        how: &[("Explain something","Hold Ctrl (Mac: ⌘) and click a cell, property or action with the middle mouse button"), ("Browse","◀ ▶ · Alt+←/→ (Mac ⌘[ ⌘]) · mouse back/forward"), ("Depth","on = tables, source files, schemas, architecture chain; off = usage only"), ("Pin","Side panel on the right, follows the open record")],
+        key: "ui:wiki", name: "Wiki", icon: "📖", group: "View", kinds: &["UI", "Reference"], adrs: &["0014", "0045"],
+        stats: &[("Open","📖 at the top · Ctrl/⌘ + middle click on something · Ctrl/⌘+K · right click „Im Wiki erklären“ — each opens its own window"), ("Address","#wiki=<key>")],
+        how: &[("Explain something","Hold Ctrl (Mac: ⌘) and click a cell, property or action with the middle mouse button"), ("Browse","← in the page header · Alt+←/→ (Mac ⌘[ ⌘]) · mouse back/forward"), ("Depth","on = tables, source files, schemas, architecture chain; off = usage only")],
         chain: &[("resolve.js wikiRef(el)","Element → entry: data-wiki › data-act › data-q › relation chip › data-f/.pk[data-fk] › data-href"), ("resolve.js wikiTrace(el)","Nothing on the ladder → the page around it (module page, entity view), else its frame area (main header, sub header, …); the element itself rides along as the card on top (selector path, Copy for prompt)"), ("GET /api/wiki/{key}?record=","api.rs wiki_page → tower_core::wiki::Wiki::page"), ("tower_core::wiki","Facts from registry() + module walk (actions, jobs, MCP tools, Module::wiki_source); every page gets its place: layer › repo › crate › module + glossary names"), ("tower_core::wiki_docs","Prose at runtime from {ENV}_DOC (changeable without a deploy)")],
         src: &[("crates/tower-core/src/wiki.rs","Page building · place · WikiSource"), ("crates/tower-core/src/wiki_docs.rs","Prose + guides"), ("crates/tower-web/ui/wiki.js","Window + click verb + element card"), ("crates/tower-core/ui/resolve.js","wikiRef · wikiTrace · qRef")],
         refs: &["platform:docs", "ui:alt-view", "ui:search"],

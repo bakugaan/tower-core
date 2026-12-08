@@ -52,9 +52,9 @@ let S = {
 };
 const ENT = k => M.entities.find(e => e.key === k);
 /* Window kind (ADR 0029): S.win = null in the base window (the app chrome is always there); in a utility window
-   (opened via openIn(…,'window')) S.win = { kind: 'page' | 'record' | 'wiki' | 'form', shown, key }. 'record' / 'wiki'
-   are detail windows (the detail / wiki IS the window); 'page' shows #top/#bar/#view of one page or entity, no nav;
-   'form' (ADR 0033) shows only one module form (zw.form) and never navigates. */
+   (opened via openIn(…,'window')) S.win = { kind: 'page' | 'record' | 'form', shown, key }. 'record' is the detail
+   window (the detail IS the window); 'page' shows #top/#bar/#view of one page or entity (the wiki too, ADR 0045), no
+   nav; 'form' (ADR 0033) shows only one module form (zw.form) and never navigates. */
 const detailWin = () => !!S.win && S.win.kind !== 'page';
 
 /* ── modules (ADR 0006) ─────────────────────────────────────────────────
@@ -84,6 +84,51 @@ Object.assign(zw, {
   /** Plain-text form of a field value as the record page reads it (date, number, relation titles, …). */
   plainValue(f, v) { return copyText(f, v); },
 });
+/* ── back (ADR 0045): ONE core for every user back/forward — keys, mouse buttons 4/5, the page header's ← ───────
+   One history per window; no component keeps a back stack of its own. The in-app depth rides in history.state.zb
+   (WebKitGTK / WKWebView expose no navigation.canGoBack): boot → 0 when absent, every pushState → previous + 1,
+   every replaceState keeps it, an entry made by location.hash / an anchor (no zb) gets previous + 1 on popstate /
+   hashchange (location.replace: zbKeep → the same depth). Every change repaints the .zb buttons and fires `zw:back`.
+   Internal history bookkeeping (a module dropping a duplicate entry) is no user back and may call history.back(). */
+let zbCur = 0, zbKeep = false;
+const zbPush = history.pushState.bind(history), zbReplace = history.replaceState.bind(history);
+if (history.state?.zb == null) zbReplace({ ...(history.state || {}), zb: 0 }, '');
+zbCur = history.state.zb;
+function zbSet(n) { if (n === zbCur) return; zbCur = n; zbPaint(); dispatchEvent(new Event('zw:back')); }
+history.pushState = (s, title, url) => { zbPush({ ...(s || {}), zb: zbCur + 1 }, title, url); zbSet(zbCur + 1); };
+history.replaceState = (s, title, url) => zbReplace({ ...(s || {}), zb: zbCur }, title, url);
+function zbSync() {
+  const z = history.state?.zb;
+  if (z != null) { zbSet(z); return; }
+  const n = zbKeep ? zbCur : zbCur + 1; zbKeep = false;
+  zbReplace({ ...(history.state || {}), zb: n }, '');
+  zbSet(n);
+}
+addEventListener('popstate', zbSync);   // registered before every other popstate/hashchange listener: they read the new depth
+addEventListener('hashchange', zbSync);
+/** One ← button: disabled and invisible (slot kept, CSS .zb.off) while there is nothing to go back to. */
+function zbPaint1(b) {
+  const off = zbCur <= 0, label = t('nav.back');
+  b.disabled = off; b.classList.toggle('off', off); b.setAttribute('aria-label', label);
+  b.__tip = { kind: 'action', head: label, kbd: MAC ? 'nav.back_mac' : 'nav.back' }; b.dataset.tip = label;   // kbd = binding id → zw.keys renders it
+  return b;
+}
+function zbPaint() { $$('.zb').forEach(zbPaint1); }
+/** `zw.back()` steps back when that stays in the app, `.forward()` steps forward, `.can()` = a back step stays in
+ *  the app, `.button()` = the ← control (the page header #top has one; a record shown as a page puts one first in .dh). */
+zw.back = Object.assign(() => { if (zbCur > 0) history.back(); }, {
+  forward: () => history.forward(),
+  can: () => zbCur > 0,
+  button: () => zbPaint1(h('button', { class: 'btn zb', type: 'button', onclick: () => zw.back() }, '←')),
+});
+/* Mouse buttons 4/5 (e.button 3/4) where the webview does not navigate on them itself: the Mac app (WKWebView). A
+   browser always navigates; the Linux desktop shell (WebKitGTK) stays with the webview until it is probed for a
+   native step (a JS step on top would step twice). */
+document.addEventListener('mouseup', e => {
+  if ((e.button !== 3 && e.button !== 4) || !(TAURI && MAC)) return;
+  e.preventDefault();
+  if (e.button === 3) zw.back(); else zw.back.forward();
+}, true);
 /** App hooks of the module scripts (ADR 0016 shell split): a registered module may add `side()` (sidebar entries
  *  before History), `foot()` (sidebar footer lines), `detailButtons(ek, d, id)` (record header buttons),
  *  `detailTop(ek, d, id)` (boxes under the record title), `metaRefresh(meta)` (another user changed data),
@@ -409,8 +454,9 @@ const copyBtn = text => h('button', { class: 'pcopy', type: 'button', title: t('
    every object-record click opens its own window; browser keeps the panel, Prüfliste/History keep panels (Start opens windows since 0.11.7). */
 const addrOf = (ek, id) => `#e=${ek}&re=${ek}&row=${id}`;
 /* Page addresses (0.10.47): Start, Prüfliste, History are '#start' / '#review' / '#history'; a detail opened on one of
-   them carries the page in front ('#review&re=products&row=5'), so closing it / Back returns to that page, not Start. */
-const pageOf = hash => { const p = (/^#([a-z]+)(&|$)/.exec(hash || '') || [])[1]; return p && (p === 'start' || p === 'history' || zw.pages[p]) ? p : null; };
+   them carries the page in front ('#review&re=products&row=5'), so closing it / Back returns to that page, not Start.
+   The wiki page's address is '#wiki=<key>[&rec=<entity>:<id>]' (ADR 0045 §6). */
+const pageOf = hash => { const p = (/^#([a-z]+)(?:&|$)/.exec(hash || '') || /^#(wiki)=/.exec(hash || '') || [])[1]; return p && (p === 'start' || p === 'history' || zw.pages[p]) ? p : null; };
 const baseHash = () => S.start ? '#start' : S.hist ? '#history' : S.doc ? `#doc=${S.doc.id}${S.doc.of ? '&of=' + S.doc.of : ''}` : S.review ? (zw.pages[S.page]?.addr?.() || `#${S.page}`) : `#e=${S.entity}&v=${S.viewId ?? ''}`;
 /** A page shows itself: push a history entry (Back returns to the previous page); replace only a bare first address. */
 function pageHash(h) {
@@ -432,6 +478,7 @@ function openIn(href, target = 'here', title = '', opt = {}) {
   if (did) href = docAddr(did);
   if (S.win && (target === 'tab' || (target === 'here' && leavesWin(href)))) target = 'window';   // utility window: no tabs; another page/entity → its own window (ADR 0029 §3)
   const addr = href.startsWith('#');
+  if (/^#wiki=/.test(href) && (target === 'tab' || (target === 'here' && !S.win))) target = 'window';   // the wiki lives only in its own window (ADR 0045 §6)
   if (addr && target === 'tab') { wtAdd(href, title, !!opt.activate); return; }
   if (addr && target === 'here') { location.hash = href.slice(1); return; }
   // desktop: the window's default size travels as window.open features (ADR 0033 §5); the shell centres it. A browser
@@ -442,7 +489,7 @@ function openIn(href, target = 'here', title = '', opt = {}) {
   if (addr) { const u = new URL(location.href); u.hash = href.slice(1) + ws + '&wt=new'; window.open(u.href, '_blank', feat); }
   else window.open(abs.href, '_blank', feat);
 }
-const WIN_SIZE = [780, 560];   // record / page / wiki window default (ADR 0033 §5: ×0.65 of the old 1200×860)
+const WIN_SIZE = [860, 560];   // record / page / wiki window default (ADR 0045 §7: 780×560 of ADR 0033 §5, ~10 % wider)
 /** The page/entity a utility window is bound to: '<page id>' / 'e=<entity>' / 'doc=<id>' (a record address stays). */
 function winKey(h) {
   const q = new URLSearchParams((h || '').replace(/^#/, '')), pg = pageOf(h);
@@ -707,7 +754,6 @@ function wtSoon() { clearTimeout(wtT); wtT = setTimeout(wtSync, 30); }
 /** The tab's title + own icon; a tab whose address names a door wears that door's icon instead (wtKey), so only a
  *  document (no door) keeps one of its own. */
 function wtDescribe() {
-  if (/(^#|&)wiki=/.test(location.hash) && typeof WK !== 'undefined' && WK.page) return { title: `Wiki · ${WK.page.name}`, icon: '' };
   if (S.detail) { const e = ENT(S.detail.entity); return { title: S.detail.row?.title || `${e.singular} #${S.detail.id}`, icon: '' }; }
   if (S.start) return { title: t('start'), icon: '' };
   if (S.hist) return { title: t('history'), icon: '' };
@@ -752,14 +798,14 @@ function wtActivate(id) {
   if (cur && sc) cur.top = sc.scrollTop;
   const t = WT.tabs.find(x => x.id === id); if (!t) return;
   WT.active = id; wtSave(); wtRender();
-  if (location.hash !== t.href) location.replace(t.href || '#start');
+  if (location.hash !== t.href) { zbKeep = true; location.replace(t.href || '#start'); }   // a replaced entry keeps its depth (zw.back)
   if (t.top) [250, 600, 1200].forEach(ms => setTimeout(() => { const el = WT.active === id && wtScrollEl(); if (el && el.scrollTop < t.top - 2) el.scrollTop = t.top; }, ms));
 }
 function wtAdd(href, title = '', activate = false) {
   if (WT.tabs.length >= WT_MAX) { toast(window.t('tabs.max', { n: WT_MAX }), 'warn'); return; }
   const q = new URLSearchParams(href.slice(1)), e = ENT(q.get('re') || q.get('e'));
-  const start = href === '#start', doc = q.has('doc'), wiki = q.has('wiki');
-  const t = { id: ++WT.seq, href, title: title || (start ? window.t('start') : doc ? window.t('doc.default_name') : wiki ? 'Wiki' : e?.label || window.t('tab')), icon: doc ? '📄' : '', top: 0 };
+  const start = href === '#start', doc = q.has('doc');
+  const t = { id: ++WT.seq, href, title: title || (start ? window.t('start') : doc ? window.t('doc.default_name') : e?.label || window.t('tab')), icon: doc ? '📄' : '', top: 0 };
   let at = WT.tabs.findIndex(x => x.id === WT.active) + 1;   // after the opener; repeated opens keep their order
   if (WT.insFrom === WT.active) { const j = WT.tabs.findIndex(x => x.id === WT.insAfter); if (j >= 0) at = j + 1; }
   WT.tabs.splice(at, 0, t); WT.insFrom = WT.active; WT.insAfter = t.id;
@@ -812,7 +858,7 @@ document.addEventListener('click', e => {
 
 /* ── boot ────────────────────────────────────────────────────────────── */
 async function boot() {
-  const bootHash = location.hash;   // the page dispatch below may rewrite it (#wiki= opens on top, ADR 0014)
+  const bootHash = location.hash;
   const bootTrail = history.state?.trail;   // reload: the record chain (ADR 0015) — renderTabs may push a fresh entry before the detail opens
   M = await api('/api/meta');
   S.lang = M.lang || document.documentElement.lang || 'de';
@@ -828,18 +874,17 @@ async function boot() {
   if (document.readyState === 'loading') await new Promise(r => document.addEventListener('DOMContentLoaded', r, { once: true }));
   if (!ENT(S.entity)) S.entity = ENT(M.app?.home) ? M.app.home : M.entities[0].key;
   /* Window kind (ADR 0029), decided once here. A fresh window opened by openIn(…,'window') carries `&wt=new`:
-     + row= → record window (0.11.4, only the detail), + wiki= → wiki window (0.8.1, only the wiki), anything else →
-     page window (#top/#bar/#view of that page, no nav/work tabs/quickbar). wtInit strips the flag, so the kind is
+     + row= → record window (0.11.4, only the detail), anything else (the wiki too, ADR 0045) → page window
+     (#top/#bar/#view of that page, no nav/work tabs/quickbar). wtInit strips the flag, so the kind is
      kept in sessionStorage (per window) and a reload stays the same kind. No flag + nothing stored = base window. */
   const fresh = /&wt=new$/.test(bootHash);
-  let kind = fresh ? (/(^#|&)form=/.test(bootHash) ? 'form' : /(^#|&)row=\d+/.test(bootHash) ? 'record' : /(^#|&)wiki=/.test(bootHash) ? 'wiki' : 'page') : null;
-  if (!fresh) { try { kind = sessionStorage.getItem('zw-win'); } catch { kind = null; } if (!['page', 'record', 'wiki', 'form'].includes(kind)) kind = null; }
+  let kind = fresh ? (/(^#|&)form=/.test(bootHash) ? 'form' : /(^#|&)row=\d+/.test(bootHash) ? 'record' : 'page') : null;
+  if (!fresh) { try { kind = sessionStorage.getItem('zw-win'); } catch { kind = null; } if (!['page', 'record', 'form'].includes(kind)) kind = null; }
   try { if (kind) sessionStorage.setItem('zw-win', kind); else sessionStorage.removeItem('zw-win'); } catch { /* private mode */ }
   if (kind) {
-    S.win = { kind, shown: kind === 'wiki' || (!fresh && !!history.state?.zwd), key: '' };
+    S.win = { kind, shown: !fresh && !!history.state?.zwd, key: '' };
     document.body.classList.add('util-window');
     if (kind === 'record') document.body.classList.add('record-window');
-    if (kind === 'wiki') document.body.classList.add('record-window', 'wiki-window');
     if (kind === 'form') document.body.classList.add('form-window');
   }
   wtInit();
@@ -847,7 +892,9 @@ async function boot() {
   if (!S.win) renderSide();
   if (!S.win) zw.q?.paint();   // quickbar strip (ADR 0011 C1)
   navHeight();
-  const v = new URLSearchParams(location.hash.slice(1));
+  let v = new URLSearchParams(location.hash.slice(1));
+  // a wiki address in the base window (typed, a restored work tab) opens the wiki's own window; this one goes home (ADR 0045 §6)
+  if (!S.win && v.has('wiki')) { openIn(location.hash, 'window'); history.replaceState(null, '', location.pathname + location.search); v = new URLSearchParams(''); }
   if (v.get('e') && ENT(v.get('e'))) S.entity = v.get('e');
   const pg = pageOf(location.hash);
   if (S.win?.kind === 'form') formWindow(v);   // ADR 0033: only the form
@@ -858,8 +905,8 @@ async function boot() {
   else if (pg === 'start' || (!v.get('e') && hasStart())) showStart();
   else selectEntity(S.entity, v.get('v') ? +v.get('v') : null);
   if (v.get('row')) openDetailPanel(v.get('re') || S.entity, +v.get('row'), false, { trail: bootTrail });   // boot (incl. a new window's own row) stays panel
-  if (v.has('wiki')) zw.wiki?.fromHash(bootHash);
   sse();
+  $('#back').addEventListener('click', () => zw.back()); zbPaint();   // the page header's ← (index.html #top, ADR 0045 §4)
   appKeys(); xrayKeys();
   $('#menu').addEventListener('click', () => $('#side').classList.toggle('open'));
   // Mobile drawer: a tap outside the open #side closes it. The ☰ is excluded (its own handler
@@ -876,13 +923,14 @@ async function boot() {
   new ResizeObserver(() => requestAnimationFrame(fitTabs)).observe($('#top'));
   addEventListener('hashchange', () => {
     // page window (ADR 0029 §3): a hash change to another page/entity is not applied here — it opens its own window
-    // and this window keeps its address (openIn already routes clicks; this catches direct location.hash writes)
-    if ((S.win?.kind === 'page' || S.win?.kind === 'form') && location.hash && leavesWin(location.hash)) {
-      const to = location.hash; history.replaceState(history.state, '', winAt || `#${S.win.key}`); openIn(to, 'window'); return;
+    // and this window keeps its address (openIn already routes clicks; this catches direct location.hash writes);
+    // the base window does the same with a wiki address (ADR 0045 §6)
+    const away = S.win ? (S.win.kind === 'page' || S.win.kind === 'form') && leavesWin(location.hash) : /(^#|&)wiki=/.test(location.hash);
+    if (location.hash && away) {
+      const to = location.hash; history.replaceState(history.state, '', winAt || (S.win ? `#${S.win.key}` : baseHash())); openIn(to, 'window'); return;
     }
     winAt = location.hash;
     const q = new URLSearchParams(location.hash.slice(1));
-    if (q.has('wiki')) return;   // the Wiki overlay (wiki.js) — the page under it stays
     if (q.get('doc')) { showDoc(); return; }
     const pg = pageOf(location.hash);
     if (pg) {
@@ -966,11 +1014,13 @@ function wikiPay(key, name) {
   if (d && key.startsWith('module:') && zw.pages[d]) return { k: 'module', id: d, t: zw.pages[d].title || d };
   return { k: 'wiki', key, t: zw.wiki?.state?.idx?.find(e => e.key === key)?.name || name || key };
 }
-/** The page header (#title): the door's icon + text (default: the door's label), its Alt-View MCP tag, then the page crumbs. */
+/** The page header (#title): the door's icon + text (default: the door's label), its Alt-View MCP tag, then the page
+ *  crumbs. A utility window is named after its page. */
 function pageTitle(key, text = doorLabel(key)) {
   const tag = mcpTag(key);
   $('#title').replaceChildren(icoEl(key, undefined, 'dico'), text, ...(tag ? [tag] : []));
   renderCrumbs();
+  if (S.win) document.title = `${text} · ${M.app?.name || ''}`;
 }
 /** Alt-View tag of a door's MCP reach (`/api/meta.mcp`, derived from the MCP binary's modules): `MCP+` = its module
  *  has own MCP tools, `MCP` = only the generic tools (find/get/create/update) reach it. A page answers for its module:
@@ -1026,8 +1076,8 @@ function renderSide() {
   side.append(h('div', { class: `nav xr-only ${S.hist ? 'on' : ''}`, 'data-href': '#history', 'data-title': t('history'), onclick: () => { showHistory(); close(); } }, icoEl('history'), navLbl(t('history'))));
   const wikiTitle = t('wiki.button_title', { app: M.app?.name || '' });
   const openWiki = () => { close(); zw.wiki?.open(null); };
-  // 0.8.1: the button carries the wiki's address (Ctrl/⌘/middle/right click = tab/window via the global listeners);
-  // a plain click waits DBL_MS so a double click opens a window instead (the overlay would cover the second click)
+  // 0.8.1: the button carries the wiki's address (Ctrl/⌘/middle/right click = window via the global listeners);
+  // a plain click opens the wiki's own window after DBL_MS, so a double click opens one window, not two (ADR 0045 §6)
   const wikiClick = () => { clearTimeout(pendingOpen); pendingOpen = setTimeout(() => { pendingOpen = null; openWiki(); }, DBL_MS); };
   const wikiAttrs = { id: 'wikib', 'data-href': '#wiki=', 'data-title': 'Wiki', title: wikiTitle, 'aria-label': 'Wiki', onclick: wikiClick };
   // the Wiki is app-wide → global header, never #top (the view header holds only view-scoped controls)
@@ -2384,7 +2434,7 @@ async function openDetailPanel(ek, id, refresh = false, opt = {}) {
   if (!refresh) {   // instant feedback: the frame opens empty with the loader while the row loads
     box.innerHTML = ''; box.classList.add('open'); box.dataset.mode = mode;
     $('#peekbg').classList.toggle('open', mode === 'center');
-    box.append(h('div', { class: 'dh' }, detailWin() ? null : h('button', { class: 'btn', title: t('detail.close'), onclick: leaveDetail }, mode === 'full' ? t('detail.back') : '✕'), h('span', { class: 'muted' }, icoEl(ek, undefined, 'dico'), e.singular), crumbsRec(trail)), h('div', { class: 'db' }, waitBox()));
+    box.append(h('div', { class: 'dh' }, dhLead(mode), h('span', { class: 'muted' }, icoEl(ek, undefined, 'dico'), e.singular), crumbsRec(trail)), h('div', { class: 'db' }, waitBox()));
   }
   let d;
   try { d = await api(`/api/rows/${ek}/${id}`); } catch (err) { if (seq === detailSeq) { if (detailWin() && !refresh) $('.db', box)?.replaceChildren(h('div', { class: 'muted' }, String(err?.message || err))); else if (!refresh) closeDetail(); fail(err); } return; }
@@ -2393,7 +2443,6 @@ async function openDetailPanel(ek, id, refresh = false, opt = {}) {
   const pinned = sideSlots().find(x => sameSlot(x, { kind: 'record', id: `${ek}:${id}` }));   // a record pin's label follows the title (ADR 0010 amendment 6)
   if (pinned && d.title && pinned.label !== d.title) saveSide(sideSlots().map(x => x === pinned ? { ...x, label: d.title } : x));
   if (d.title) trail[trail.length - 1] = { ek, id, t: d.title };   // the loaded title names the current crumb
-  zw.wiki?.follow(ek, id);
   markActive();
   box.innerHTML = ''; box.classList.add('open'); box.dataset.mode = mode;
   $('#peekbg').classList.toggle('open', mode === 'center');
@@ -2401,7 +2450,7 @@ async function openDetailPanel(ek, id, refresh = false, opt = {}) {
   const row = { id, v: d.version };
   const modes = [['side', '◨', t('detail.mode_side')], ['center', '◻', t('detail.mode_center')], ['full', '⛶', t('detail.mode_full')]];
   const head = h('div', { class: 'dh', 'data-q': qRec(ek, id, d.title, d.images?.[0]?.name) },
-    detailWin() ? null : h('button', { class: 'btn', title: t('detail.close'), onclick: leaveDetail }, mode === 'full' ? t('detail.back') : '✕'),   // record window: the OS title bar closes it
+    dhLead(mode),
     h('span', { class: 'muted' }, icoEl(ek, undefined, 'dico'), e.singular),
     crumbsRec(trail),   // ADR 0015: the walked record chain, after the kind label
     h('div', { style: 'flex:1' }),
@@ -2533,17 +2582,20 @@ async function openDetailPanel(ek, id, refresh = false, opt = {}) {
   if (refresh) body.scrollTop = keepTop;
   if (XR.on) { XR.cache.delete(`${ek}:${id}`); xrayPaint(); }
   const url = `${baseHash()}&re=${ek}&row=${id}`;
-  // record window: its first record replaces (rw 0 = nothing to go back to); later records push rw n+1 (leaveDetail)
+  // record window: its first record replaces (nothing to go back to); later records push (zw.back counts the depth)
   // trail (ADR 0015) rides along in the same state object; a crumb jump pushes like any other open
-  if (detailWin() && !S.win.shown) { S.win.shown = true; history.replaceState({ zwd: 1, rw: 0, trail }, '', url); }
-  else if (location.hash !== url) history.pushState({ zwd: 1, rw: (history.state?.rw || 0) + 1, trail }, '', url); else history.replaceState({ ...(history.state || {}), trail }, '', url);
+  if (detailWin() && !S.win.shown) { S.win.shown = true; history.replaceState({ zwd: 1, trail }, '', url); }
+  else if (location.hash !== url) history.pushState({ zwd: 1, trail }, '', url); else history.replaceState({ ...(history.state || {}), trail }, '', url);
 }
-/** User closes the detail (Zurück/✕/Esc/backdrop): step back in history when the open pushed an entry, so Back/Forward stay in sync. */
+/** The detail header's first control: a record shown as a page (full mode, record window) — its .dh IS the page
+ *  header — gets the ← (ADR 0045 §4); a side / center panel gets ✕ only. */
+const dhLead = mode => detailWin() || mode === 'full' ? zw.back.button() : h('button', { class: 'btn', title: t('detail.close'), onclick: leaveDetail }, '✕');
+/** User closes the detail (←/✕/Esc/backdrop): step back in history when the open pushed an entry, so Back/Forward stay in sync. */
 function leaveDetail() {
-  if (detailWin()) { if (history.state?.rw) history.back(); else closeRecWin(); return; }   // record window: back, else close the window (Esc)
+  if (detailWin()) { if (zw.back.can()) zw.back(); else closeRecWin(); return; }   // record window: back, else close the window (Esc)
   if (history.state?.zwd) history.back(); else closeDetail();
 }
-/** Close this utility window (record, wiki or page window — ADR 0029). window.close() is a no-op in a Tauri window, and the JS window API's
+/** Close this utility window (record, page or form window — ADR 0029). window.close() is a no-op in a Tauri window, and the JS window API's
  *  getCurrentWindow() names the OPENER in a spawned window (closed main, 0.11.6/7) → own command
  *  `close_window` (desktop ≥ 0.11.8, Rust resolves the calling window). Older desktop → visible message. */
 function closeRecWin(msg = '') {
@@ -3003,8 +3055,8 @@ function slotTarget(s) {
     const pg = zw.pages[s.id]; return pg ? { icon: modGlyph(s.id) || '▤', key: s.id, title: pg.title, sub: M.app?.name || '', href: `#${s.id}`, go: () => pg.show() } : null;
   }
   if (s.kind === 'link') {   // a plain address: a module page's sub-address, a document, a wiki page, History
-    const addr = String(s.id), pg = pageOf(addr), page = zw.pages[pg] ? pg : null, doc = /(^#|&)doc=/.test(addr);
-    const key = page || (/(^#|&)wiki=/.test(addr) ? 'wiki' : pg === 'history' ? 'history' : null);
+    const addr = String(s.id), pg = pageOf(addr), wiki = /(^#|&)wiki=/.test(addr), page = !wiki && zw.pages[pg] ? pg : null, doc = /(^#|&)doc=/.test(addr);
+    const key = page || (wiki ? 'wiki' : pg === 'history' ? 'history' : null);
     return { icon: s.icon || (doc ? '📄' : modGlyph(key) || '↗'), key: s.icon ? null : key, title: s.label || addr,
       sub: page ? zw.pages[page].title : key === 'wiki' ? 'Wiki' : key === 'history' ? window.t('history') : doc ? window.t('doc.default_name') : '', href: addr,
       // a module page: push the address, then show() — the page reads its state from the hash (a plain hash write is
@@ -3350,17 +3402,17 @@ function appKeys() {
   zw.keys.register({ id: 'search.open', combo: 'mod+k', run: () => openQS() });
   zw.keys.register({ id: 'search.open_alt', combo: 'mod+o', run: () => openQS() });   // ⌘O = global search (0.11.16)
   zw.keys.register({ id: 'app.reload', combo: 'mod+r', run: () => location.reload() });   // the ⤓ pull button (0.10.36)
-  zw.keys.register({ id: 'nav.back', combo: 'alt+ArrowLeft', when: () => TAURI && !MAC, run: () => history.back() });
-  zw.keys.register({ id: 'nav.forward', combo: 'alt+ArrowRight', when: () => TAURI && !MAC, run: () => history.forward() });
-  zw.keys.register({ id: 'nav.back_mac', combo: 'mod+[', when: () => TAURI && MAC, run: () => history.back() });   // ⌘[ / ⌘] like Safari/Finder (Mac app)
-  zw.keys.register({ id: 'nav.forward_mac', combo: 'mod+]', when: () => TAURI && MAC, run: () => history.forward() });
+  zw.keys.register({ id: 'nav.back', combo: 'alt+ArrowLeft', when: () => TAURI && !MAC, run: () => zw.back() });
+  zw.keys.register({ id: 'nav.forward', combo: 'alt+ArrowRight', when: () => TAURI && !MAC, run: () => zw.back.forward() });
+  zw.keys.register({ id: 'nav.back_mac', combo: 'mod+[', when: () => TAURI && MAC, run: () => zw.back() });   // ⌘[ / ⌘] like Safari/Finder (Mac app)
+  zw.keys.register({ id: 'nav.forward_mac', combo: 'mod+]', when: () => TAURI && MAC, run: () => zw.back.forward() });
   // the same on a German Mac keyboard: '[' / ']' are ⌥5 / ⌥6 there, so ⌘[ arrives as ⌘⌥5 (e.altKey set) and the
   // ⌘[ binding above never matches; plus the US '[' key position (⌘ü on German) — what a Logi Options+ shortcut
   // recorded on a US-mapped device may play back (0.7.7)
-  zw.keys.register({ id: 'nav.back_mac_de', combo: 'mod+alt+Digit5', when: () => TAURI && MAC, run: () => history.back() });
-  zw.keys.register({ id: 'nav.forward_mac_de', combo: 'mod+alt+Digit6', when: () => TAURI && MAC, run: () => history.forward() });
-  zw.keys.register({ id: 'nav.back_mac_pos', combo: 'mod+BracketLeft', when: () => TAURI && MAC, run: () => history.back() });
-  zw.keys.register({ id: 'nav.forward_mac_pos', combo: 'mod+BracketRight', when: () => TAURI && MAC, run: () => history.forward() });
+  zw.keys.register({ id: 'nav.back_mac_de', combo: 'mod+alt+Digit5', when: () => TAURI && MAC, run: () => zw.back() });
+  zw.keys.register({ id: 'nav.forward_mac_de', combo: 'mod+alt+Digit6', when: () => TAURI && MAC, run: () => zw.back.forward() });
+  zw.keys.register({ id: 'nav.back_mac_pos', combo: 'mod+BracketLeft', when: () => TAURI && MAC, run: () => zw.back() });
+  zw.keys.register({ id: 'nav.forward_mac_pos', combo: 'mod+BracketRight', when: () => TAURI && MAC, run: () => zw.back.forward() });
   zw.keys.register({ id: 'app.find', combo: 'mod+f', when: () => TAURI && window.CSS?.highlights, run: () => openFind() });
   zw.keys.register({ id: 'dialog.submit', combo: 'mod+Enter', when: e => !e.defaultPrevented, run: e => {   // frontmost dialog: inline editor › popover › Image Lab
     const scope = openEditor || openPop || document.querySelector('.zw-form') || document.querySelector('#view [data-submit-scope]');   // .zw-form: form window / modal (ADR 0033)
@@ -3374,7 +3426,7 @@ function appKeys() {
   for (let d = 1; d <= 9; d++) zw.keys.register({ id: `tabs.jump${d}`, combo: `mod+${d}`, when: tabbed, run: e => { e.preventDefault(); wtJump(d); } });
   zw.keys.register({ id: 'edit.undo', combo: 'mod+z', when: notTyping, run: e => { e.preventDefault(); doUndo(); } });
   zw.keys.register({ id: 'app.escape', combo: 'Escape', when: notTyping, run: () => { if (openEditor) closeEditor(); else if (openPop) closePop(); else if ($('#qs').classList.contains('open')) closeQS(); else if (S.detail) leaveDetail(); else if (S.sel.size) { S.sel.clear(); render(); renderSel(); } else if (S.win?.kind === 'form') S.win.close?.(); else if (S.win?.kind === 'page' && !(S.review && zw.pages[S.page]?.ownsEsc)) closeRecWin(); } });   // page window: Esc closes it unless the page owns Esc (zw.pages[id].ownsEsc)
-  const free = e => notTyping(e) && !detailWin() && !S.review;   // record/wiki window + review pages: n, / belong to the page
+  const free = e => notTyping(e) && !detailWin() && !S.review;   // record window + review pages (the wiki too): n, / belong to the page
   zw.keys.register({ id: 'row.new', combo: 'n', when: free, run: e => { e.preventDefault(); newRow(); } });
   zw.keys.register({ id: 'search.focus', combo: '/', when: free, run: e => { e.preventDefault(); $('#bar input.inp')?.focus(); } });
 }
