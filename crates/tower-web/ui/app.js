@@ -1625,10 +1625,12 @@ function setW(f, w) {
 /* ── gallery / list / board ──────────────────────────────────────────── */
 /* Spoilage (view flag `spoil`): cards age out. Freshness comes from the row's created/edited anchors
    (only sent when the flag is on) and is computed here — constants tunable without a Rust rebuild.
-   Linear ageing: an unedited card runs 100% fresh at creation to 0% (fully yellow) after span_days;
-   each edit adds edit_bump freshness on top, ageing over the same span. A 60 s timer retargets
-   `--fresh`; the CSS filter/opacity transitions fade continuously between ticks. */
-const SPOIL = { span_days: 30, edit_bump: 0.3 };   // tunable; refine over time
+   First glow_min minutes after creation: a border glow (--glow 1→0) marks the card as new while the
+   ageing ramp stays paused (--fresh pinned to 1 = identity filter, no vignette). After that the
+   linear ageing runs: an unedited card goes 100% fresh at creation to 0% (fully yellow) after
+   span_days; each edit adds edit_bump freshness on top, ageing over the same span. A 60 s timer
+   retargets `--fresh`/`--glow`; the CSS filter/opacity transitions fade continuously between ticks. */
+const SPOIL = { span_days: 30, edit_bump: 0.3, glow_min: 20 };   // tunable; refine over time
 function spoilFresh(r) {
   const cr = r.cr ? new Date(r.cr).getTime() : NaN;   // local ISO, no Z — server and browser share the Tower clock
   if (Number.isNaN(cr)) return null;                  // missing/unparseable → no effect
@@ -1639,13 +1641,23 @@ function spoilFresh(r) {
   if (!Number.isNaN(ed) && r.ed > r.cr) f += SPOIL.edit_bump * aged(ed);   // same ISO format: lexicographic = chronological
   return Math.min(1, Math.max(0, f));
 }
+/** Border-glow strength: 1 at creation, linear down to 0 at glow_min minutes; null when cr is unparseable. */
+function spoilGlow(r) {
+  const cr = r.cr ? new Date(r.cr).getTime() : NaN;
+  if (Number.isNaN(cr)) return null;
+  return Math.min(1, Math.max(0, 1 - (Date.now() - cr) / (SPOIL.glow_min * 60_000)));
+}
 let spoilTimer = 0;
 function spoilStart() { if (!spoilTimer) spoilTimer = setInterval(spoilTick, 60_000); }
 function spoilTick() {
   if (!(S.cfg.spoil && ['gallery', 'board'].includes(S.vtype)) || !document.querySelector('.card.spoil')) { clearInterval(spoilTimer); spoilTimer = 0; return; }
   document.querySelectorAll('.card.spoil').forEach(el => {
-    const f = spoilFresh({ cr: el.dataset.cr, ed: el.dataset.ed });
-    if (f !== null) el.style.setProperty('--fresh', f.toFixed(3));
+    const r = { cr: el.dataset.cr, ed: el.dataset.ed };
+    const f = spoilFresh(r);
+    if (f === null) return;
+    const g = spoilGlow(r) ?? 0;
+    el.style.setProperty('--fresh', (g > 0 ? 1 : f).toFixed(3));   // glow phase: the ramp is paused
+    el.style.setProperty('--glow', g.toFixed(3));
   });
 }
 /** Card preview: legacy views (no `preview` key) show the cover when the entity has one. */
@@ -1655,7 +1667,13 @@ function cardEl(ek, r, cols, opts = {}, V = S) {
   if (!V.ro) c.append(h('input', { type: 'checkbox', class: 'check ck', checked: V.sel.has(r.id), onclick: ev => { ev.stopPropagation(); toggleSel(r.id, ev.shiftKey); } }));
   if (V.cfg.spoil) {
     const f = spoilFresh(r);
-    if (f !== null) { c.classList.add('spoil'); c.style.setProperty('--fresh', f.toFixed(3)); c.dataset.cr = r.cr || ''; c.dataset.ed = r.ed || ''; }
+    if (f !== null) {
+      const g = spoilGlow(r) ?? 0;
+      c.classList.add('spoil');
+      c.style.setProperty('--fresh', (g > 0 ? 1 : f).toFixed(3));   // glow phase: the ramp is paused
+      c.style.setProperty('--glow', g.toFixed(3));
+      c.dataset.cr = r.cr || ''; c.dataset.ed = r.ed || '';
+    }
     spoilStart();
   }
   const pm = previewMode(ek, V); const w = V.cfg.card_size === 'large' ? 640 : 160 * 2;
