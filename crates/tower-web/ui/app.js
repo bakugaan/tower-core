@@ -2560,14 +2560,14 @@ async function openDetailPanel(ek, id, refresh = false, opt = {}) {
     h('button', { class: `btn sm ${noteMode === 'edit' ? 'on' : ''}`, title: t('note.edit'), onclick: () => { if (noteMode !== 'edit') editNote(); } }, t('edit')));
   note.append(h('div', { class: 'section-h' }, t('view.note'), noteTools), md);
   body.append(note);
-  // history — a long log makes the page unwieldy: show the 5 newest lines, the rest behind a toggle
-  // (the History page, Alt-View, keeps showing the whole audit log)
+  // history — Alt-View shows the whole log; the normal view keeps it short (5 newest lines, the rest
+  // behind a toggle) so a long log never makes the page unwieldy
   if (d.history?.length) {
     const line = x => h('div', { class: actorCls(x.actor) }, `${fmtDate(x.ts)} · `, h('span', { class: 'who' }, x.actor), ` · ${x.action}${x.field ? ' ' + (FLD(ek, x.field)?.label || x.field) : ''}`, x.action === 'update' && x.field !== '_note' ? `: ${short(x.old)} → ${short(x.new)}` : '');
     const hist = h('div', { class: 'hist' });
-    d.history.slice(0, 5).forEach(x => hist.append(line(x)));
+    (XR.on ? d.history : d.history.slice(0, 5)).forEach(x => hist.append(line(x)));
     body.append(h('div', { class: 'section-h' }, t('detail.history')), hist);
-    if (d.history.length > 5) {
+    if (!XR.on && d.history.length > 5) {
       const rest = h('div', { class: 'hist', hidden: true });
       const more = h('button', { class: 'btn sm', type: 'button', style: 'margin:6px 0' });
       const paint = () => { more.textContent = rest.hidden ? `${t('detail.history.more')} (${d.history.length - 5})` : t('detail.history.less'); };
@@ -3307,6 +3307,7 @@ function xraySet(on) {
   XR.on = on; document.body.classList.toggle('xray', on);
   requestAnimationFrame(fitTabs);   // Alt-View scope labels widen the tabs
   if (on) xrayPaint(); else xrayClear();
+  if (S.detail && $('#detail').classList.contains('open')) openDetail(S.detail.entity, S.detail.id, true);   // the open record re-renders for the new mode (e.g. the history section)
 }
 function xrayClear() {
   document.querySelectorAll('[data-xm]').forEach(el => {
