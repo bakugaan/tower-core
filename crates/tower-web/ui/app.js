@@ -610,9 +610,10 @@ document.addEventListener('auxclick', e => {
 /* ── right-click menu (ADR 0013 §1/§2) ───────────────────────────────────
    One capture-phase listener: on any element with data-href the app shows its own menu (popover machinery, same close
    rules and drag guard); everywhere else the native menu stays — except the page title (#title), which stands for the
-   page shown (baseHash). Never taken: Shift+right-click, inputs/editors (same noOpenTarget rule as the modifier
-   clicks), or a text selection inside the clicked element. The menu acts on the one element clicked, never on the
-   row selection; every item is openIn(), a clipboard write or the sidebar pin toggle (ADR 0010 amendment 6). */
+   page shown (baseHash), and a door (data-door: a nav entry, a Start module button), which opens its settings
+   overlay (doorSettings) instead of the menu. Never taken: Shift+right-click, inputs/editors (same noOpenTarget rule
+   as the modifier clicks), or a text selection inside the clicked element. The menu acts on the one element clicked,
+   never on the row selection; every item is openIn(), a clipboard write or the sidebar pin toggle (ADR 0010 amendment 6). */
 const absLink = href => href.startsWith('/') ? location.origin + href : `${location.origin}/${href}`;
 function ctxHints() {
   // ADR 0012 (amended 2026-11-24): the tab hint is Shift+click (or middle-click) everywhere; the window hint names
@@ -674,6 +675,8 @@ function ctxMenu(el, x, y, href = el.dataset.href || (ctxRecord(el) ? addrOf(S.e
 }
 document.addEventListener('contextmenu', e => {
   if (e.shiftKey || justDragged() || noOpenTarget(e.target) || openEditor) return;
+  const door = e.target.closest('[data-door]');
+  if (door) { e.preventDefault(); e.stopPropagation(); doorSettings(door.dataset.door); return; }
   const hit = e.target.closest('[data-href]') || (ctxRecord(e.target) && e.target.closest('[data-id]'));
   const el = hit && (hit.dataset.href || ctxRecord(hit)) ? hit : e.target.closest('#title'); if (!el) return;
   const s = getSelection();
@@ -930,14 +933,20 @@ const navLbl = s => h('span', { class: 'lbl' }, s);
    door: 'wiki', 'history', 'search') or { still, gif } for an animated icon — the still (first frame) shows at rest,
    the gif runs only while the image is hovered (re-assigning src restarts it at frame 1 and leaving resets the
    still). In the header layout the image replaces the glyph on every surface; the sidebar layout keeps the glyph on
-   every surface. The glyph has one source too: the entity's registry icon, else the page's zw.pages icon. A module
-   page that only opens an entity declares zw.pages[id].entity = <entity key> and wears that entity's icon.
-   Never write a door's glyph into a label string — render icoEl(key) next to the plain label. `id` = a `module`
+   every surface. An icon uploaded in the door's settings overlay (/api/meta.door_settings[key].icon, doorSettings)
+   beats both, in every layout. The glyph has one source too: the entity's registry icon, else the page's zw.pages
+   icon. A module page that only opens an entity declares zw.pages[id].entity = <entity key> and wears that entity's
+   icon. Never write a door's glyph into a label string — render icoEl(key) next to the plain label. `id` = a `module`
    payload id (HOME_ID for Start). Sizing: .ico-img in app.css (one text line by default, per-surface rules),
    quickbar.css (slots, ghost). */
 const KERNEL_GLYPH = { wiki: '📖', history: '↺', search: '⌕' };
 const doorKey = id => ENT(id) ? id : zw.pages[id]?.entity || id;
-const navImg = id => document.body.dataset.layout === 'header' ? zw.navIcons?.[id === HOME_ID ? 'home' : doorKey(id)] : null;
+/** The key a door's icon is stored under (zw.navIcons, door_settings): 'home' for Start, else doorKey. */
+const iconKey = id => id === HOME_ID ? 'home' : doorKey(id);
+const navImg = id => {
+  const k = iconKey(id), up = M?.door_settings?.[k]?.icon;
+  return up ? `/f/${up}` : document.body.dataset.layout === 'header' ? zw.navIcons?.[k] : null;
+};
 /** The glyph of a door: Start's house, else the entity's or module page's icon, else a kernel door's. */
 const modGlyph = id => id === HOME_ID ? h('span', { html: HOME_SVG }) : ENT(doorKey(id))?.icon || zw.pages[id]?.icon || KERNEL_GLYPH[id] || '';
 /** The label of a door: the entity's label, else the module page's title. */
@@ -969,6 +978,7 @@ function wikiPay(key, name) {
 /** The page header (#title): the door's icon + text (default: the door's label), its Alt-View MCP tag, then the page crumbs. */
 function pageTitle(key, text = doorLabel(key)) {
   const tag = mcpTag(key);
+  pageTitle.key = key;   // repaintDoors swaps the icon when the door's settings change
   $('#title').replaceChildren(icoEl(key, undefined, 'dico'), text, ...(tag ? [tag] : []));
   renderCrumbs();
 }
@@ -995,7 +1005,7 @@ function renderSide() {
   side.append(h('div', { class: 'brand' }, h('a', { class: 'bname', href: homeHref, 'data-href': homeHref, 'data-title': t('start'), title: t('start'), 'data-q': qHome(), onclick: e => { if (e.button || e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); goHome(); } }, `${M.app?.name || ''}`), h('span', { class: 'ver' }, `v${M.app_version || ''}`),
     h('button', { class: 'btn sm pull', title: t('side.reload_title', { kb: zw.keys.display('app.reload') }), 'aria-label': t('side.reload_aria'), onclick: () => location.reload() }, '⤓')));
   paintBusy();
-  if (hasStart()) side.append(h('div', { class: `nav home ${S.start ? 'on' : ''}`, 'data-href': '#start', 'data-title': 'Start', 'data-q': qHome(), onclick: () => { showStart(); $('#side').classList.remove('open'); } }, icoEl(HOME_ID), navLbl(t('start'))));
+  if (hasStart()) side.append(h('div', { class: `nav home ${S.start ? 'on' : ''}`, 'data-href': '#start', 'data-door': HOME_ID, 'data-title': 'Start', 'data-q': qHome(), onclick: () => { showStart(); $('#side').classList.remove('open'); } }, icoEl(HOME_ID), navLbl(t('start'))));
   const pins = sideSlots().map((sl, i) => [sl, i, slotTarget(sl)]).filter(x => x[2]);   // i = index in the FULL list (drag)
   pins.forEach(([sl, i, t]) => {
     // no S.start reset here: each target leaves Start itself (selectEntity, page show(), hash routing), and a record
@@ -1015,8 +1025,8 @@ function renderSide() {
   const close = () => $('#side').classList.remove('open');
   const nav = k => {
     const pg = !ENT(k) && zw.pages[k];
-    if (pg) return h('div', { class: `nav ${S.review && S.page === k && !S.start && !S.hist && !S.doc ? 'on' : ''}`, 'data-href': `#${k}`, 'data-wiki': `module:${k}`, 'data-title': pg.title, 'data-q': qPay({ k: 'module', id: k, t: pg.title }), onclick: () => { pg.show(); close(); } }, icoEl(k), navLbl(pg.title));
-    const e = ENT(k); return h('div', { class: `nav ${S.entity === k && !S.review ? 'on' : ''}`, 'data-href': `#e=${k}`, 'data-title': e.label, 'data-q': qPay({ k: 'module', id: k, t: e.label }), onclick: () => { S.review = false; selectEntity(k); close(); } }, icoEl(k), navLbl(e.label));
+    if (pg) return h('div', { class: `nav ${S.review && S.page === k && !S.start && !S.hist && !S.doc ? 'on' : ''}`, 'data-href': `#${k}`, 'data-door': k, 'data-wiki': `module:${k}`, 'data-title': pg.title, 'data-q': qPay({ k: 'module', id: k, t: pg.title }), onclick: () => { pg.show(); close(); } }, icoEl(k), navLbl(pg.title));
+    const e = ENT(k); return h('div', { class: `nav ${S.entity === k && !S.review ? 'on' : ''}`, 'data-href': `#e=${k}`, 'data-door': k, 'data-title': e.label, 'data-q': qPay({ k: 'module', id: k, t: e.label }), onclick: () => { S.review = false; selectEntity(k); close(); } }, icoEl(k), navLbl(e.label));
   };
   main.forEach(k => side.append(nav(k)));
   side.append(h('div', { class: 'sep' }));
@@ -3015,16 +3025,58 @@ function slotTarget(s) {
 }
 /** Start's module row, only when the app's home is Start (AppSpec.home = HOME_ID): every front door (AppSpec.nav)
  *  as icon + label in the wiki's inline slot style (.wk-row / .wk-slots, wiki → Modules); a click opens the door
- *  like its nav entry, Ctrl/⌘/middle click a tab or window (data-href), pipette = the nav entry's `module` slot. */
+ *  like its nav entry, Ctrl/⌘/middle click a tab or window (data-href), right click its settings (data-door),
+ *  pipette = the nav entry's `module` slot. */
 function startDoors() {
   const keys = M.app?.home === HOME_ID ? (M.app.nav || []).filter(k => ENT(k) || zw.pages[k]) : [];
   if (!keys.length) return null;
   return h('div', { class: 'wk-row sdoors' }, h('div', { class: 'wk-sg' }, t('start.modules')),
     h('div', { class: 'wk-slots' }, keys.map(k => {
       const pg = !ENT(k) && zw.pages[k], label = doorLabel(k);
-      return h('button', { class: 'wk-slot', type: 'button', 'data-href': pg ? `#${k}` : `#e=${k}`, 'data-wiki': pg ? `module:${k}` : null, 'data-title': label, 'data-q': qPay({ k: 'module', id: k, t: label }),
+      return h('button', { class: 'wk-slot', type: 'button', 'data-href': pg ? `#${k}` : `#e=${k}`, 'data-door': k, 'data-wiki': pg ? `module:${k}` : null, 'data-title': label, 'data-q': qPay({ k: 'module', id: k, t: label }),
         onclick: () => { if (pg) pg.show(); else { S.review = false; selectEntity(k); } } }, icoEl(k, undefined, 'wk-ic'), h('span', { class: 'wk-nm' }, label));
     })));
+}
+/** Door settings: right click on a door (data-door — a nav entry, a Start module button; Shift+right-click keeps the
+ *  native menu) opens its settings in the centred modal (.ask-bg / .ask). App-wide (/api/meta.door_settings, shared by
+ *  every user), every change reaches every open window (SSE `doors` → repaintDoors). One setting so far — Icon: an
+ *  uploaded picture (button or a file dropped on the dialog; PNG/JPEG/GIF/WebP, stored as a square PNG) replaces the
+ *  door's own icon on every surface and in every layout; "Default icon" returns to it. Esc, the backdrop or Close
+ *  shut it. */
+function doorSettings(k) {
+  closePop();
+  const key = iconKey(k), prev = document.activeElement;
+  const head = h('span', { class: 'ds-hico' }), shown = h('span', { class: 'ds-ico' });
+  const file = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp', hidden: true, onchange: () => { const f = file.files[0]; file.value = ''; if (f) setIcon(f); } });
+  const resetB = h('button', { class: 'btn', type: 'button', onclick: () => setIcon(null) }, t('door.icon_reset'));
+  const paint = () => { head.replaceChildren(icoEl(k, undefined, 'dico')); shown.replaceChildren(icoEl(k)); resetB.hidden = !M.door_settings?.[key]?.icon; };
+  async function setIcon(f) {
+    let opt = { method: 'DELETE' };
+    if (f) { const fd = new FormData(); fd.append('file', f, f.name || 'icon'); opt = { body: fd }; }
+    const r = await api(`/api/doors/${encodeURIComponent(key)}/icon`, opt).catch(fail); if (!r) return;
+    M.door_settings = r.door_settings; paint(); repaintDoors();
+  }
+  const done = () => { document.removeEventListener('keydown', kd, true); bg.remove(); prev?.focus?.(); };
+  const kd = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); done(); } };
+  const closeB = h('button', { class: 'btn primary', type: 'button', onclick: done }, t('door.close'));
+  const bg = h('div', { class: 'ask-bg', onclick: e => { if (e.target === bg) done(); } },
+    h('div', { class: 'ask door-set', role: 'dialog', 'aria-modal': 'true', 'aria-label': `${doorLabel(k)} · ${t('door.settings')}`,
+      ondragover: e => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); },
+      ondrop: e => { const f = e.dataTransfer?.files?.[0]; if (!f) return; e.preventDefault(); e.stopPropagation(); setIcon(f); } },
+      h('div', { class: 'ds-head' }, head, h('span', {}, doorLabel(k)), h('span', { class: 'muted' }, t('door.settings'))),
+      h('div', { class: 'ds-row' }, h('div', { class: 'ds-lbl' }, t('door.icon')), shown,
+        h('button', { class: 'btn', type: 'button', onclick: () => file.click() }, t('door.icon_upload')), resetB, file),
+      h('div', { class: 'ds-hint muted' }, t('door.icon_hint')),
+      h('div', { class: 'ask-btns' }, closeB)));
+  paint();
+  document.addEventListener('keydown', kd, true);
+  document.body.append(bg); closeB.focus();
+}
+/** A door setting changed: this window's door surfaces show it now — nav (+ corner), quickbar, work tabs, Start's
+ *  module row and the page title; every other surface picks it up on its next render. */
+function repaintDoors() {
+  if (!S.win) { renderSide(); zw.q?.paint(); wtRender(); const d = S.start && $('#view .sdoors'); if (d) d.replaceWith(startDoors()); }
+  const ti = $('#title > .dico'); if (ti && pageTitle.key != null) ti.replaceWith(icoEl(pageTitle.key, undefined, 'dico'));
 }
 async function showStart() {
   if (S.detail || $('#detail').classList.contains('open')) closeDetail();
@@ -3386,6 +3438,7 @@ function sse() {
   es.onmessage = m => {
     let ev; try { ev = JSON.parse(m.data); } catch { return; }
     if (ev.kind === 'views') { api('/api/meta').then(m2 => { M.views = m2.views; M.options = m2.options; M.me = m2.me; if (detailWin()) return; if (!S.win) zw.q?.paint(); if (S.start) showStart(); if (!S.review) { if (S.viewId != null && !curView()) { selectEntity(S.entity); return; } renderTabs(); if (vsOpen?.() && vsPage === 'views') drawVS(vsOpen()); openPop?._redraw?.(); } if (ev.options && ev.actor !== M.user && !S.review && !openEditor) load(true); }); return; }
+    if (ev.kind === 'doors') { M.door_settings = ev.door_settings; repaintDoors(); return; }
     if (ev.kind !== 'rows') return;
     (ev.ids || []).forEach(id => { XR.cache.delete(`${ev.entity}:${id}`); zw.tip?.forget(ev.entity, id); });   // record tooltip: no TTL, dropped on change
     if (ev.entity === S.entity && !S.review && !detailWin() && !openEditor) { clearTimeout(pending); pending = setTimeout(() => load(true), 150); }
