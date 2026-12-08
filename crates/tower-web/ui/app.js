@@ -89,7 +89,9 @@ Object.assign(zw, {
    (WebKitGTK / WKWebView expose no navigation.canGoBack): boot → 0 when absent, every pushState → previous + 1,
    every replaceState keeps it, an entry made by location.hash / an anchor (no zb) gets previous + 1 on popstate /
    hashchange (location.replace: zbKeep → the same depth). Every change repaints the .zb buttons and fires `zw:back`.
-   Internal history bookkeeping (a module dropping a duplicate entry) is no user back and may call history.back(). */
+   Internal history bookkeeping (a module dropping a duplicate entry) is no user back and may call history.back().
+   Mouse back/forward (buttons 4/5): a browser navigates itself; WKWebView hands them to no page script, so the Mac
+   desktop shells catch them natively and call zw.back() / zw.back.forward() (`mac_mouse_nav`). */
 let zbCur = 0, zbKeep = false;
 const zbPush = history.pushState.bind(history), zbReplace = history.replaceState.bind(history);
 if (history.state?.zb == null) zbReplace({ ...(history.state || {}), zb: 0 }, '');
@@ -121,14 +123,6 @@ zw.back = Object.assign(() => { if (zbCur > 0) history.back(); }, {
   can: () => zbCur > 0,
   button: () => zbPaint1(h('button', { class: 'btn zb', type: 'button', onclick: () => zw.back() }, '←')),
 });
-/* Mouse buttons 4/5 (e.button 3/4) where the webview does not navigate on them itself: the Mac app (WKWebView). A
-   browser always navigates; the Linux desktop shell (WebKitGTK) stays with the webview until it is probed for a
-   native step (a JS step on top would step twice). */
-document.addEventListener('mouseup', e => {
-  if ((e.button !== 3 && e.button !== 4) || !(TAURI && MAC)) return;
-  e.preventDefault();
-  if (e.button === 3) zw.back(); else zw.back.forward();
-}, true);
 /** App hooks of the module scripts (ADR 0016 shell split): a registered module may add `side()` (sidebar entries
  *  before History), `foot()` (sidebar footer lines), `detailButtons(ek, d, id)` (record header buttons),
  *  `detailTop(ek, d, id)` (boxes under the record title), `metaRefresh(meta)` (another user changed data),
