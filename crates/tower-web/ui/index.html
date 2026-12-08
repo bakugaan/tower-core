@@ -23,9 +23,10 @@
   <aside id="side"></aside>
   <main id="main">
     <div id="wtabs" hidden></div>
-    <!-- #top holds only view-scoped controls (menu on mobile, title/crumbs, tabs, ⚙ view settings).
+    <!-- #top holds only view-scoped controls (← back, menu on mobile, title/crumbs, tabs, ⚙ view settings).
          App-wide controls (📖 Wiki, search, history, module tools) go in the global header #side (renderSide / zwHook('side')). -->
     <div id="top">
+      <button class="btn zb off" id="back" type="button" disabled>←</button>
       <button class="btn" id="menu" data-t="menu" data-t-attr="title" title="Menü">☰</button>
       <h1 id="title">{{APP}}</h1>
       <div id="tabs"></div>
