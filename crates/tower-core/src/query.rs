@@ -61,6 +61,10 @@ pub struct ViewConfig {
     /// show select/status options without rows as empty groups (default: hidden, as before)
     #[serde(default, skip_serializing_if = "is_false")]
     pub show_empty_groups: bool,
+    /// true: the record hover tooltip also shows the entity's `progress` field next to the title
+    /// (bookmarks — the field is not in tip_fields there, so the UI asks for it via `?extra=`)
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub tip_progress: bool,
     /// board: tint each column with its option colour
     #[serde(default, skip_serializing_if = "is_false")]
     pub color_groups: bool,
@@ -721,10 +725,17 @@ pub fn get_row(c: &Connection, entity: &Entity, id: i64) -> Result<Option<serde_
 }
 
 /// The hover-tooltip read of one live row: its title plus only the entity's `tip_fields`, in their
-/// order, as `{t, fields:[{key,label,kind,value}]}`. None = no such live row. Lighter than
-/// [`get_row`]: no note, images, documents or history.
-pub fn get_tip(c: &Connection, entity: &Entity, id: i64) -> Result<Option<Value>> {
-    let fields: Vec<&Field> = entity.tip_fields.iter().filter_map(|k| entity.field(k)).collect();
+/// order, as `{t, fields:[{key,label,kind,value}]}`. `extra` names one more field of the entity to
+/// append after the tip fields (the view's "Progress in tooltip" setting sends `progress` for entities
+/// that carry the field but do not list it); an unknown key is ignored. None = no such live row.
+/// Lighter than [`get_row`]: no note, images, documents or history.
+pub fn get_tip(c: &Connection, entity: &Entity, id: i64, extra: Option<&str>) -> Result<Option<Value>> {
+    let mut fields: Vec<&Field> = entity.tip_fields.iter().filter_map(|k| entity.field(k)).collect();
+    if let Some(f) = extra.and_then(|k| entity.field(k)) {
+        if !fields.iter().any(|x| x.key == f.key) {
+            fields.push(f);
+        }
+    }
     let mut sel = vec![format!("{} AS _title", entity.title_expr("t"))];
     sel.extend(fields.iter().map(|f| f.expr.clone()));
     let sql = format!("SELECT {} FROM {} t WHERE t.id = ? AND t.deleted_at IS NULL", sel.join(", "), entity.table);
@@ -827,16 +838,23 @@ mod tests {
         c.execute("INSERT INTO things (created_at, updated_at, name, price, tags) VALUES ('', '', 'Lamp', 12.5, '[\"a\"]')", []).unwrap();
         let mut e = registry().get("things").unwrap().clone();
         e.tip_fields = &["tags", "price"];
-        let tip = get_tip(&c, &e, 1).unwrap().unwrap();
+        let tip = get_tip(&c, &e, 1, None).unwrap().unwrap();
         assert_eq!(tip["t"], json!("Lamp"));
-        let keys: Vec<&str> = tip["fields"].as_array().unwrap().iter().map(|f| f["key"].as_str().unwrap()).collect();
-        assert_eq!(keys, vec!["tags", "price"]); // declared order, nothing else
+        let keys = |v: &Value| v["fields"].as_array().unwrap().iter().map(|f| f["key"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(keys(&tip), vec!["tags", "price"]); // declared order, nothing else
         assert_eq!(tip["fields"][0]["value"], json!(["a"]));
         assert_eq!(tip["fields"][1]["kind"], json!("money"));
         assert_eq!(tip["fields"][1]["label"], json!("Price"));
+        // `extra` appends one more field of the entity (the view's progress-in-tooltip setting); an
+        // unknown key is ignored; an entity without tip fields answers with the extra field alone
+        assert_eq!(keys(&get_tip(&c, &e, 1, Some("name")).unwrap().unwrap()), vec!["tags", "price", "name"]);
+        assert_eq!(keys(&get_tip(&c, &e, 1, Some("nope")).unwrap().unwrap()), vec!["tags", "price"]);
+        let mut bare = registry().get("things").unwrap().clone();
+        bare.tip_fields = &[];
+        assert_eq!(keys(&get_tip(&c, &bare, 1, Some("price")).unwrap().unwrap()), vec!["price"]);
         c.execute("UPDATE things SET deleted_at = 'x' WHERE id = 1", []).unwrap();
-        assert!(get_tip(&c, &e, 1).unwrap().is_none()); // trashed rows answer nothing
-        assert!(get_tip(&c, &e, 99).unwrap().is_none());
+        assert!(get_tip(&c, &e, 1, None).unwrap().is_none()); // trashed rows answer nothing
+        assert!(get_tip(&c, &e, 99, None).unwrap().is_none());
     }
 
     #[test]

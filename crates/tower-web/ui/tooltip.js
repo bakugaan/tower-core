@@ -111,12 +111,25 @@
     const o = [z.pages && z.pages[tok.id], z.modules && z.modules[tok.id]].find(o => o && typeof o.tip === 'function');
     return o ? { o, tok } : { o: null, tok };
   }
-  // the schema entity of a record token when it declares tip fields, else null
+  // The view's "Progress in tooltip" setting (views.js): while the current view has it on, an entity that
+  // carries a `progress` field but does not list it among its tip_fields (e.g. bookmarks) gets a record
+  // tooltip too, the field appended after the title — the plans insight, opt-in per view. S is app.js
+  // state, a global at hover time (guarded: this file loads before app.js; a TDZ read is caught).
+  function progTip(tok) {
+    try {
+      if (typeof S === 'undefined' || !S.cfg || !S.cfg.tip_progress || !tok || tok.k !== 'record' || tok.e !== S.entity) return false;
+      const z = window.zw || {};
+      const e = typeof z.entity === 'function' ? z.entity(tok.e) : null;
+      return !!e && (e.fields || []).some(f => f.key === 'progress') && !(e.tip_fields || []).includes('progress');
+    } catch { return false; }
+  }
+  // the schema entity of a record token when it declares tip fields or the progress setting applies, else null
   function tipEntity(tok) {
     if (!tok || tok.k !== 'record' || tok.e == null || tok.id == null) return null;
     const z = window.zw || {};
     const e = typeof z.entity === 'function' ? z.entity(tok.e) : null;
-    return e && Array.isArray(e.tip_fields) && e.tip_fields.length ? e : null;
+    if (!e) return null;
+    return (Array.isArray(e.tip_fields) && e.tip_fields.length) || progTip(tok) ? e : null;
   }
   // walk up from the hovered node to the nearest data-q element carrying a record token with tip fields; the
   // open record page's own header/body (.dh/.db) are not anchors (the record is on screen already)
@@ -141,7 +154,7 @@
   function entityTip(tok) {
     const e = tipEntity(tok);
     if (!e) return null;
-    return fetch(`/api/rows/${encodeURIComponent(tok.e)}/${encodeURIComponent(tok.id)}/tip`, { credentials: 'same-origin' })
+    return fetch(`/api/rows/${encodeURIComponent(tok.e)}/${encodeURIComponent(tok.id)}/tip${progTip(tok) ? '?extra=progress' : ''}`, { credentials: 'same-origin' })
       .then(r => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
       .then(d => {
         const fs = (d.fields || []).filter(x => !blank(x.value));
@@ -195,7 +208,9 @@
   function resolve(el) {   // → spec | Promise<spec> | null, in the ADR 0020 order
     if (el.__tip) return el.__tip;
     const a = attrSpec(el); if (a) return a;
-    const key = get(el, 'data-q');
+    const key0 = get(el, 'data-q');
+    // the progress-in-tooltip setting changes what a record answers: cache that answer under its own key
+    const key = key0 != null && progTip(tokenOf(el)) ? key0 + '|p' : key0;
     if (key != null && cache.has(key)) {
       const c = cache.get(key);
       if (c.exp > Date.now()) return c.v;
@@ -364,11 +379,12 @@
     show(el);
   });
   // Record-change invalidation (no TTL): drop every cached answer whose token names this record — the same record
-  // appears under several tokens (card with cover, chip without), so match on the parsed {e, id}.
+  // appears under several tokens (card with cover, chip without), so match on the parsed {e, id}; the
+  // progress-in-tooltip variant ("|p" suffix) carries the same token and goes with it.
   function forget(e, id) {
     epoch++;
     for (const k of [...cache.keys()]) {
-      let t; try { t = JSON.parse(k); } catch { continue; }
+      let t; try { t = JSON.parse(k.endsWith('|p') ? k.slice(0, -2) : k); } catch { continue; }
       if (t && t.k === 'record' && String(t.e) === String(e) && String(t.id) === String(id)) cache.delete(k);
     }
   }
