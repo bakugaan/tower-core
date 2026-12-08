@@ -37,6 +37,7 @@ pub const TOWER: &str = "tower";
 pub const MIGRATIONS: &[Migration] = &[
     Migration { name: "001_kernel", sql: include_str!("../migrations/tower/001_kernel.sql") },
     Migration { name: "002_door_settings", sql: include_str!("../migrations/tower/002_door_settings.sql") },
+    Migration { name: "003_view_tip_field", sql: include_str!("../migrations/tower/003_view_tip_field.sql") },
 ];
 
 /// The tables the kernel migrations create.
@@ -333,5 +334,21 @@ mod migration_tests {
             let n: i64 = c.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?", [t], |r| r.get(0)).unwrap();
             assert_eq!(n, 1, "{t}");
         }
+    }
+
+    /// `tip_progress: true` becomes `tip_field: "progress"`; a false flag is dropped; other keys stay.
+    #[test]
+    fn view_tip_progress_becomes_tip_field() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(MIGRATIONS[0].sql).unwrap();
+        c.execute_batch(r#"INSERT INTO views (entity, name, config, created_at, updated_at) VALUES
+            ('a', 'on', '{"tip_progress":true,"wrap":true}', '', ''), ('a', 'off', '{"tip_progress":false}', '', ''),
+            ('a', 'none', '{"board_by":"status"}', '', '');"#).unwrap();
+        let m = MIGRATIONS.iter().find(|m| m.name == "003_view_tip_field").unwrap();
+        c.execute_batch(m.sql).unwrap();
+        let cfg = |n: &str| c.query_row("SELECT config FROM views WHERE name = ?", [n], |r| r.get::<_, String>(0)).unwrap();
+        assert_eq!(cfg("on"), r#"{"wrap":true,"tip_field":"progress"}"#);
+        assert_eq!(cfg("off"), "{}");
+        assert_eq!(cfg("none"), r#"{"board_by":"status"}"#);
     }
 }

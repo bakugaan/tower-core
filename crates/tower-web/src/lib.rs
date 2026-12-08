@@ -588,17 +588,18 @@ async fn get_row(State(st): S, Path((entity, id)): Path<(String, i64)>) -> R<Jso
     Ok(Json(Value::Object(row)))
 }
 
-/// The record hover tooltip's light read (ADR 0020 §3): title + the entity's `tip_fields` only, plus the
-/// field named by `?extra=<key>` when the query carries one (the view's progress-in-tooltip setting).
-/// 404 for an entity without `tip_fields` and without `extra`, or a missing / trashed row. Same auth as
-/// the row read (router middleware).
+/// The record hover tooltip's light read (ADR 0020 §3): title + the entity's `tip_fields`, shaped by the
+/// view's tooltip field `?body=<key>` (empty = no body) and closed by the newest change of `?track=<key>`
+/// (absent = the entity's first status field) — see [`query::get_tip`]. 404 for an entity without
+/// `tip_fields` and without a `body` key, or a missing / trashed row. Same auth as the row read.
 async fn get_tip(State(st): S, Path((entity, id)): Path<(String, i64)>, req: Request) -> R<Json<Value>> {
     let e = registry().get(&entity).ok_or_else(|| bad("unknown entity"))?;
-    let extra = req.uri().query().and_then(|q| q.split('&').find_map(|p| p.split_once('=').filter(|(k, _)| *k == "extra").map(|(_, v)| v)));
-    if e.tip_fields.is_empty() && extra.is_none() {
+    let param = |name: &str| req.uri().query().and_then(|q| q.split('&').find_map(|p| p.split_once('=').filter(|(k, _)| *k == name).map(|(_, v)| v)));
+    let (body, track) = (param("body"), param("track"));
+    if e.tip_fields.is_empty() && body.is_none_or(str::is_empty) {
         return Err(ApiError(StatusCode::NOT_FOUND, "no tooltip fields".into()));
     }
-    let tip = st.db.read(|c| query::get_tip(c, e, id, extra))?.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "not found".into()))?;
+    let tip = st.db.read(|c| query::get_tip(c, e, id, body, track))?.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "not found".into()))?;
     Ok(Json(tip))
 }
 
