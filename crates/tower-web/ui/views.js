@@ -76,6 +76,7 @@ function vsMain(p) {
     h('span', { class: 'ic' }, icon), h('span', { class: 'grow' }, label), h('span', { class: 'muted val' }, val ?? ''), h('span', { class: 'muted' }, '›'));
   const act = (cls, icon, label, fn) => h('div', { class: `vs-item ${cls}`, onclick: fn }, h('span', { class: 'ic' }, icon), h('span', { class: 'grow' }, label));
   const nF = countFilters(cfg.filter), nC = cfg.colors?.length || 0, nM = countFilters(cfg.muted);
+  const tip = tipProgressRow();
   p.append(
     item('layout', VICON[S.vtype] || '▦', t('view.layout'), (LAYOUTS.find(l => l[0] === S.vtype) || [0, t('chart.name')])[1]),
     item('props', '☷', t('view.properties'), t('view.props_visible', { n: visibleCols().length })),
@@ -85,6 +86,7 @@ function vsMain(p) {
     item('sub', '▥', t('view.sub_group'), cfg.sub_group ? FLD(S.entity, cfg.sub_group.field)?.label : ''),
     item('color', '◐', t('view.cond_color'), nC ? t(nC > 1 ? 'view.colors_n' : 'view.colors_one', { n: nC }) : ''),
     item('mute', '◌', t('view.grey_out'), nM ? `${nM}` : ''),
+    ...(tip ? [tip] : []),
     item('views', '☰', t('view.all_views'), `${viewsOf(S.entity).length}`),
     h('div', { class: 'sep' }),
     act('pin', isPinned(S.viewId) ? '★' : '☆', isPinned(S.viewId) ? t('view.unpin') : t('view.pin'), () => { closePop(); const v = curView(); if (v) togglePin(v); }),
@@ -232,6 +234,15 @@ function vsMute(b) {
   const apply = () => { if (!countFilters(cfg.muted)) delete cfg.muted; vsApply(); };
   b.append(h('div', { class: 'vs-rule muted-rule' }, filterEditor(cfg.muted, apply)),
     h('button', { class: 'btn sm', 'data-act': 'del-mute', onclick: () => { delete cfg.muted; vsApply(); } }, t('mute.remove')));
+}
+
+/** Progress in tooltip (a view setting, right below Grey out): while on, the record tooltip shows the
+ *  entity's `progress` field alongside the title (tooltip.js). Only for entities that carry the field and
+ *  do not already list it among their tip_fields — plans show it in their tooltip anyway. */
+function tipProgressRow() {
+  if (!FLD(S.entity, 'progress') || (ENT(S.entity).tip_fields || []).includes('progress')) return null;
+  return h('div', { class: 'vs-item', title: t('view.tip_progress_title'), onclick: () => { setOpt('tip_progress', !S.cfg.tip_progress); vsApply(false); } },
+    h('span', { class: 'ic' }, '◔'), h('span', { class: 'grow' }, t('view.tip_progress')), h('span', { class: 'muted val' }, S.cfg.tip_progress ? t('view.on') : t('view.off')));
 }
 const VS_PAGES = {
   layout: [t('view.layout'), vsLayout], props: [t('view.properties'), vsProps], filter: [t('filter.where'), vsFilter], sort: [t('sort'), vsSort],
