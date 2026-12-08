@@ -956,6 +956,16 @@ const icoEl = (id, glyph = modGlyph(id), cls = 'ico') => {
 };
 /** The door a wiki entry stands for ('entity:<key>' / 'module:<id>' → its key), else null. */
 const wikiDoor = ref => { const m = /^(entity|module):(.+)$/.exec(ref || ''); return m ? m[2] : null; };
+/** Wiki entry → pipette payload. An entry that IS a door (an entity's view, a module page) grabs that door exactly as its
+ *  nav entry does (`@<app>/<entity>`, `@<app>/page:<id>`); any other entry grabs the wiki page itself (`k: 'wiki'` →
+ *  `@<app>/wiki:<key> "name"`). Name: the wiki index's, else `name`, else the key. Empty key (the index) → null. */
+function wikiPay(key, name) {
+  if (!key) return null;
+  const d = wikiDoor(key);
+  if (d && key.startsWith('entity:') && ENT(d)) return { k: 'module', id: d, t: ENT(d).label };
+  if (d && key.startsWith('module:') && zw.pages[d]) return { k: 'module', id: d, t: zw.pages[d].title || d };
+  return { k: 'wiki', key, t: zw.wiki?.state?.idx?.find(e => e.key === key)?.name || name || key };
+}
 /** The page header (#title): the door's icon + text (default: the door's label), its Alt-View MCP tag, then the page crumbs. */
 function pageTitle(key, text = doorLabel(key)) {
   const tag = mcpTag(key);
@@ -2830,7 +2840,7 @@ async function showHistory() {
       const e = ENT(x.entity), lab = e ? x.title || `${e.singular} #${x.row_id}` : `${x.entity} #${x.row_id}`, ic = e ? icoEl(x.entity, undefined, 'dico') : null;
       const fl = x.field ? ' ' + ((e && FLD(x.entity, x.field)?.label) || x.field) : '';
       list.append(h('div', { class: actorCls(x.actor) }, `${fmtDate(x.ts)} · `, h('span', { class: 'who' }, x.actor), ' · ',
-        e && !x.entity.startsWith('_') ? h('a', { href: '#', onclick: ev => { ev.preventDefault(); openDetail(x.entity, x.row_id, false, lab); } }, ic, lab) : [ic, lab],
+        e && !x.entity.startsWith('_') ? h('a', { href: '#', 'data-q': qRec(x.entity, x.row_id, x.title || ''), onclick: ev => { ev.preventDefault(); openDetail(x.entity, x.row_id, false, lab); } }, ic, lab) : [ic, lab],
         ` · ${x.action}${fl}`, x.action === 'update' && x.field !== '_note' ? `: ${short(x.old)} → ${short(x.new)}` : ''));
     });
     n += items.length; before = items.length ? items[items.length - 1].id : before;

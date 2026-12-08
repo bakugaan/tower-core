@@ -16,15 +16,21 @@
   let px = -1, py = -1, raf = 0, ghost = null;
 
   /** The clipboard token of a payload — grammar v2 (ADR 0021): `@<app>/…`, app = `/api/meta` app.name = the app's MCP
-   *  server name; null = nothing to copy (actions, create). */
+   *  server name; null = nothing to copy (actions, create, a link without `tok`). view → `@<app>/view:<id> "name"`,
+   *  entity module → `@<app>/<entity> "label"`, page module → `@<app>/page:<id> "title"`, wiki → `@<app>/wiki:<key> "name"`. */
+  const tl = p => (p.t ? ' ' + JSON.stringify(String(p.t)) : '');   // the optional trailing title
   function token(p) {
     const ns = M?.app?.name ? `${M.app.name}/` : '';
     switch (p?.k) {
-      case 'record': return `@${ns}${p.e}:${p.id}${p.t ? ' ' + JSON.stringify(String(p.t)) : ''}`;
+      case 'record': return `@${ns}${p.e}:${p.id}${tl(p)}`;
       case 'token': return String(p.t);
       case 'file': return `@${ns}file:${String(p.name || '').replace(/\.[^.]*$/, '')}`;
       case 'value': return `@${ns}${p.e}${p.id != null ? ':' + p.id : ''}.${p.f}:${JSON.stringify(String(p.v))}`;
       case 'link': return p.tok != null ? String(p.tok) : null;   // the page decides what a copy means (Files: the path)
+      // views, sidebar entries and wiki pages copy too — view → MCP `find {view: id}`, entity → `find {database}`
+      case 'view': return `@${ns}view:${p.id}${tl(p)}`;
+      case 'module': return ENT(p.id) ? `@${ns}${p.id}${tl(p)}` : `@${ns}page:${p.id}${tl(p)}`;
+      case 'wiki': return `@${ns}wiki:${p.key}${tl(p)}`;
       default: return null;
     }
   }
@@ -39,6 +45,7 @@
       case 'create': return p.t || `+ ${ENT(p.e)?.singular || p.e}`;
       case 'view': case 'module': return p.t || String(p.id);
       case 'link': return p.t || String(p.href);
+      case 'wiki': return p.t || String(p.key);
       default: return '';
     }
   }
@@ -57,6 +64,7 @@
     if (p.k === 'value') return [h('span', { class: 'q-chip q-val' }, cut(label(p)))];
     if (p.k === 'link') return [h('span', { class: 'q-box' }, p.i ? h('span', { class: 'q-emoji solo' }, p.i) : icon('link')), h('span', { class: 'q-chip' }, cut(label(p)))];
     if (p.k === 'create') return [h('span', { class: 'q-box' }, icon('create'), modGlyph(p.e) || navImg(p.e) ? icoEl(p.e, undefined, 'q-emoji') : null), h('span', { class: 'q-chip' }, cut(label(p)))];
+    if (p.k === 'wiki') return [h('span', { class: 'q-box' }, icoEl('wiki', undefined, 'q-emoji solo')), h('span', { class: 'q-chip' }, cut(label(p)))];
     return [h('span', { class: 'q-box' }, icon(p.k)), h('span', { class: 'q-chip mono' }, cut(label(p)))];
   }
 
@@ -98,12 +106,31 @@
     if (tok) copy(tok).then(ok => toast(ok ? t('q.copied', { token: tok }) : t('q.clip_failed'), ok ? '' : 'warn'));
   }
 
-  /** The payload under the pointer, parsed now; null if none. */
+  /** The payload under the pointer, parsed now; null if none. The nearest `data-q` (on the element or around it)
+   *  wins — a title cell's address never shadows its row's record; only outside any `data-q` does an address count. */
   function under() {
     if (px < 0) return null;
-    const el = document.elementFromPoint(px, py)?.closest('[data-q]');
-    if (!el) return null;
-    try { return JSON.parse(el.dataset.q); } catch { return null; }
+    const at = document.elementFromPoint(px, py);
+    const qe = at?.closest('[data-q]');
+    if (qe) { try { return JSON.parse(qe.dataset.q); } catch { return null; } }
+    const he = at?.closest('[data-href]');
+    return he ? hrefPay(he.dataset.href, he.dataset.title) : null;
+  }
+
+  /** An element that opens something (data-href, app.js) but stamps no data-q — Start cards, sidebar pins, crumbs,
+   *  document chips, quick-search hits, every wiki slot and link — is grabbable by its address: record
+   *  `#e=<e>&re=<e>&row=<id>`, view `#e=<e>&v=<id>`, entity `#e=<e>`, module page `#<page>`, wiki entry
+   *  `#wiki=<key>` (app.js wikiPay). Anything else (the wiki index, documents, external) → null. */
+  function hrefPay(href, title) {
+    const a = /^#(.*)$/.exec(href || ''); if (!a) return null;
+    const q = new URLSearchParams(a[1]), t = String(title || '');
+    if (q.has('wiki')) return wikiPay(q.get('wiki'));
+    const re = q.get('re'), row = +q.get('row'), e = q.get('e'), v = +q.get('v');
+    if (re && row && ENT(re)) return { k: 'record', e: re, id: row, t };
+    if (e && v && M.views?.some(x => x.id === v)) return { k: 'view', id: v, t: M.views.find(x => x.id === v).name };
+    if (e && ENT(e) && [...q.keys()].length === 1) return { k: 'module', id: e, t: ENT(e).label };
+    const pg = /^[a-z]+$/.test(a[1]) && zw.pages[a[1]];
+    return pg ? { k: 'module', id: a[1], t: pg.title } : null;
   }
 
   /** Q must not fire while Philip types or a dialog/editor owns the keyboard. */

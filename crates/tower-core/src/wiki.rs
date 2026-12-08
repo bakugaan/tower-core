@@ -1208,10 +1208,10 @@ pub const CONCEPTS: &[Concept] = &[
     },
     Concept {
         key: "ui:pipette", name: "Pipette (Q)", icon: "💧", group: "Navigate", kinds: &["UI"], adrs: &["0011", "0021"],
-        stats: &[("Key (keyboard)","Q"), ("Token","@{APP_NAME}/<entity>:<id> \"title\" · @{APP_NAME}/file:<sha> · @{APP_NAME}/view:<id> — on the clipboard")],
-        how: &[("Grab","Q over a row, value, file, view or action"), ("Drop","click a target: bind a slot, link, copy the value, run the action; Cmd/Ctrl+click keeps it armed"), ("Hand to an agent","paste the token into Hermes — one MCP get resolves it"), ("Clear","Esc or right-click")],
-        chain: &[("resolve.js qRef(el)","DOM element → payload (data-q, else data-href)"), ("quickbar.js token()","payload → clipboard token (grammar v2)"), ("drop resolver","bind · link · copy · run action · zw.registerDrop of a module")],
-        src: &[("crates/tower-web/ui/quickbar.js","grab · ghost · token · drop"), ("crates/tower-core/ui/resolve.js","qRef · wikiRef")],
+        stats: &[("Key (keyboard)","Q"), ("Token","@{APP_NAME}/<entity>:<id> \"title\" · @{APP_NAME}/file:<sha> · @{APP_NAME}/view:<id> · @{APP_NAME}/<entity> · @{APP_NAME}/page:<id> · @{APP_NAME}/wiki:<key> — on the clipboard")],
+        how: &[("Grab","Q over a row, value, file, view, module, action or wiki entry"), ("Drop","click a target: bind a slot, link, copy the value, run the action; Cmd/Ctrl+click keeps it armed"), ("Hand to an agent","paste the token into Hermes — MCP get (record) or find (view, entity) resolves it"), ("Clear","Esc or right-click")],
+        chain: &[("quickbar.js under()","element under the pointer → payload (nearest data-q, else its data-href address)"), ("quickbar.js token()","payload → clipboard token (grammar v2)"), ("drop resolver","bind · link · copy · run action · zw.registerDrop of a module")],
+        src: &[("crates/tower-web/ui/quickbar.js","grab · ghost · token · drop · address fallback"), ("crates/tower-web/ui/app.js","payload helpers qRec · qCell · wikiPay")],
         refs: &["ui:quickbar", "ui:wiki"],
     },
     Concept {

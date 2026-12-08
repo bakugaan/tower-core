@@ -150,6 +150,7 @@ fn def_find() -> Value {
         &format!("{}{}", texts().find, " Filter = one condition {field, cmp, value} or a group {op: \"and\"|\"or\", items: [...]}. cmp by kind — text: contains, not_contains, eq, neq, starts; number/money: eq, neq, gt, gte, lt, lte; select/status: is_any, is_none (value = list of option names); multi: has_any; checkbox: eq (true/false); date: on, before, after, on_or_before, on_or_after (YYYY-MM-DD) or relative (value: today, this_week, last_week, this_month, last_month, this_year, past_7_days, past_30_days, next_7_days, ...); relation: rel_has (ids), contains (title text); any kind: empty, not_empty. Returns id, version, title and the requested fields."),
         json!({"type": "object", "properties": {
             "database": {"type": "string", "enum": db_enum()},
+            "view": {"type": "integer", "description": "id of a saved view (pipette token `@<app>/view:<id>`): its database, filter, sort and columns; filter/sort/fields given here refine it"},
             "query": {"type": "string", "description": texts().find_query},
             "filter": {"type": "object"},
             "sort": {"type": "array", "items": {"type": "object", "properties": {"field": {"type": "string"}, "dir": {"type": "string", "enum": ["asc", "desc"]}}, "required": ["field"]}},
@@ -351,7 +352,7 @@ impl<'a> Core<'a> {
     fn find(&self, a: &Value) -> Result<Value> {
         let text = a["query"].as_str().unwrap_or("").trim().to_string();
         let lim = limit(a, 25);
-        if a["database"].is_null() {
+        if a["database"].is_null() && a["view"].is_null() {
             if text.len() < 2 {
                 bail!("give a database, or a query of at least 2 characters");
             }
@@ -362,13 +363,43 @@ impl<'a> Core<'a> {
             }).collect();
             return Ok(json!({"hits": hits}));
         }
-        let e = entity(a)?;
+        // a saved view (pipette token `@<app>/view:<id>`): its entity, filter, sorts and columns are the base;
+        // the caller's filter is ANDed on top, its sort / fields replace the view's
+        let view = match a["view"].as_i64() {
+            Some(vid) => Some(self.db.read(|c| {
+                Ok(c.query_row("SELECT entity, name, config FROM views WHERE id = ?", [vid], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+                })
+                .optional()?)
+            })?.ok_or_else(|| anyhow!("view {vid} not found"))?),
+            None => None,
+        };
+        let e = match &view {
+            Some((ek, ..)) => {
+                if a["database"].as_str().is_some_and(|d| d != ek) {
+                    bail!("view {} belongs to database {ek}", a["view"]);
+                }
+                registry().get(ek).ok_or_else(|| anyhow!("view {} has unknown database {ek}", a["view"]))?
+            }
+            None => entity(a)?,
+        };
         let mut cfg = json!({});
+        if let Some((_, _, vc)) = &view {
+            let vc: Value = serde_json::from_str(vc).unwrap_or(json!({}));
+            for k in ["filter", "sorts", "columns"] {
+                if !vc[k].is_null() {
+                    cfg[k] = vc[k].clone();
+                }
+            }
+        }
         // the default 8 columns may hide the field the caller is after — tell it what exists,
         // so a follow-up find with an explicit fields list is one call, not a guessing game
         let hint = field_hints(e);
         if !a["filter"].is_null() {
-            cfg["filter"] = a["filter"].clone();
+            cfg["filter"] = match cfg["filter"].take() {
+                Value::Null => a["filter"].clone(),
+                base => json!({"op": "and", "items": [base, a["filter"].clone()]}),
+            };
         }
         if !a["sort"].is_null() {
             cfg["sorts"] = a["sort"].clone();
@@ -434,8 +465,9 @@ impl<'a> Core<'a> {
                 json!({"id": r.id, "version": r.v, "title": r.t, "values": vals})
             })
             .collect();
-        let explicit = a["fields"].as_array().is_some();
-        Ok(json!({"database": e.key, "total": total, "returned": rows.len(), "rows": rows,
+        let explicit = a["fields"].as_array().is_some() || view.is_some();
+        let vname = view.as_ref().map(|(_, n, _)| n.clone());
+        Ok(json!({"database": e.key, "view": vname, "total": total, "returned": rows.len(), "rows": rows,
                   "field_keys": if explicit { Value::Null } else { json!(hint) }}))
     }
 

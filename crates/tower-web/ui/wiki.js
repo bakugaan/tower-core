@@ -339,7 +339,7 @@ function wikiPage(p, trace = null) {
   const rec = p.record;
   box.replaceChildren(...nn([   // replaceChildren (unlike h) would print a null as text
     trace ? wikiCard(trace, p) : null,
-    h('div', { class: 'wk-head' }, wkIc(p.key, p.icon, 'wk-hic'), h('div', {},
+    h('div', { class: 'wk-head', 'data-q': p.none ? null : qPay(wikiPay(p.key, p.name)) }, wkIc(p.key, p.icon, 'wk-hic'), h('div', {},
       h('div', { class: 'wk-name' }, p.name, h('span', { class: 'wk-kinds' }, ` (${(p.kinds || []).join('/')})`)),
       h('div', { class: 'wk-key mono' }, p.none ? trace.el.tag : p.key))),
     p.place ? wikiPlace(p.place) : null,
