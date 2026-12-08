@@ -1148,6 +1148,7 @@ function renderCorner() {
     ct.replaceChildren(...tools.map(x => {
       const b = h('button', { class: 'cbtn', type: 'button', 'data-tool': x.id, title: x.title || null, 'aria-label': x.title || x.id, ...(x.attrs || {}) }, x.key ? icoEl(x.key, undefined, 'cic') : h('span', { class: 'cic' }, x.icon), x.badge?.el || null);
       b.addEventListener('click', e => { e.stopPropagation(); x.onClick?.(b, e); });
+      b._door = x.key;   // cornerIcons() repaints the door icon in place (the buttons are built once)
       return b;
     }));
     let st = localStorage.getItem('zw-corner');
@@ -1160,6 +1161,10 @@ function renderCorner() {
   cornerFold();
 }
 zw.corner.refresh = () => { if (M) renderCorner(); };
+/** A door's icon changed (repaintDoors): the corner's tool buttons are built once, so swap their door icons in place. */
+function cornerIcons() {
+  for (const b of document.querySelectorAll('#corner .cbtn')) if (b._door) $('.cic', b)?.replaceWith(icoEl(b._door, undefined, 'cic'));
+}
 function cornerFold() {
   const c = $('#corner'), cx = $('.cx', c), f = c.classList.contains('folded');
   cx.title = t(f ? 'corner.expand' : 'corner.collapse'); cx.setAttribute('aria-label', cx.title);
@@ -3118,10 +3123,10 @@ function doorSettings(k) {
   document.addEventListener('keydown', kd, true);
   document.body.append(bg); closeB.focus();
 }
-/** A door setting changed: this window's door surfaces show it now — nav (+ corner), quickbar, work tabs, Start's
+/** A door setting changed: this window's door surfaces show it now — nav, corner tools, quickbar, work tabs, Start's
  *  module row and the page title; every other surface picks it up on its next render. */
 function repaintDoors() {
-  if (!S.win) { renderSide(); zw.q?.paint(); wtRender(); const d = S.start && $('#view .sdoors'); if (d) d.replaceWith(startDoors()); }
+  if (!S.win) { renderSide(); cornerIcons(); zw.q?.paint(); wtRender(); const d = S.start && $('#view .sdoors'); if (d) d.replaceWith(startDoors()); }
   const ti = $('#title > .dico'); if (ti && pageTitle.key != null) ti.replaceWith(icoEl(pageTitle.key, undefined, 'dico'));
 }
 async function showStart() {
