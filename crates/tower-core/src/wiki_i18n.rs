@@ -411,6 +411,7 @@ const DE: &[(&str, &str)] = &[
     ("Entries", "Einträge"),
     ("Page", "Seite"),
     ("Right-click the page title", "Rechtsklick auf den Seitentitel"),
+    ("Right-click a module in the nav or Start's Modules row → its settings dialog (icon upload) instead of this menu", "Rechtsklick auf ein Modul in der Navigation oder in der Modulzeile von Start → sein Einstellungsdialog (Symbol hochladen) statt dieses Menüs"),
     ("„In neuem Tab / Fenster öffnen“ · „Link kopieren“ · „Mit Programm öffnen“ / „Herunterladen“ · „Im Wiki erklären“ · „An Seitenleiste anheften“ / „Von Seitenleiste lösen“ (any record, view, database, module page, document, wiki page — not Start or a front door) · „Löschen“ (last; a record in the live view → trash, undo toast)", "In neuem Tab / Fenster öffnen · Link kopieren · Mit Programm öffnen / Herunterladen · Im Wiki erklären · An Seitenleiste anheften / Von Seitenleiste lösen (jeder Datensatz, jede Ansicht, Datenbank, Modulseite, jedes Dokument, jede Wiki-Seite — nicht Start oder ein fester Eintrag der Navigation) · Löschen (zuletzt; ein Datensatz der offenen Ansicht → Papierkorb, Rückgängig-Toast)"),
     ("the one rule of what can be pinned to the sidebar", "die eine Regel, was an die Seitenleiste angeheftet werden kann"),
     ("one capture contextmenu listener on [data-href]", "ein capture-contextmenu-Listener auf [data-href]"),

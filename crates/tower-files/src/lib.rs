@@ -188,6 +188,31 @@ pub fn mime_for(ext: &str) -> &'static str {
     }
 }
 
+/// Edge of a door icon (`icon_png`): square, sharp on a 2× screen at the largest door surface (64 px CSS).
+pub const ICON_SIZE: u32 = 128;
+
+/// A door icon from an uploaded picture (PNG, JPEG, GIF, WebP; the first frame of an animation): EXIF orientation
+/// applied, scaled down to fit `ICON_SIZE` (never up), centred on a transparent square → PNG bytes. Anything else
+/// (SVG, PDF, …) is refused, so no script-capable file ever becomes an icon.
+pub fn icon_png(bytes: &[u8]) -> Result<Vec<u8>> {
+    use image::ImageDecoder;
+    anyhow::ensure!(matches!(sniff(bytes).0, "png" | "jpg" | "gif" | "webp"), "not a PNG, JPEG, GIF or WebP picture");
+    let mut dec = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?.into_decoder()?;
+    let orient = dec.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut img = image::DynamicImage::from_decoder(dec)?;
+    img.apply_orientation(orient);
+    if img.width() > ICON_SIZE || img.height() > ICON_SIZE {
+        img = img.thumbnail(ICON_SIZE, ICON_SIZE);
+    }
+    let (w, h) = (img.width(), img.height());
+    let side = w.max(h);
+    let mut sq = image::RgbaImage::new(side, side);
+    image::imageops::overlay(&mut sq, &img.to_rgba8(), ((side - w) / 2) as i64, ((side - h) / 2) as i64);
+    let mut out = vec![];
+    sq.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)?;
+    Ok(out)
+}
+
 /// Browsers cannot display HEIC (iPhone) or camera RAW (Canon CR2), so those became blank tiles
 /// (2026-11-01, e.g. AD-1565). Returns JPEG bytes for them, `None` for everything else.
 pub fn normalize(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
@@ -449,5 +474,22 @@ mod tests {
         // backfill finds nothing left to do
         assert_eq!(super::backfill_skp_previews(&store, &c).unwrap().0, 0);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn icon_is_a_centred_square_png_never_upscaled() {
+        let size = |b: &[u8]| { let i = image::load_from_memory(b).unwrap(); (i.width(), i.height()) };
+        // wide picture → scaled to fit, padded to a square with transparent bands above and below
+        let wide = super::icon_png(&png(400, 200)).unwrap();
+        assert_eq!(super::sniff(&wide).0, "png");
+        assert_eq!(size(&wide), (super::ICON_SIZE, super::ICON_SIZE));
+        let px = image::load_from_memory(&wide).unwrap().to_rgba8();
+        assert_eq!(px.get_pixel(64, 2)[3], 0, "padding is transparent");
+        assert_eq!(px.get_pixel(64, 64).0, [200, 30, 30, 255], "picture in the middle");
+        // small picture keeps its pixels (square of its longer edge)
+        assert_eq!(size(&super::icon_png(&png(20, 32)).unwrap()), (32, 32));
+        // not a picture → refused
+        assert!(super::icon_png(b"<svg xmlns='http://www.w3.org/2000/svg'/>").is_err());
+        assert!(super::icon_png(b"%PDF-1.4").is_err());
     }
 }

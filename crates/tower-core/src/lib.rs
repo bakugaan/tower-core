@@ -2,6 +2,7 @@
 //! view queries, writes with version check, audit log, undo and trash.
 
 pub mod app;
+pub mod door_settings;
 pub mod module;
 pub mod prefs;
 pub mod query;
@@ -33,10 +34,13 @@ pub const TOWER: &str = "tower";
 
 /// The kernel baseline: its tables in their final shape, `CREATE … IF NOT EXISTS`. Runs AFTER the modules'
 /// migrations, so on a DB whose domain migrations already created these tables it is a no-op.
-pub const MIGRATIONS: &[Migration] = &[Migration { name: "001_kernel", sql: include_str!("../migrations/tower/001_kernel.sql") }];
+pub const MIGRATIONS: &[Migration] = &[
+    Migration { name: "001_kernel", sql: include_str!("../migrations/tower/001_kernel.sql") },
+    Migration { name: "002_door_settings", sql: include_str!("../migrations/tower/002_door_settings.sql") },
+];
 
-/// The tables `tower/001_kernel` creates.
-pub const KERNEL_TABLES: &[&str] = &["meta", "users", "sessions", "login_failures", "files", "views", "batches", "audit_log", "user_prefs", "documents", "prop_options"];
+/// The tables the kernel migrations create.
+pub const KERNEL_TABLES: &[&str] = &["meta", "users", "sessions", "login_failures", "files", "views", "batches", "audit_log", "user_prefs", "documents", "prop_options", "door_settings"];
 
 /// `_migrations.module` of the domain migrations before the domain left the kernel (until 0.11.17).
 const LEGACY_CORE: &str = "core";

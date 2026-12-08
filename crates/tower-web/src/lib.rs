@@ -312,6 +312,7 @@ async fn meta(State(st): S, axum::Extension(u): axum::Extension<User>) -> R<Json
         "options": options,
         "views": views_json(&st.db, Some(&u.name))?,
         "me": {"name": u.name, "prefs": st.db.read(|c| tower_core::prefs::all(c, &u.name))?},
+        "door_settings": st.db.read(|c| tower_core::door_settings::all(c))?,
         "app": {"name": st.spec.app.name, "home": st.spec.home, "nav": st.spec.nav, "lang": st.spec.lang, "layout": st.spec.layout.as_str(), "corner": st.spec.corner && !st.spec.corner_off.contains(&u.name.as_str())},
         "lang": st.spec.lang,
         "app_version": st.spec.app.version,
@@ -509,6 +510,40 @@ async fn order_views(State(st): S, axum::Extension(u): axum::Extension<User>, Js
 async fn put_pref(State(st): S, axum::Extension(u): axum::Extension<User>, Path(key): Path<String>, Json(v): Json<Value>) -> R<Json<Value>> {
     st.db.write(|c| tower_core::prefs::set(c, &u.name, &key, &v))?;
     Ok(Json(json!({"ok": true})))
+}
+
+// ── door settings ───────────────────────────────────────────────────────────
+// The settings overlay of a door (right-click on it in the nav / Start's module row). App-wide, not audited; every
+// change is broadcast as `{kind: "doors", door_settings}` so every open window repaints its doors.
+
+fn door_changed(st: &AppState) -> R<Json<Value>> {
+    let all = st.db.read(|c| tower_core::door_settings::all(c))?;
+    let _ = st.events.send(json!({"kind": "doors", "door_settings": all}).to_string());
+    Ok(Json(json!({"door_settings": all})))
+}
+
+/// `POST /api/doors/{door}/icon` (multipart, first file part): the picture becomes the door's icon — a square PNG
+/// (`tower_files::icon_png`) in the file store; anything but PNG/JPEG/GIF/WebP is refused with 400.
+async fn door_icon_set(State(st): S, axum::Extension(u): axum::Extension<User>, Path(door): Path<String>, mut mp: Multipart) -> R<Json<Value>> {
+    if !tower_core::door_settings::valid_door(&door) {
+        return Err(bad("bad door"));
+    }
+    let field = mp.next_field().await.map_err(|e| bad(&e.to_string()))?.ok_or_else(|| bad("no file"))?;
+    let fname = field.file_name().map(String::from);
+    let bytes = field.bytes().await.map_err(|e| bad(&e.to_string()))?;
+    let png = tokio::task::spawn_blocking(move || tower_files::icon_png(&bytes)).await.map_err(|e| anyhow!("{e}"))?.map_err(|e| bad(&e.to_string()))?;
+    let store = st.store.clone();
+    st.db.write(|c| {
+        let s = store.put(c, &png, fname.as_deref(), None)?;
+        tower_core::door_settings::set(c, &door, "icon", &json!(format!("{}.{}", s.sha, s.ext)), &u.name)
+    })?;
+    door_changed(&st)
+}
+
+/// `DELETE /api/doors/{door}/icon`: back to the door's own icon (the uploaded file stays in the store).
+async fn door_icon_clear(State(st): S, axum::Extension(u): axum::Extension<User>, Path(door): Path<String>) -> R<Json<Value>> {
+    st.db.write(|c| tower_core::door_settings::set(c, &door, "icon", &Value::Null, &u.name)).map_err(|e| bad(&e.to_string()))?;
+    door_changed(&st)
 }
 
 // ── rows ────────────────────────────────────────────────────────────────────
@@ -1120,6 +1155,7 @@ pub fn router(st: Arc<AppState>, app_routes: Router<Arc<AppState>>) -> Router {
         .route("/api/views/order", axum::routing::put(order_views))
         .route("/api/views/{id}", axum::routing::put(update_view).delete(delete_view))
         .route("/api/prefs/{key}", axum::routing::put(put_pref))
+        .route("/api/doors/{door}/icon", post(door_icon_set).delete(door_icon_clear))
         .route("/api/rows/{entity}", post(create_row))
         .route("/api/rows/{entity}/{id}", get(get_row).patch(patch_row))
         .route("/api/rows/{entity}/{id}/tip", get(get_tip))

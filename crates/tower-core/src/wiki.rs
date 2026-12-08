@@ -1177,7 +1177,7 @@ pub const CONCEPTS: &[Concept] = &[
     Concept {
         key: "ui:context-menu", name: "Right-click menu", icon: "☰", group: "Navigate", kinds: &["UI"], adrs: &["0013"],
         stats: &[("Where","every element with data-href")],
-        how: &[("Open","Right-click a row, card, link, document"), ("Page","Right-click the page title"), ("Entries","„In neuem Tab / Fenster öffnen“ · „Link kopieren“ · „Mit Programm öffnen“ / „Herunterladen“ · „Im Wiki erklären“ · „An Seitenleiste anheften“ / „Von Seitenleiste lösen“ (any record, view, database, module page, document, wiki page — not Start or a front door) · „Löschen“ (last; a record in the live view → trash, undo toast)")],
+        how: &[("Open","Right-click a row, card, link, document"), ("Page","Right-click the page title"), ("Module","Right-click a module in the nav or Start's Modules row → its settings dialog (icon upload) instead of this menu"), ("Entries","„In neuem Tab / Fenster öffnen“ · „Link kopieren“ · „Mit Programm öffnen“ / „Herunterladen“ · „Im Wiki erklären“ · „An Seitenleiste anheften“ / „Von Seitenleiste lösen“ (any record, view, database, module page, document, wiki page — not Start or a front door) · „Löschen“ (last; a record in the live view → trash, undo toast)")],
         chain: &[("app.js ctxMenu(el, x, y)","one capture contextmenu listener on [data-href]"), ("app.js slotOfHref(href)","the one rule of what can be pinned to the sidebar"), ("openIn(…, 'system')","Desktop: open_system (Tauri) · browser: download")],
         src: &[("crates/tower-web/ui/app.js","ctxMenu · ctxHints · openSystem · slotOfHref")],
         refs: &["ui:worktabs", "ui:wiki"],

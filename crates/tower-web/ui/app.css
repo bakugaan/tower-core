@@ -457,6 +457,16 @@ body.has-wt #detail:not([data-mode="center"]) { top: var(--wt-h, 0px); }
 .ask-msg { white-space: pre-line; line-height: 1.45; margin-bottom: 16px; }
 .ask-btns { display: flex; justify-content: flex-end; gap: 8px; }
 .ask-ck { display: flex; align-items: center; gap: 6px; margin: 10px 0 14px; cursor: pointer; }
+/* Door settings (doorSettings in app.js): the .ask modal — the door's icon + name on top, one row per setting */
+.door-set { min-width: 360px; }
+.door-set .ds-head { display: flex; align-items: center; gap: 8px; font-weight: 600; margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.door-set .ds-head .muted { font-weight: 400; margin-left: auto; }
+.door-set .ds-row { display: flex; align-items: center; gap: 8px; }
+.door-set .ds-lbl { min-width: 56px; color: var(--muted); }
+.door-set .ds-ico { width: 48px; height: 48px; flex: none; display: flex; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: var(--radius); font-size: 28px; }
+.door-set .ds-ico .ico-img { width: 40px; height: 40px; object-fit: contain; }
+.door-set .ds-hint { font-size: var(--fs-xs); margin: 8px 0 14px; }
+.door-set .btn[hidden] { display: none; }
 .start { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; padding: 14px; }
 .scard { display: flex; align-items: center; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); cursor: pointer; min-width: 0; }
 .scard:hover { border-color: var(--line-strong); background: var(--raised); }
