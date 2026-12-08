@@ -2501,11 +2501,22 @@ async function openDetailPanel(ek, id, refresh = false, opt = {}) {
     h('button', { class: `btn sm ${noteMode === 'edit' ? 'on' : ''}`, title: t('note.edit'), onclick: () => { if (noteMode !== 'edit') editNote(); } }, t('edit')));
   note.append(h('div', { class: 'section-h' }, t('view.note'), noteTools), md);
   body.append(note);
-  // history
+  // history — a long log makes the page unwieldy: show the 5 newest lines, the rest behind a toggle
+  // (the History page, Alt-View, keeps showing the whole audit log)
   if (d.history?.length) {
+    const line = x => h('div', { class: actorCls(x.actor) }, `${fmtDate(x.ts)} · `, h('span', { class: 'who' }, x.actor), ` · ${x.action}${x.field ? ' ' + (FLD(ek, x.field)?.label || x.field) : ''}`, x.action === 'update' && x.field !== '_note' ? `: ${short(x.old)} → ${short(x.new)}` : '');
     const hist = h('div', { class: 'hist' });
-    d.history.forEach(x => hist.append(h('div', { class: actorCls(x.actor) }, `${fmtDate(x.ts)} · `, h('span', { class: 'who' }, x.actor), ` · ${x.action}${x.field ? ' ' + (FLD(ek, x.field)?.label || x.field) : ''}`, x.action === 'update' && x.field !== '_note' ? `: ${short(x.old)} → ${short(x.new)}` : '')));
+    d.history.slice(0, 5).forEach(x => hist.append(line(x)));
     body.append(h('div', { class: 'section-h' }, t('detail.history')), hist);
+    if (d.history.length > 5) {
+      const rest = h('div', { class: 'hist', hidden: true });
+      const more = h('button', { class: 'btn sm', type: 'button', style: 'margin:6px 0' });
+      const paint = () => { more.textContent = rest.hidden ? `${t('detail.history.more')} (${d.history.length - 5})` : t('detail.history.less'); };
+      paint();
+      more.onclick = () => { rest.hidden = !rest.hidden; paint(); };
+      d.history.slice(5).forEach(x => rest.append(line(x)));
+      body.append(rest, more);
+    }
   }
   body.append(h('div', { class: 'muted', style: 'font-size:var(--fs-sm);margin-top:14px' }, t('meta.created_edited', { created: fmtDate(d.created_at), edited: fmtDate(d.updated_at), version: d.version })));
   box.append(head, body);
