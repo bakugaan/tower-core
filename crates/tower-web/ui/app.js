@@ -367,12 +367,22 @@ function wipeCaches() {
 }
 /** The kernel's service worker (ADR 0048). A new worker taking over = a deploy changed the shell → offer a reload
  *  (never forced: an open editor would lose its input); the first install takes control too but changes nothing.
- *  No service worker support → the app works without a cache. */
+ *  No service worker support → the app works without a cache. A server that answers but serves no /sw.js (rolled
+ *  back to a build without one) would leave the installed worker serving its cached shell forever: then the worker
+ *  and every cache go and the page reloads from the network once. Offline (no answer) keeps everything. */
 function swInit() {
   const sw = navigator.serviceWorker; if (!sw) return;
   let had = !!sw.controller;
   sw.addEventListener('controllerchange', () => { if (had) toast(t('update.ready'), '', [t('update.reload'), () => location.reload()]); had = true; });
   sw.register('/sw.js').catch(() => {});
+  // register() of an active worker checks nothing itself: one HEAD tells whether the server still serves a worker
+  fetch('/sw.js', { method: 'HEAD', cache: 'no-store' }).then(async r => {
+    if (r.status !== 404 && !r.redirected) return;   // 502/503/504 = the backend is down behind the proxy: offline
+    sw.controller?.postMessage('drop');   // in-flight reads must not write the caches back after they are deleted
+    for (const g of await sw.getRegistrations()) await g.unregister();
+    for (const k of await caches.keys()) if (k.startsWith('zw-')) await caches.delete(k);
+    if (had) location.reload();
+  }).catch(() => {});   // no answer = offline: keep everything
   navigator.storage?.persist?.().catch(() => {});
 }
 /** Fresh /api/meta after a stale one (boot from the cache) or a reconnect: swap it in, repaint the chrome. The tabs

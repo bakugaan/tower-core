@@ -15,6 +15,8 @@ const SHELL = ['{{SHELL}}'];
 const SHELL_CACHE = `zw-shell-${BUILD}`, DATA = 'zw-data', IMG = 'zw-img', IMG_MAX = 3000;
 const BYPASS = new Set(['/api/login', '/api/logout', '/login', '/health', '/sw.js']);
 const OFFLINE_STATUS = new Set([502, 503, 504]);
+let dropped = false;   // the page found no /sw.js on the server (a rollback): stop intercepting and writing caches
+self.addEventListener('message', e => { if (e.data === 'drop') dropped = true; });
 
 self.addEventListener('install', e => {
   e.waitUntil((async () => {
@@ -40,7 +42,7 @@ self.addEventListener('activate', e => {
 
 self.addEventListener('fetch', e => {
   const req = e.request, url = new URL(req.url), p = url.pathname;
-  if (url.origin !== location.origin || BYPASS.has(p) || p.startsWith('/d/')) return;
+  if (dropped || url.origin !== location.origin || BYPASS.has(p) || p.startsWith('/d/')) return;
   if ((req.headers.get('accept') || '').includes('text/event-stream')) return;
   if (req.method === 'GET') {
     if (req.mode === 'navigate') { if (p === '/') e.respondWith(shell('/', req)); return; }
@@ -97,6 +99,7 @@ function keep(r, json) {
 async function store(name, key, r) {
   const h = headers(r, 'x-zw-at', String(Date.now()));
   const body = await r.blob();
+  if (dropped) return;
   await (await caches.open(name)).put(key, new Response(body, { status: r.status, statusText: r.statusText, headers: h }));
 }
 
