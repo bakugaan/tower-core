@@ -44,6 +44,8 @@ const ALLOW: &[(&str, &str, &str)] = &[
     ("app.css", "order: ", "CSS order property"),
     // Corner tools (ADR 0030) sort by their `order` field — the hook contract's sort key, not an Auftrag.
     ("app.js", "const cornerRank = x =>", "corner tool sort key (ADR 0030)"),
+    // Service Worker API (ADR 0048): `Clients.claim()` takes over the open pages — browser clients, not Kunden.
+    ("sw.js", "self.clients.claim()", "Service Worker API"),
 ];
 
 /// Names of the apps built on the kernel (assembled from parts, so this file passes its own scan).

@@ -599,6 +599,11 @@ body.has-wt #detail:not([data-mode="center"]) { top: var(--wt-h, 0px); }
 ::highlight(zf) { background-color: rgba(255,205,66,.45); color: inherit; }
 ::highlight(zf-cur) { background-color: #ff8442; color: #000; }
 
+/* ── offline (ADR 0048): badge next to the version — in a utility window in the page header — while the server is
+   unreachable; uploads are hidden (offline is read-only, every save is refused with a toast) ── */
+.offb { font: 500 var(--fs-xs)/1.4 system-ui, sans-serif; letter-spacing: 0; color: var(--warn); border: 1px solid var(--warn); border-radius: var(--radius); padding: 0 6px; margin-left: 8px; align-self: center; white-space: nowrap; }
+body.offline .drop-zone { display: none; }
+
 /* ── background-job gears + celebration (0.10.13) ── */
 #side .brand .zw-gears { display: inline-block; margin-left: 6px; vertical-align: -3px; cursor: pointer; line-height: 0; }
 .zw-gears path { fill: var(--accent); transform-box: fill-box; transform-origin: center; }

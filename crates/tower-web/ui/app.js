@@ -305,18 +305,115 @@ const qCreate = ek => qPay({ k: 'create', e: ek, t: newLabel(ek) });
 const qAct = (ek, a) => qPay({ k: 'action', a: a.id, m: a.module, e: ek, l: a.label.replace('{n}', '').trim(), ...(a.icon ? { i: a.icon } : {}) });
 const TEXTK = new Set(['title', 'text', 'email', 'phone', 'url']);
 
+/* Offline read cache (ADR 0048): /sw.js answers reads from its cache while the server is unreachable. `read: true`
+   flags a POST that only reads (cached; an unflagged POST is a write and bypasses the cache); `swr: fn` asks for
+   the cached copy at once — the request is then repeated against the server and `fn(fresh)` runs only when the
+   answer differs. Offline (an answer carried `x-zw-offline`, or a write found no server) every write is refused
+   without sending anything; the next answer from the server ends it. */
+const OFF = { on: false, at: 0 };
 async function api(path, opt = {}) {
   const o = { method: opt.method || (opt.body !== undefined ? 'POST' : 'GET'), headers: {} };
+  const read = o.method === 'GET' || !!opt.read;
+  if (!read && OFF.on) throw new Error(t('offline.no_save'));
   if (opt.body !== undefined) {
     if (opt.body instanceof FormData) o.body = opt.body;
     else { o.body = JSON.stringify(opt.body); o.headers['content-type'] = 'application/json'; }
   }
   if (o.method !== 'GET') o.headers['x-csrf'] = M?.csrf || '';
-  const r = await fetch(path, o);
+  if (opt.read && o.method !== 'GET') o.headers['x-zw-read'] = '1';
+  if (opt.swr) o.headers['x-zw-swr'] = '1';
+  let r;
+  try { r = await fetch(path, o); }
+  catch (e) { if (read) throw e; setOffline(); throw new Error(t('offline.no_save')); }
   if (r.status === 401) { location.href = '/login'; throw new Error('login'); }
+  const off = r.headers.get('x-zw-offline'), stale = r.headers.get('x-zw-stale'), down = r.status >= 502 && r.status <= 504;
+  if (off != null) setOffline(+off); else if (stale == null && !down) setOnline();
+  if (!read && down) { setOffline(); throw new Error(t('offline.no_save')); }
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) { const e = new Error(j.error || r.statusText); e.status = r.status; throw e; }
+  if (!r.ok) {
+    const e = new Error(j.offline ? t('offline.not_cached') : j.error || r.statusText); e.status = r.status;
+    if (j.offline) { e.offline = true; setOffline(); }
+    throw e;
+  }
+  if (stale != null && opt.swr) {
+    const same = x => JSON.stringify({ ...x, ms: 0 });   // /api/query's server time differs on every answer
+    api(path, { ...opt, swr: undefined }).then(f => { if (same(f) !== same(j)) opt.swr(f); }).catch(() => {});
+  }
   return j;
+}
+function setOffline(at) {
+  if (at) OFF.at = at;
+  OFF.on = true; paintOffline();
+}
+function setOnline() {
+  if (!OFF.on) return;
+  OFF.on = false; paintOffline(); resync();
+}
+/** `Offline · Stand HH:MM` (data as of the newest cached answer shown) next to the version, or in a utility
+ *  window's page header; body.offline mutes the edit affordances. */
+function paintOffline() {
+  document.body.classList.toggle('offline', OFF.on);
+  let b = $('#offb');
+  const host = S.win ? $('#top') : $('#side .brand');
+  if (!OFF.on || !host || !M) { b?.remove(); return; }
+  b ||= h('span', { id: 'offb', class: 'offb' });
+  b.textContent = t('offline.badge', { time: OFF.at ? new Date(OFF.at).toLocaleTimeString(S.lang, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) : '–' });
+  b.title = t('offline.title');
+  if (b.parentNode !== host) host.insertBefore(b, host.querySelector('.pull'));
+}
+/** Login / logout: the cached reads belong to the user who made them (an app may be shared by several users, ADR 0048). */
+function wipeCaches() {
+  return window.caches ? Promise.all(['zw-data', 'zw-img'].map(n => caches.delete(n))).catch(() => {}) : Promise.resolve();
+}
+/** The kernel's service worker (ADR 0048). A new worker taking over = a deploy changed the shell → offer a reload
+ *  (never forced: an open editor would lose its input); the first install takes control too but changes nothing.
+ *  No service worker support → the app works without a cache. */
+function swInit() {
+  const sw = navigator.serviceWorker; if (!sw) return;
+  let had = !!sw.controller;
+  sw.addEventListener('controllerchange', () => { if (had) toast(t('update.ready'), '', [t('update.reload'), () => location.reload()]); had = true; });
+  sw.register('/sw.js').catch(() => {});
+  navigator.storage?.persist?.().catch(() => {});
+}
+/** Fresh /api/meta after a stale one (boot from the cache) or a reconnect: swap it in, repaint the chrome. The tabs
+ *  only when the views changed — renderTabs rewrites the address, which would close an open record. */
+let booted = false;
+function applyMeta(m2) {
+  const views = JSON.stringify(M?.views);
+  M = m2;
+  if (!booted) return;
+  zwHook('metaRefresh', m2);
+  if (!S.win) { renderSide(); zw.q?.paint(); }
+  if (S.start) showStart();
+  else if (!S.review && !detailWin() && views !== JSON.stringify(m2.views)) { if (S.viewId != null && !curView()) selectEntity(S.entity); else if (!S.detail) renderTabs(); }
+}
+/** Back in touch with the server (offline ended, SSE reconnected): what changed meanwhile was never pushed —
+ *  re-read meta, the open view and the open record. One at a time. */
+function resync() {
+  if (!booted) return Promise.resolve();
+  return resync.p ||= (async () => {
+    const m2 = await api('/api/meta').catch(() => null); if (!m2) return;
+    applyMeta(m2);
+    if (!S.review && !detailWin() && !openEditor) load(true);
+    if (S.detail) openDetailPanel(S.detail.entity, S.detail.id, true);
+  })().finally(() => { resync.p = null; });
+}
+/** Warm-up: once per boot, idle and online, /api/meta and each nav entity's default view are read through the
+ *  worker, so they are there offline even if never opened (the first boot after login ran before the freshly
+ *  installed worker took control — it waits for that). One read at a time; same body builder as load(), so the
+ *  cache keys match. */
+async function warmUp() {
+  const sw = navigator.serviceWorker; if (!sw) return;
+  await sw.ready;
+  if (!sw.controller) await new Promise(r => sw.addEventListener('controllerchange', r, { once: true }));
+  await new Promise(r => (window.requestIdleCallback || (f => setTimeout(f, 3000)))(r, { timeout: 10000 }));
+  await api('/api/meta').catch(() => {});
+  for (const ek of M.app?.nav || []) {
+    if (OFF.on) return;
+    if (!ENT(ek)) continue;
+    const v = pickView(ek), cfg = structuredClone(v?.config || {});
+    await (isChart({ vtype: v?.type || 'table', cfg }) ? chartData(ek, cfg) : api('/api/query', { read: true, body: queryBody(ek, cfg) })).catch(() => {});
+  }
 }
 
 /** System notification for a long background job (Recherche, Image Lab) — only when the app is not the window
@@ -857,7 +954,9 @@ document.addEventListener('click', e => {
 async function boot() {
   const bootHash = location.hash;
   const bootTrail = history.state?.trail;   // reload: the record chain (ADR 0015) — renderTabs may push a fresh entry before the detail opens
-  M = await api('/api/meta');
+  swInit();
+  try { M = await api('/api/meta', { swr: applyMeta }); }   // stale-first from the offline cache, swapped when fresh differs
+  catch (e) { if (!e.offline) throw e; $('#view').replaceChildren(h('div', { class: 'empty-state' }, e.message)); return; }   // offline before anything was cached
   S.lang = M.lang || document.documentElement.lang || 'de';
   // static chrome of index.html that was rendered before /api/meta (data-t elements, ADR 0018)
   for (const el of document.querySelectorAll('[data-t]')) {
@@ -901,7 +1000,7 @@ async function boot() {
   else if (v.get('doc')) showDoc();
   else if (pg === 'start' || (!v.get('e') && hasStart())) showStart();
   else selectEntity(S.entity, v.get('v') ? +v.get('v') : null);
-  if (v.get('row')) openDetailPanel(v.get('re') || S.entity, +v.get('row'), false, { trail: bootTrail });   // boot (incl. a new window's own row) stays panel
+  if (v.get('row')) openDetailPanel(v.get('re') || S.entity, +v.get('row'), false, { trail: bootTrail, swr: true });   // boot (incl. a new window's own row) stays panel
   sse();
   $('#back').addEventListener('click', () => zw.back()); zbPaint();   // the page header's ← (index.html #top, ADR 0045 §4)
   appKeys(); xrayKeys();
@@ -946,6 +1045,8 @@ async function boot() {
     else if (!row && S.detail) { if (detailWin()) closeRecWin(); else closeDetail(); }
   });
   $('#filepick').addEventListener('change', e => { if (S.detail) upload(S.detail.entity, S.detail.id, e.target.files); e.target.value = ''; });
+  booted = true; bootSwr = false; paintOffline();
+  warmUp();
 }
 
 /** Header layout: the nav bar's height as --nav-h, so a full/side record detail starts below it (ADR 0029 §5).
@@ -1048,7 +1149,7 @@ function renderSide() {
   const homeHref = hasStart() ? '#start' : `#e=${ENT(M.app?.home) ? M.app.home : M.entities[0]?.key}`;
   side.append(h('div', { class: 'brand' }, h('a', { class: 'bname', href: homeHref, 'data-href': homeHref, 'data-title': t('start'), title: t('start'), 'data-q': qHome(), onclick: e => { if (e.button || e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); goHome(); } }, `${M.app?.name || ''}`), h('span', { class: 'ver' }, `v${M.app_version || ''}`),
     h('button', { class: 'btn sm pull', title: t('side.reload_title', { kb: zw.keys.display('app.reload') }), 'aria-label': t('side.reload_aria'), onclick: () => location.reload() }, '⤓')));
-  paintBusy();
+  paintBusy(); paintOffline();
   if (hasStart()) side.append(h('div', { class: `nav home ${S.start ? 'on' : ''}`, 'data-href': '#start', 'data-door': HOME_ID, 'data-title': 'Start', 'data-q': qHome(), onclick: () => { showStart(); $('#side').classList.remove('open'); } }, icoEl(HOME_ID), navLbl(t('start'))));
   const pins = sideSlots().map((sl, i) => [sl, i, slotTarget(sl)]).filter(x => x[2]);   // i = index in the FULL list (drag)
   pins.forEach(([sl, i, t]) => {
@@ -1108,7 +1209,7 @@ const footBox = (font = true) => h('div', { class: 'foot' },
   font ? fontRow() : null,
   h('div', { style: 'display:flex;gap:6px' },
     h('button', { class: 'btn sm', onclick: () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; localStorage.setItem('zw-theme', t); } }, t('side.theme_toggle')),
-    h('button', { class: 'btn sm', onclick: async () => { await api('/api/logout', { body: {} }); location.href = '/login'; } }, t('side.logout'))));
+    h('button', { class: 'btn sm', onclick: async () => { await api('/api/logout', { body: {} }).catch(() => {}); await wipeCaches(); location.href = '/login'; } }, t('side.logout'))));
 
 /* ── corner panel (ADR 0030) ─────────────────────────────────────────────
    #corner: fixed top-right like #qbar at the bottom, app chrome of the base window only (ADR 0029). Gauges
@@ -1189,12 +1290,15 @@ const viewsOf = ek => M.views.filter(v => v.entity === ek).sort((a, b) => !!b.ow
 const scopeTag = v => h('span', { class: `xr-only xr-key xr-scope ${v.owner ? 'priv' : ''}` }, v.owner ? t('scope.private') : t('scope.shared'));
 const sameScope = (a, b) => !!a?.owner === !!b?.owner;
 const sharedCount = ek => viewsOf(ek).filter(v => !v.owner).length;
+/** The view an entity opens with: `viewId`, else the one last open here, else the first shared one. */
+function pickView(ek, viewId) {
+  const vs = viewsOf(ek), remembered = +localStorage.getItem(`zw-view-${ek}`);
+  return vs.find(v => v.id === viewId) || vs.find(v => v.id === remembered) || vs.find(v => !v.owner) || vs[0];
+}
 function selectEntity(ek, viewId) {
   S.entity = ek; localStorage.setItem('zw-entity', ek); S.start = false; S.hist = false; S.doc = null;
   S.sel.clear(); S.trash = false; S.search = '';
-  const vs = viewsOf(ek);
-  const remembered = +localStorage.getItem(`zw-view-${ek}`);
-  const v = vs.find(v => v.id === viewId) || vs.find(v => v.id === remembered) || vs.find(v => !v.owner) || vs[0];
+  const v = pickView(ek, viewId);
   S.viewId = v?.id ?? null;
   S.cfg = structuredClone(v?.config || {});
   S.hsort = null;            // a header-click sort lives only while this view stays open
@@ -1483,22 +1587,31 @@ function filterAllows(f, field, name) {
 }
 
 /* ── loading ─────────────────────────────────────────────────────────── */
+/** The `/api/query` (and `/api/chart`) body of a view: one builder, so the offline cache key of the open view and of
+ *  the warm-up are the same bytes (ADR 0048). */
+const queryBody = (entity, config, extra = null, trash = false) => ({ entity, config, extra, trash });
 let loadSeq = 0;
+let bootSwr = true;   // the first view of a boot paints from the offline cache, then revalidates (ADR 0048)
 async function load(keepScroll = false) {
   if (S.review || detailWin()) return;   // record window: no table under the detail
-  const seq = ++loadSeq;
+  const seq = ++loadSeq, swr = bootSwr; bootSwr = false;
   const extra = S.search.trim() ? { field: '_search', cmp: '', value: S.search.trim() } : null;
   const t0 = performance.now();
   const veilT = setTimeout(() => { if (seq === loadSeq && !$('#view > .zw-veil')) $('#view').append(h('div', { class: 'zw-veil' }, loader('lg'))); }, keepScroll ? 400 : 120);
+  // a v1 chart needs only its buckets, never the rows themselves
+  const chartD = c => ({ fields: [], rows: [], groups: [], aggs: {}, ms: performance.now() - t0, chart: c });
+  const fresh = wrap => (swr ? { swr: f => { if (seq === loadSeq && !openEditor) showData(wrap(f), true, t0); } } : {});
   let d;
   try {
-    // a v1 chart needs only its buckets, never the rows themselves
-    if (isChart(S)) { const c = await chartData(S.entity, S.cfg, extra, S.trash); d = { fields: [], rows: [], groups: [], aggs: {}, ms: performance.now() - t0, chart: c }; }
-    else d = await api('/api/query', { body: { entity: S.entity, config: { ...S.cfg, ...(S.hsort ? { sorts: S.hsort } : {}) }, extra, trash: S.trash } });
+    if (isChart(S)) d = chartD(await chartData(S.entity, S.cfg, extra, S.trash, fresh(chartD)));
+    else d = await api('/api/query', { read: true, ...fresh(x => x), body: queryBody(S.entity, { ...S.cfg, ...(S.hsort ? { sorts: S.hsort } : {}) }, extra, S.trash) });
   }
   catch (e) { clearTimeout(veilT); if (seq === loadSeq) $('#view > .zw-veil')?.remove(); fail(e); return; }
   clearTimeout(veilT);
   if (seq !== loadSeq) return;
+  showData(d, keepScroll, t0);
+}
+function showData(d, keepScroll, t0) {
   S.data = d; XR.cache.clear();
   const scroller = $('#view .tbl, #view .scroll');
   const st = keepScroll && scroller ? [scroller.scrollTop, scroller.scrollLeft] : null;
@@ -2451,7 +2564,13 @@ async function openDetailPanel(ek, id, refresh = false, opt = {}) {
     box.append(h('div', { class: 'dh' }, dhLead(mode), h('span', { class: 'muted' }, icoEl(ek, undefined, 'dico'), e.singular), crumbsRec(trail)), h('div', { class: 'db' }, waitBox()));
   }
   let d;
-  try { d = await api(`/api/rows/${ek}/${id}`); } catch (err) { if (seq === detailSeq) { if (detailWin() && !refresh) $('.db', box)?.replaceChildren(h('div', { class: 'muted' }, String(err?.message || err))); else if (!refresh) closeDetail(); fail(err); } return; }
+  try { d = await api(`/api/rows/${ek}/${id}`, opt.swr ? { swr: () => openDetailPanel(ek, id, true) } : {}); }
+  catch (err) {
+    if (seq !== detailSeq) return;
+    if (err.offline && !refresh) { $('.db', box)?.replaceChildren(h('div', { class: 'muted pad' }, err.message)); return; }   // offline, never opened: the frame stays and says so
+    if (detailWin() && !refresh) $('.db', box)?.replaceChildren(h('div', { class: 'muted' }, String(err?.message || err))); else if (!refresh) closeDetail();
+    fail(err); return;
+  }
   if (seq !== detailSeq || (!refresh && !box.classList.contains('open'))) return;   // superseded or closed meanwhile
   S.detail = { entity: ek, id, row: d };
   const pinned = sideSlots().find(x => sameSlot(x, { kind: 'record', id: `${ek}:${id}` }));   // a record pin's label follows the title (ADR 0010 amendment 6)
@@ -2624,7 +2743,7 @@ const short = v => { const s = Array.isArray(v) ? v.join(', ') : v == null ? '�
 function closeDetail() { detailSeq++; $('#detail').classList.remove('open'); $('#peekbg').classList.remove('open'); S.detail = null; markActive(); history.replaceState(null, '', baseHash()); }
 async function linkedView(sec, te, fk, id, label, cols) {
   const fields = [...cols, 'cover'].filter(k => FLD(te, k));
-  const d = await api('/api/query', { body: { entity: te, config: { columns: fields.map(f => ({ field: f })), aggs: cols.includes('total') ? { total: 'sum' } : cols.includes('sale_price') ? { sale_price: 'sum' } : {}, sorts: FLD(te, 'date') ? [{ field: 'date', dir: 'desc' }] : [] }, extra: { field: fk, cmp: 'rel_has', value: [id] } } }).catch(() => null);
+  const d = await api('/api/query', { read: true, body: { entity: te, config: { columns: fields.map(f => ({ field: f })), aggs: cols.includes('total') ? { total: 'sum' } : cols.includes('sale_price') ? { sale_price: 'sum' } : {}, sorts: FLD(te, 'date') ? [{ field: 'date', dir: 'desc' }] : [] }, extra: { field: fk, cmp: 'rel_has', value: [id] } } }).catch(() => null);
   if (!d || !d.rows.length) return;
   const box = h('div', { class: 'linked' });
   for (const r of d.rows.slice(0, 100)) {
@@ -3176,7 +3295,7 @@ async function showStart() {
       t.key ? icoEl(t.key, undefined, 'ic') : h('span', { class: 'ic' }, t.icon), h('div', { class: 'grow' }, h('div', { class: 'nm' }, t.title), h('div', { class: 'muted small' }, t.subKey ? icoEl(t.subKey, undefined, 'dico') : null, t.sub)), n,
       gear(s, i, t));
     dragWire(card, i);
-    if (t.view) api('/api/query', { body: { entity: t.view.entity, config: t.view.config } }).then(d => { n.textContent = `${d.rows?.length ?? ''}`; }).catch(() => { n.textContent = ''; });
+    if (t.view) api('/api/query', { read: true, body: { entity: t.view.entity, config: t.view.config } }).then(d => { n.textContent = `${d.rows?.length ?? ''}`; }).catch(() => { n.textContent = ''; });
     grid.append(card);
   }
   box.append(h('div', { class: 'scroll' }, doors, grid));
@@ -3226,7 +3345,7 @@ function rowTable(host, spec) {
     const cfg = { columns, wrap_cols: spec.wrap_cols || [], frozen: spec.frozen ?? 1, ...(spec.sorts ? { sorts: spec.sorts } : {}) };
     let d = { fields: [], rows: [], aggs: {}, groups: [] };
     if (ids.length) {
-      try { d = await api('/api/query', { body: { entity: spec.entity, config: cfg, extra: { field: '_ids', cmp: '', value: ids } } }); }
+      try { d = await api('/api/query', { read: true, body: { entity: spec.entity, config: cfg, extra: { field: '_ids', cmp: '', value: ids } } }); }
       catch { host.replaceChildren(h('div', { class: 'muted pad' }, t('load.failed'))); return; }
     }
     if (!spec.sorts) { const pos = new Map(ids.map((id, i) => [id, i])); d.rows.sort((a, b) => (pos.get(a.id) ?? 1e9) - (pos.get(b.id) ?? 1e9)); }
@@ -3262,7 +3381,7 @@ function inlineSection(s, t, cardBtn, gearBtn) {
     }).catch(() => { body.innerHTML = ''; body.append(h('div', { class: 'muted pad' }, window.t('load.failed'))); });
     return sec;
   }
-  api('/api/query', { body: { entity: v.entity, config: v.config } }).then(d => {
+  api('/api/query', { read: true, body: { entity: v.entity, config: v.config } }).then(d => {
     n.textContent = `${d.rows.length}`; body.innerHTML = '';
     if (!d.rows.length) { body.append(h('div', { class: 'muted pad' }, window.t('table.no_rows_dot'))); return; }
     renderLayout(body, ctx(capRows(d, lim)));
@@ -3498,9 +3617,11 @@ function appKeys() {
 }
 
 /* ── live refresh ────────────────────────────────────────────────────── */
+let sseDown = false;   // the stream broke: its reconnect re-syncs what was missed meanwhile (ADR 0048)
 function sse() {
   const es = new EventSource('/api/events');
   let pending = null;
+  es.onopen = () => { const was = sseDown; sseDown = false; if (OFF.on) setOnline(); else if (was) resync(); };
   es.onmessage = m => {
     let ev; try { ev = JSON.parse(m.data); } catch { return; }
     if (ev.kind === 'views') { api('/api/meta').then(m2 => { M.views = m2.views; M.options = m2.options; M.me = m2.me; if (detailWin()) return; if (!S.win) zw.q?.paint(); if (S.start) showStart(); if (!S.review) { if (S.viewId != null && !curView()) { selectEntity(S.entity); return; } renderTabs(); if (vsOpen?.() && vsPage === 'views') drawVS(vsOpen()); openPop?._redraw?.(); } if (ev.options && ev.actor !== M.user && !S.review && !openEditor) load(true); }); return; }
@@ -3513,7 +3634,7 @@ function sse() {
     }
     if (ev.actor && ev.actor !== M.user) api('/api/meta').then(m2 => { M.options = m2.options; zwHook('metaRefresh', m2); });
   };
-  es.onerror = () => { es.close(); setTimeout(sse, 3000); };
+  es.onerror = () => { sseDown = true; es.close(); setTimeout(sse, 3000); };
 }
 
 /* ── page dispatch (must stay last — see note near the top) ──────────── */
@@ -3531,7 +3652,7 @@ if (PAGE === 'login') {
     e.preventDefault();
     const fd = new FormData(e.target);
     const r = await fetch('/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ user: fd.get('user'), password: fd.get('password') }) });
-    if (r.ok) location.href = '/';
+    if (r.ok) { await wipeCaches(); location.href = '/'; }
     else $('#err').textContent = (await r.json().catch(() => ({}))).error || t('err.generic');
   });
 } else boot();
