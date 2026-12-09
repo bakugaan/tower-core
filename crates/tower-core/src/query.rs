@@ -154,7 +154,11 @@ fn opt_pos(entity: &str, f: &Field) -> String {
 }
 
 fn date_range(rel: &str) -> Result<(NaiveDate, NaiveDate)> {
-    let today = Local::now().date_naive();
+    date_range_at(rel, Local::now().date_naive())
+}
+
+/// A relative date range (`today`, `this_week`, `past_30_days`, …) as inclusive first/last day, seen from `today`.
+pub fn date_range_at(rel: &str, today: NaiveDate) -> Result<(NaiveDate, NaiveDate)> {
     let wd = today.weekday().num_days_from_monday() as i64;
     let first_of = |y: i32, m: u32| NaiveDate::from_ymd_opt(y, m, 1).unwrap();
     let next_month = |d: NaiveDate| if d.month() == 12 { first_of(d.year() + 1, 1) } else { first_of(d.year(), d.month() + 1) };
@@ -423,7 +427,9 @@ impl<'a> Query<'a> {
         Ok(Query { entity, cfg, extra, fields })
     }
 
-    pub fn build(&self, trash: bool) -> Result<Built> {
+    /// The WHERE conditions of this query (trash state, the view's filter, the extra filter) and their
+    /// parameters — the one filter implementation shared by [`Query::build`] and the chart fold.
+    pub fn where_sql(&self, trash: bool) -> Result<(Vec<String>, Vec<SqlValue>)> {
         let e = self.entity;
         let mut p = Vec::new();
         let mut wheres = vec![if trash { "t.deleted_at IS NOT NULL".to_string() } else { "t.deleted_at IS NULL".to_string() }];
@@ -433,6 +439,12 @@ impl<'a> Query<'a> {
         if let Some(f) = &self.extra {
             wheres.push(node_sql(e, f, &mut p, 0)?);
         }
+        Ok((wheres, p))
+    }
+
+    pub fn build(&self, trash: bool) -> Result<Built> {
+        let e = self.entity;
+        let (wheres, p) = self.where_sql(trash)?;
         let mut sel = vec!["t.id".to_string(), "t.version".to_string(), format!("{} AS _title", e.title_expr("t"))];
         for f in &self.fields {
             sel.push(f.expr.clone());

@@ -147,6 +147,8 @@ const TOOLTIP_CSS: &str = include_str!("../ui/tooltip.css");
 const APP_JS: &str = include_str!("../ui/app.js");
 const APP_CSS: &str = include_str!("../ui/app.css");
 const VIEWS_JS: &str = include_str!("../ui/views.js");
+/// Chart layout (view type `chart`): draws the buckets of `/api/chart` as SVG, plus its view-settings part.
+const CHART_JS: &str = include_str!("../ui/chart.js");
 const WIKI_JS: &str = include_str!("../ui/wiki.js");
 /// Pipette (Q), cursor ghost, clipboard token (ADR 0011 C2/C4); its CSS is appended to `/app.css`.
 const QUICKBAR_JS: &str = include_str!("../ui/quickbar.js");
@@ -185,7 +187,7 @@ fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
 
 async fn auth_mw(State(st): S, mut req: Request, next: Next) -> Response {
     let path = req.uri().path().to_string();
-    let public = path.starts_with("/q-icons/") || matches!(path.as_str(), "/health" | "/login" | "/api/login" | "/app.css" | "/i18n.js" | "/keys.js" | "/tooltip.js" | "/tooltip.css" | "/app.js" | "/views.js" | "/resolve.js" | "/wiki.js" | "/quickbar.js" | "/manifest.webmanifest" | "/icon.svg" | "/apple-touch-icon.png");
+    let public = path.starts_with("/q-icons/") || matches!(path.as_str(), "/health" | "/login" | "/api/login" | "/app.css" | "/i18n.js" | "/keys.js" | "/tooltip.js" | "/tooltip.css" | "/app.js" | "/views.js" | "/chart.js" | "/resolve.js" | "/wiki.js" | "/quickbar.js" | "/manifest.webmanifest" | "/icon.svg" | "/apple-touch-icon.png");
     if public {
         return next.run(req).await;
     }
@@ -448,6 +450,20 @@ pub fn run_query(db: &Db, q: &QueryIn) -> R<Value> {
 async fn query_rows(State(st): S, Json(q): Json<QueryIn>) -> R<Json<Value>> {
     let db = st.db.clone();
     let v = tokio::task::spawn_blocking(move || run_query(&db, &q)).await.map_err(|e| anyhow!("{e}"))??;
+    Ok(Json(v))
+}
+
+/// `POST /api/chart` (same body as `/api/query`): the view's rows folded into chart buckets
+/// (`tower_core::chart`). 400 when `config.chart` is not a v1 chart.
+async fn chart_rows(State(st): S, Json(q): Json<QueryIn>) -> R<Json<Value>> {
+    let e = registry().get(&q.entity).ok_or_else(|| bad("unknown entity"))?;
+    if tower_core::chart::ChartCfg::parse(q.config.chart.as_ref()).is_none() {
+        return Err(bad("config.chart is not a v1 chart"));
+    }
+    let db = st.db.clone();
+    let v = tokio::task::spawn_blocking(move || db.read(|c| tower_core::chart::chart_now(c, e, &q.config, q.extra.clone(), q.trash)))
+        .await
+        .map_err(|e| anyhow!("{e}"))??;
     Ok(Json(v))
 }
 
@@ -1143,6 +1159,7 @@ pub fn router(st: Arc<AppState>, app_routes: Router<Arc<AppState>>) -> Router {
         .route("/manifest.webmanifest", get(move || async move { asset(t.manifest, "application/manifest+json") }))
         .route("/icon.svg", get(move || async move { asset(t.icon, "image/svg+xml") }))
         .route("/views.js", get(|| async { asset(VIEWS_JS, "text/javascript; charset=utf-8") }))
+        .route("/chart.js", get(|| async { asset(CHART_JS, "text/javascript; charset=utf-8") }))
         .route("/resolve.js", get(|| async { asset(RESOLVE_JS, "text/javascript; charset=utf-8") }))
         .route("/wiki.js", get(|| async { asset(WIKI_JS, "text/javascript; charset=utf-8") }))
         .route("/quickbar.js", get(|| async { asset(QUICKBAR_JS, "text/javascript; charset=utf-8") }))
@@ -1152,6 +1169,7 @@ pub fn router(st: Arc<AppState>, app_routes: Router<Arc<AppState>>) -> Router {
         .route("/api/logout", post(logout))
         .route("/api/meta", get(meta))
         .route("/api/query", post(query_rows))
+        .route("/api/chart", post(chart_rows))
         .route("/api/views", post(create_view))
         .route("/api/views/order", axum::routing::put(order_views))
         .route("/api/views/{id}", axum::routing::put(update_view).delete(delete_view))

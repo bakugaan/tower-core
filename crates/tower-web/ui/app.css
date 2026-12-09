@@ -444,6 +444,35 @@ body.has-wt #detail:not([data-mode="center"]) { top: var(--wt-h, 0px); }
 .vs-choice .colrow.on { color: var(--accent-ink); }
 .vs-choice .rad { width: 14px; }
 .vs-groups { max-height: 300px; overflow-y: auto; }
+/* Chart layout (chart.js): plain SVG; every colour is a theme token. A mark's colour class sets --cc,
+   the fill mixes it with the ink so the pale option tints read as bars in both themes. */
+.chartv svg.chart { display: block; overflow: visible; }
+.chart .grid line { stroke: var(--line); }
+.chart .axis { stroke: var(--line-strong); }
+.chart text { fill: var(--muted); font: var(--fs-xs) var(--font); }
+.chart text.dl { fill: var(--ink-2); }
+.chart text.an { fill: var(--ink-2); font-size: var(--fs-sm); }
+.chart text.cv { fill: var(--ink); font-size: var(--fs-3xl); font-weight: 600; }
+.chart .mk { fill: color-mix(in srgb, var(--cc, var(--accent)) 78%, var(--ink)); cursor: pointer; }
+.chart .mk:hover { filter: brightness(1.2); }
+.chart .ln { fill: none; stroke: color-mix(in srgb, var(--cc, var(--accent)) 78%, var(--ink)); stroke-width: 2; }
+.chart .area { stroke: none; }
+.chart stop.s0 { stop-color: color-mix(in srgb, var(--cc, var(--accent)) 78%, var(--ink)); stop-opacity: .45; }
+.chart stop.s1 { stop-color: color-mix(in srgb, var(--cc, var(--accent)) 78%, var(--ink)); stop-opacity: 0; }
+.cc-accent { --cc: var(--accent); } .cc-default { --cc: var(--o-default); } .cc-gray { --cc: var(--o-gray); } .cc-brown { --cc: var(--o-brown); }
+.cc-orange { --cc: var(--o-orange); } .cc-yellow { --cc: var(--o-yellow); } .cc-green { --cc: var(--o-green); } .cc-blue { --cc: var(--o-blue); }
+.cc-purple { --cc: var(--o-purple); } .cc-pink { --cc: var(--o-pink); } .cc-red { --cc: var(--o-red); }
+.ch-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; font-size: var(--fs-sm); }
+.ch-legend .li { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.ch-legend .li.off { opacity: .45; text-decoration: line-through; }
+.ch-legend .sw { width: 10px; height: 10px; background: color-mix(in srgb, var(--cc, var(--accent)) 78%, var(--ink)); }
+.ch-number { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; }
+.ch-number .big { font-size: 3.4rem; font-weight: 600; line-height: 1; }
+.ch-note { margin-top: 6px; }
+.ch-drill { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 8px; }
+.ch-drill .rowf { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+.ch-drill .rt-host { height: 320px; }
+.ch-types { flex-wrap: wrap; }
 .vs-rule { border: 1px solid var(--line-strong); border-radius: var(--radius); padding: 6px; margin-bottom: 8px; }
 .lightbox { position: fixed; inset: 0; z-index: 60; background: rgba(0,0,10,.92); display: flex; align-items: center; justify-content: center; cursor: zoom-out; }
 .lightbox img { max-width: 96vw; max-height: 88vh; }

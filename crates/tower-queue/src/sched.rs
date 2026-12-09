@@ -186,6 +186,7 @@ impl Sched {
             created_ms: now,
             updated_ms: now,
             granted_ms: None,
+            started_ms: None,
             expires_ms: now + self.res.timing.idle_ttl_s * S,
             meta: j.meta,
         };
@@ -218,6 +219,7 @@ impl Sched {
             created_ms: now,
             updated_ms: now,
             granted_ms: None,
+            started_ms: None,
             expires_ms: now + self.res.timing.idle_ttl_s * S,
             meta: None,
         };
@@ -350,6 +352,7 @@ impl Sched {
             let t = self.res.timing.grant_ttl_s;
             let it = self.items.get_mut(&head).unwrap();
             it.granted_ms = Some(now);
+            it.started_ms.get_or_insert(now);
             it.updated_ms = now;
             match it.kind {
                 Kind::Job => {
@@ -794,6 +797,25 @@ mod tests {
         assert_eq!(ds.iter().find(|d| d.name == "ram").unwrap().claimed_mib, 0);
         s.step_done(a, true, None, T0 + 4).unwrap();
         assert_eq!(state(&s, a), State::Done);
+    }
+
+    #[test]
+    fn started_ms_is_the_first_grant_and_survives_later_steps() {
+        let mut s = Sched::new(res());
+        let blocker = job(&mut s, "blocker", &["gpu0=12000"]);
+        let a = job(&mut s, "a", &["gpu0=12000", "gpu0=12000"]);
+        s.tick(T0);
+        s.take(blocker, T0).unwrap();
+        assert_eq!(s.get(a).unwrap().started_ms, None, "queued, never granted");
+        s.step_done(blocker, true, None, T0 + 10).unwrap();
+        s.tick(T0 + 10);
+        assert_eq!(s.get(a).unwrap().started_ms, Some(T0 + 10));
+        s.take(a, T0 + 11).unwrap();
+        let it = s.step_done(a, true, None, T0 + 20).unwrap();
+        assert_eq!((it.state, it.granted_ms, it.started_ms), (State::Queued, None, Some(T0 + 10)), "back in the queue between steps");
+        s.tick(T0 + 30);
+        let it = s.get(a).unwrap();
+        assert_eq!((it.state, it.granted_ms, it.started_ms), (State::Granted, Some(T0 + 30), Some(T0 + 10)));
     }
 
     #[test]

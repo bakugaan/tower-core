@@ -2,7 +2,7 @@
 
 use rusqlite::{Connection, params};
 use std::path::Path;
-use tower_queue::types::Item;
+use tower_queue::types::{Item, Kind};
 
 /// Append-only. Never edit an applied entry; add a new one.
 const MIGRATIONS: &[&str] = &["CREATE TABLE items (
@@ -54,7 +54,7 @@ impl Store {
                  ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, state = excluded.state, updated_ms = excluded.updated_ms, json = excluded.json",
             )?;
             for it in items {
-                let kind = if it.kind == tower_queue::Kind::Job { "job" } else { "lease" };
+                let kind = kind_str(it.kind);
                 st.execute(params![it.id as i64, kind, it.state.as_str(), it.updated_ms as i64, serde_json::to_string(it).unwrap()])?;
             }
         }
@@ -79,11 +79,81 @@ impl Store {
         self.rows(&format!("SELECT json FROM items WHERE state IN {TERMINAL} ORDER BY updated_ms DESC, id DESC LIMIT ?1"), params![limit as i64])
     }
 
+    /// Every item (finished or not) with `updated_ms >= ms`, optionally of one kind, ascending by
+    /// `(updated_ms, id)`, at most `limit`.
+    pub fn since(&self, ms: u64, kind: Option<Kind>, limit: usize) -> rusqlite::Result<Vec<Item>> {
+        self.rows(
+            "SELECT json FROM items WHERE updated_ms >= ?1 AND (?2 IS NULL OR kind = ?2) ORDER BY updated_ms, id LIMIT ?3",
+            params![ms as i64, kind.map(kind_str), limit as i64],
+        )
+    }
+
     pub fn get(&self, id: u64) -> rusqlite::Result<Option<Item>> {
         Ok(self.rows("SELECT json FROM items WHERE id = ?1", params![id as i64])?.into_iter().next())
     }
 
     pub fn ping(&self) -> bool {
         self.db.query_row("SELECT 1", [], |r| r.get::<_, i64>(0)).is_ok()
+    }
+}
+
+fn kind_str(k: Kind) -> &'static str {
+    if k == Kind::Job { "job" } else { "lease" }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tower_queue::State;
+
+    fn store() -> Store {
+        Store::open(Path::new(":memory:")).unwrap()
+    }
+
+    /// An item as stored before `started_ms` existed.
+    fn old_json(id: u64, kind: &str, state: &str, updated_ms: u64) -> String {
+        format!(
+            r#"{{"id":{id},"kind":"{kind}","name":"n{id}","pos":{id},"steps":[{{"lanes":["a"]}}],"state":"{state}","ttl_s":60,"created_ms":1,"updated_ms":{updated_ms},"granted_ms":null,"expires_ms":9}}"#
+        )
+    }
+
+    fn item(id: u64, kind: &str, state: &str, updated_ms: u64) -> Item {
+        serde_json::from_str(&old_json(id, kind, state, updated_ms)).unwrap()
+    }
+
+    fn ids(items: &[Item]) -> Vec<u64> {
+        items.iter().map(|i| i.id).collect()
+    }
+
+    #[test]
+    fn since_returns_finished_and_active_ascending_within_limit() {
+        let s = store();
+        s.save(&[
+            item(1, "job", "done", 100),
+            item(2, "job", "running", 300),
+            item(3, "lease", "cancelled", 200),
+            item(4, "job", "queued", 200),
+            item(5, "job", "failed", 50),
+        ])
+        .unwrap();
+        assert_eq!(ids(&s.since(100, None, 500).unwrap()), [1, 3, 4, 2], "ascending by (updated_ms, id), 5 is older");
+        assert_eq!(ids(&s.since(100, None, 2).unwrap()), [1, 3]);
+        assert_eq!(ids(&s.since(200, Some(Kind::Job), 500).unwrap()), [4, 2]);
+        assert!(s.since(301, None, 500).unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_item_stored_before_started_ms_loads() {
+        let s = store();
+        s.db.execute(
+            "INSERT INTO items (id, kind, state, updated_ms, json) VALUES (7, 'job', 'done', 500, ?1)",
+            params![old_json(7, "job", "done", 500)],
+        )
+        .unwrap();
+        let got = s.since(0, None, 10).unwrap();
+        assert_eq!(ids(&got), [7]);
+        assert_eq!((got[0].state, got[0].started_ms), (State::Done, None));
+        let wire = serde_json::to_value(&got[0]).unwrap();
+        assert!(wire.get("started_ms").is_none(), "absent started_ms is not serialized");
     }
 }

@@ -137,7 +137,7 @@ const DE: &[(&str, &str)] = &[
     ("Action · {0}", "Aktion · {0}"),
     ("MCP · writing", "MCP · schreibend"),
     ("MCP · reading", "MCP · lesend"),
-    ("Sidebar → {0} {1} (table, gallery, list, board) · detail page per record", "Seitenleiste → {0} {1} (Tabelle, Galerie, Liste, Board) · Detailseite je Datensatz"),
+    ("Sidebar → {0} {1} (table, gallery, list, board, chart) · detail page per record", "Seitenleiste → {0} {1} (Tabelle, Galerie, Liste, Board, Diagramm) · Detailseite je Datensatz"),
     ("MCP (Hermes)", "MCP (Hermes)"),
     ("Every change = one audit batch", "Jede Änderung = ein Audit-Batch"),
     ("Undo (Ctrl/⌘+Z) reverts the last batch (tower_core::write::undo)", "Rückgängig (Strg/⌘+Z) nimmt den letzten Batch zurück (tower_core::write::undo)"),
@@ -358,7 +358,7 @@ const DE: &[(&str, &str)] = &[
     // ui:views
     ("Views", "Ansichten"),
     ("Layouts", "Layouts"),
-    ("Table · gallery · list · board", "Tabelle · Galerie · Liste · Board"),
+    ("Table · gallery · list · board · chart", "Tabelle · Galerie · Liste · Board · Diagramm"),
     ("Switch", "Wechseln"),
     ("Tabs at the top; 1–9 jumps to the n-th view", "Tabs oben; 1–9 springt zur n-ten Ansicht"),
     ("Configure", "Einstellen"),
@@ -369,6 +369,8 @@ const DE: &[(&str, &str)] = &[
     ("the only write door of the views table; create/delete/reorder audited (pseudo-entity _views)", "einzige Schreibtür der views-Tabelle; create/delete/reorder auditiert (Pseudo-Entität _views)"),
     ("other tabs reload /api/meta", "andere Tabs laden /api/meta neu"),
     ("⚙ view settings", "⚙ Ansichtseinstellungen"),
+    ("chart buckets · span time", "Diagramm-Buckets · Zeitspannen"),
+    ("chart layout (SVG)", "Diagramm-Layout (SVG)"),
     // ui:detail
     ("Detail page", "Detailseite"),
     ("Open as", "Öffnen als"),

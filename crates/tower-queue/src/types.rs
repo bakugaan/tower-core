@@ -116,6 +116,9 @@ pub struct Item {
     pub updated_ms: u64,
     #[serde(default)]
     pub granted_ms: Option<u64>,
+    /// First grant; never reset between steps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_ms: Option<u64>,
     pub expires_ms: u64,
     /// Free-form labels of the job's owner (ADR 0038: `{session, parent?, origin, harness, profile?, pid?,
     /// title?, …}`). The daemon stores and returns it, never reads it.
