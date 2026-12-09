@@ -165,6 +165,9 @@ const Q_ICONS: &[(&str, &str)] = &[
 ];
 /// The UI-element → wiki-key resolver (`wikiRef`), owned by the kernel; loaded before wiki.js.
 const RESOLVE_JS: &str = include_str!("../../tower-core/ui/resolve.js");
+/// The kernel's only service worker (ADR 0048): shell precache, offline read cache. `{{BUILD}}` and `{{SHELL}}` are
+/// filled per app at router build ([`sw_text`]).
+const SW_JS: &str = include_str!("../ui/sw.js");
 
 // ── errors ──────────────────────────────────────────────────────────────────
 
@@ -185,10 +188,14 @@ fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
     })
 }
 
+/// Reachable without a session: the login page and everything it and the service worker need before one exists.
+fn is_public(path: &str) -> bool {
+    path.starts_with("/q-icons/") || matches!(path, "/health" | "/login" | "/api/login" | "/sw.js" | "/app.css" | "/i18n.js" | "/keys.js" | "/tooltip.js" | "/tooltip.css" | "/app.js" | "/views.js" | "/chart.js" | "/resolve.js" | "/wiki.js" | "/quickbar.js" | "/manifest.webmanifest" | "/icon.svg" | "/apple-touch-icon.png")
+}
+
 async fn auth_mw(State(st): S, mut req: Request, next: Next) -> Response {
     let path = req.uri().path().to_string();
-    let public = path.starts_with("/q-icons/") || matches!(path.as_str(), "/health" | "/login" | "/api/login" | "/app.css" | "/i18n.js" | "/keys.js" | "/tooltip.js" | "/tooltip.css" | "/app.js" | "/views.js" | "/chart.js" | "/resolve.js" | "/wiki.js" | "/quickbar.js" | "/manifest.webmanifest" | "/icon.svg" | "/apple-touch-icon.png");
-    if public {
+    if is_public(&path) {
         return next.run(req).await;
     }
     let user = cookie(req.headers(), st.spec.cookie).and_then(|t| st.db.read(|c| tower_auth::session(c, &t)).ok().flatten());
@@ -269,34 +276,71 @@ async fn q_icon(Path(name): Path<String>) -> Response {
     }
 }
 
-/// The app's text assets, filled from the [`AppSpec`] once at router build (leaked: they live as long as the process).
+/// The app's text assets, filled from the [`AppSpec`] and the modules once at router build (leaked: they live as long
+/// as the process).
 struct Texts {
     css: &'static str,
     index: &'static str,
     login: &'static str,
     manifest: &'static str,
     icon: &'static str,
+    modules_js: &'static str,
+    sw: &'static str,
 }
 
 fn leak(s: String) -> &'static str {
     Box::leak(s.into_boxed_str())
 }
 
-fn texts(spec: &AppSpec) -> Texts {
+fn texts(spec: &AppSpec, mods: &[Arc<dyn Module>]) -> Texts {
     let page = |t: &str| leak(t.replace("{{APP}}", spec.app.name).replace("{{THEME}}", spec.theme_color).replace("{{LANG}}", spec.lang).replace("{{LAYOUT}}", spec.layout.as_str()));
     let (n, c) = (spec.app.name, spec.theme_color);
-    Texts {
-        css: leak(format!("{APP_CSS}\n{QUICKBAR_CSS}\n{}", spec.css)),
-        index: page(INDEX),
-        login: page(LOGIN),
-        manifest: leak(format!(
-            r##"{{"name":"{n}","short_name":"{n}","start_url":"/","display":"standalone","background_color":"{c}","theme_color":"{c}","icons":[{{"src":"/icon.svg","sizes":"any","type":"image/svg+xml"}},{{"src":"/apple-touch-icon.png","sizes":"180x180","type":"image/png"}}]}}"##
-        )),
-        icon: leak(format!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="{c}"/><text x="32" y="44" font-family="Georgia,serif" font-size="36" fill="{}" text-anchor="middle">{}</text></svg>"##,
-            spec.icon_ink, spec.icon_letter
-        )),
+    let css = leak(format!("{APP_CSS}\n{QUICKBAR_CSS}\n{}", spec.css));
+    let index = page(INDEX);
+    let manifest = leak(format!(
+        r##"{{"name":"{n}","short_name":"{n}","start_url":"/","display":"standalone","background_color":"{c}","theme_color":"{c}","icons":[{{"src":"/icon.svg","sizes":"any","type":"image/svg+xml"}},{{"src":"/apple-touch-icon.png","sizes":"180x180","type":"image/png"}}]}}"##
+    ));
+    let icon = leak(format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="{c}"/><text x="32" y="44" font-family="Georgia,serif" font-size="36" fill="{}" text-anchor="middle">{}</text></svg>"##,
+        spec.icon_ink, spec.icon_letter
+    ));
+    let modules_js = leak(modules_bundle(mods));
+    // every byte the precache holds: a change to any of them is a new BUILD, so the browser installs the new worker
+    let mut shell: Vec<&[u8]> = [APP_JS, I18N_JS, KEYS_JS, TOOLTIP_JS, TOOLTIP_CSS, VIEWS_JS, CHART_JS, RESOLVE_JS, WIKI_JS, QUICKBAR_JS, css, index, manifest, icon, modules_js]
+        .iter()
+        .map(|s| s.as_bytes())
+        .collect();
+    shell.extend(Q_ICONS.iter().map(|(_, svg)| svg.as_bytes()));
+    shell.push(spec.touch_icon);
+    let sw = leak(sw_text(&build_id(n, spec.app.version, &shell)));
+    Texts { css, index, login: page(LOGIN), manifest, icon, modules_js, sw }
+}
+
+/// The service worker's version tag (ADR 0048): `<app>-<version>-<hash of every shell asset>`. Stable for one binary
+/// (std's `DefaultHasher` with its fixed keys); any changed byte — or a new Rust std — yields a new one.
+fn build_id(app: &str, version: &str, assets: &[&[u8]]) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::hash::DefaultHasher::new();
+    for a in assets {
+        a.hash(&mut h);
     }
+    format!("{app}-{version}-{:016x}", h.finish())
+}
+
+/// What the service worker precaches into `zw-shell-<BUILD>`: the page, every script / stylesheet / icon of
+/// `index.html` and the pipette icons `quickbar.css` masks with.
+fn shell_urls() -> Vec<String> {
+    let mut v: Vec<String> = ["/", "/i18n.js", "/keys.js", "/tooltip.js", "/app.css", "/tooltip.css", "/manifest.webmanifest", "/icon.svg", "/apple-touch-icon.png", "/app.js", "/views.js", "/chart.js", "/quickbar.js", "/resolve.js", "/wiki.js", "/modules.js"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    v.extend(Q_ICONS.iter().map(|(n, _)| format!("/q-icons/{n}")));
+    v
+}
+
+/// `/sw.js` with its BUILD and precache list filled in as JSON literals (the placeholders keep `ui/sw.js` valid JS).
+fn sw_text(build: &str) -> String {
+    SW_JS.replace("'{{BUILD}}'", &json!(build).to_string()).replace("['{{SHELL}}']", &json!(shell_urls()).to_string())
 }
 
 // ── meta ────────────────────────────────────────────────────────────────────
@@ -363,17 +407,18 @@ fn actions_json(st: &AppState, user: &str) -> Value {
         .collect::<Vec<_>>())
 }
 
-/// `/modules.js`: the UI scripts of every enabled module, concatenated (loaded after app.js / views.js).
-async fn modules_js(State(st): S) -> Response {
+/// `/modules.js`: the UI scripts of every enabled module, concatenated (loaded after app.js / views.js). Built once at
+/// router build: it is part of the service worker's BUILD.
+fn modules_bundle(mods: &[Arc<dyn Module>]) -> String {
     let mut js = String::new();
-    for m in &st.modules {
+    for m in mods {
         if let Some(src) = m.ui_js() {
             js.push_str(&format!("/* ── module {} ── */\n", m.id()));
             js.push_str(src);
             js.push('\n');
         }
     }
-    ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")], js).into_response()
+    js
 }
 
 // ── X-ray (ADR 0008) ────────────────────────────────────────────────────────
@@ -1144,7 +1189,7 @@ async fn events(State(st): S) -> Sse<impl Stream<Item = Result<Event, std::conve
 /// The whole app: the kernel routes + `app_routes` (the app's own, e.g. a domain action or review page), every module
 /// nested under `/api/m/<id>`, all behind one auth / CSRF / body-limit / compression / security-header stack.
 pub fn router(st: Arc<AppState>, app_routes: Router<Arc<AppState>>) -> Router {
-    let t = texts(st.spec);
+    let t = texts(st.spec, &st.modules);
     let (name, version, touch) = (st.spec.app.name, st.spec.app.version, st.spec.touch_icon);
     let core: Router<Arc<AppState>> = Router::new()
         .route("/health", get(move || async move { Json(json!({"ok": true, "app": name, "version": version})) }))
@@ -1163,6 +1208,7 @@ pub fn router(st: Arc<AppState>, app_routes: Router<Arc<AppState>>) -> Router {
         .route("/resolve.js", get(|| async { asset(RESOLVE_JS, "text/javascript; charset=utf-8") }))
         .route("/wiki.js", get(|| async { asset(WIKI_JS, "text/javascript; charset=utf-8") }))
         .route("/quickbar.js", get(|| async { asset(QUICKBAR_JS, "text/javascript; charset=utf-8") }))
+        .route("/sw.js", get(move || async move { asset(t.sw, "text/javascript; charset=utf-8") }))
         .route("/q-icons/{name}", get(q_icon))
         .route("/apple-touch-icon.png", get(move || async move { ([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "max-age=86400")], touch).into_response() }))
         .route("/api/login", post(login))
@@ -1201,7 +1247,7 @@ pub fn router(st: Arc<AppState>, app_routes: Router<Arc<AppState>>) -> Router {
         .route("/api/wiki/index", get(wiki_index))
         .route("/api/wiki/lead/{id}", get(wiki_lead))
         .route("/api/wiki/{key}", get(wiki_page))
-        .route("/modules.js", get(modules_js))
+        .route("/modules.js", get(move || async move { asset(t.modules_js, "text/javascript; charset=utf-8") }))
         .merge(app_routes);
     // every module's own routes under /api/m/<id>, behind the same auth / CSRF / limits as the core API
     let mut app: Router = core.with_state(st.clone());
@@ -1279,6 +1325,49 @@ mod xray_fields {
             assert!(APP_JS.contains(needle), "{surface}: xray field not hidden outside the Alt-View");
         }
         assert!(APP_CSS.contains("body:not(.xray) .xr-only { display: none !important; }"));
+    }
+}
+
+#[cfg(test)]
+mod offline_shell {
+    //! ADR 0048: the service worker precaches the whole shell and is reachable before a session exists. A shell asset
+    //! missing from the precache would load from the network only — offline the page would boot without it.
+    use crate::{INDEX, QUICKBAR_CSS, build_id, is_public, shell_urls, sw_text};
+
+    /// Every same-origin `attr="/…"` value in `text`.
+    fn refs<'a>(text: &'a str, attr: &str) -> Vec<&'a str> {
+        text.split(attr).skip(1).filter_map(|s| s.split(['"', ')']).next()).filter(|u| u.starts_with('/')).collect()
+    }
+
+    #[test]
+    fn every_asset_of_the_shell_is_precached() {
+        let shell = shell_urls();
+        let mut found = 0;
+        for u in refs(INDEX, "src=\"").into_iter().chain(refs(INDEX, "href=\"")).chain(refs(QUICKBAR_CSS, "url(")) {
+            assert!(shell.iter().any(|s| s == u), "{u} is loaded by the shell but not precached by /sw.js");
+            found += 1;
+        }
+        assert!(found >= 20, "the scan found the shell's assets ({found})");
+        assert!(shell.iter().any(|s| s == "/"), "the page itself is precached");
+    }
+
+    #[test]
+    fn the_worker_is_public_the_data_is_not() {
+        assert!(is_public("/sw.js"));
+        for p in ["/", "/modules.js", "/api/meta", "/api/query", "/f/x.jpg", "/d/1/x.pdf"] {
+            assert!(!is_public(p), "{p} must need a session");
+        }
+    }
+
+    #[test]
+    fn any_changed_shell_byte_is_a_new_build() {
+        let a = build_id("app", "1.0.0", &[b"app.js", b"modules one"]);
+        assert_eq!(a, build_id("app", "1.0.0", &[b"app.js", b"modules one"]), "stable for the same bytes");
+        assert_ne!(a, build_id("app", "1.0.0", &[b"app.js", b"modules two"]), "a module UI change alone");
+        assert_ne!(a, build_id("app", "1.0.1", &[b"app.js", b"modules one"]));
+        let sw = sw_text(&a);
+        assert!(sw.contains(&format!("const BUILD = \"{a}\";")), "BUILD is filled in");
+        assert!(sw.contains("\"/modules.js\"") && !sw.contains("{{"), "the precache list is filled in");
     }
 }
 

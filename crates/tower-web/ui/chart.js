@@ -26,9 +26,9 @@ function sv(tag, attrs = {}, ...kids) {
   return e;
 }
 
-/** The chart buckets of a view (entity, config, optional extra filter). */
-function chartData(entity, cfg, extra = null, trash = false) {
-  return api('/api/chart', { body: { entity, config: cfg, extra, trash } });
+/** The chart buckets of a view (entity, config, optional extra filter); `opt` = api() options (e.g. `swr`). */
+function chartData(entity, cfg, extra = null, trash = false, opt = {}) {
+  return api('/api/chart', { read: true, ...opt, body: queryBody(entity, cfg, extra, trash) });
 }
 
 function chFmt(v, unit) {
