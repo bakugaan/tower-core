@@ -2,6 +2,7 @@
 //! view queries, writes with version check, audit log, undo and trash.
 
 pub mod app;
+pub mod chart;
 pub mod door_settings;
 pub mod module;
 pub mod prefs;

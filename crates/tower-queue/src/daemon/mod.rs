@@ -180,18 +180,45 @@ async fn create_job(AxState(app): AxState<App>, b: Bytes) -> Res<Item> {
 struct ListQ {
     kind: Option<String>,
     state: Option<String>,
+    /// Cursor mode: every item with `updated_ms >= ms`, ascending by `(updated_ms, id)`.
+    updated_since: Option<u64>,
+    /// Page size of the cursor mode (default 500, max 2000).
+    limit: Option<usize>,
 }
 
 fn list(app: &App, q: &ListQ) -> ItemList {
+    let kind = q.kind.as_deref().map(|k| if k == "job" { Kind::Job } else { Kind::Lease });
+    let active_only = q.state.as_deref() == Some("active");
     let c = app.0.core.lock().unwrap();
+    if let Some(ms) = q.updated_since {
+        let limit = q.limit.unwrap_or(500).clamp(1, 2000);
+        let stored = if active_only { Vec::new() } else { c.store.since(ms, kind, limit).unwrap_or_default() };
+        return ItemList { items: since_page(c.sched.active(), stored, ms, kind, limit) };
+    }
     let mut items = c.sched.active();
-    if q.state.as_deref() != Some("active") {
+    if !active_only {
         items.extend(c.store.history(200).unwrap_or_default());
     }
-    if let Some(k) = &q.kind {
-        items.retain(|i| (k == "job") == (i.kind == Kind::Job));
+    if let Some(k) = kind {
+        items.retain(|i| i.kind == k);
     }
     ItemList { items }
+}
+
+/// One cursor page: `stored` (ascending, at most `limit` rows) merged with the in-memory `active` items
+/// updated since `ms` — in-memory wins on equal id. When the store filled its page, items sorting after its
+/// last row are cut, because store rows past the page could sort before them: the page stays a gap-free
+/// prefix, so the caller's next cursor is its last `updated_ms`.
+fn since_page(active: Vec<Item>, stored: Vec<Item>, ms: u64, kind: Option<Kind>, limit: usize) -> Vec<Item> {
+    let bound = if stored.len() == limit { stored.last().map(|i| (i.updated_ms, i.id)) } else { None };
+    let mut by_id: std::collections::HashMap<u64, Item> = stored.into_iter().map(|i| (i.id, i)).collect();
+    for it in active.into_iter().filter(|i| i.updated_ms >= ms && kind.is_none_or(|k| i.kind == k)) {
+        by_id.insert(it.id, it);
+    }
+    let mut items: Vec<Item> = by_id.into_values().filter(|i| bound.is_none_or(|b| (i.updated_ms, i.id) <= b)).collect();
+    items.sort_unstable_by_key(|i| (i.updated_ms, i.id));
+    items.truncate(limit);
+    items
 }
 
 async fn list_jobs(AxState(app): AxState<App>, Query(q): Query<ListQ>) -> Res<ItemList> {
@@ -251,7 +278,7 @@ async fn create_lease(AxState(app): AxState<App>, b: Bytes) -> Res<Item> {
 }
 
 async fn list_leases(AxState(app): AxState<App>) -> Res<ItemList> {
-    ok(list(&app, &ListQ { kind: Some("lease".into()), state: Some("active".into()) }))
+    ok(list(&app, &ListQ { kind: Some("lease".into()), state: Some("active".into()), ..Default::default() }))
 }
 
 async fn release(AxState(app): AxState<App>, UrlPath(id): UrlPath<u64>) -> Res<Item> {
@@ -361,4 +388,68 @@ pub async fn serve(o: Opts) -> Result<(), String> {
     let l = tokio::net::TcpListener::bind(&addr).await.map_err(|e| format!("bind {addr}: {e}"))?;
     eprintln!("tower-queued: listening on http://{addr}");
     axum::serve(l, router(app)).await.map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app() -> App {
+        let sched = Sched::new(config::parse("lanes = [\"a\", \"b\"]\n").unwrap());
+        let store = store::Store::open(std::path::Path::new(":memory:")).unwrap();
+        App(Arc::new(Inner {
+            core: Mutex::new(Core { sched, store, poll: PollStatus::default() }),
+            changed: watch::channel(0).0,
+            started: Instant::now(),
+            hook_timeout: Duration::from_secs(1),
+        }))
+    }
+
+    fn save(app: &App) {
+        let mut c = app.0.core.lock().unwrap();
+        let dirty = c.sched.take_dirty();
+        c.store.save(&dirty).unwrap();
+    }
+
+    fn ids(app: &App, since: Option<u64>, limit: Option<usize>, kind: Option<&str>, state: Option<&str>) -> Vec<u64> {
+        let q = ListQ { kind: kind.map(Into::into), state: state.map(Into::into), updated_since: since, limit };
+        list(app, &q).items.iter().map(|i| i.id).collect()
+    }
+
+    #[test]
+    fn updated_since_pages_store_and_memory_ascending_without_gaps() {
+        let app = app();
+        let (j1, j2, l) = {
+            let mut c = app.0.core.lock().unwrap();
+            let lane = |l: &str| Needs::parse(&format!("lane={l}")).unwrap();
+            let j = |name: &str| NewJob { name: name.into(), steps: vec![lane("a")], ..Default::default() };
+            let j1 = c.sched.enqueue(j("j1"), 100).unwrap().id;
+            let l = c.sched.acquire(NewLease { holder: "h".into(), needs: lane("b"), ..Default::default() }, 105).unwrap().id;
+            let j2 = c.sched.enqueue(j("j2"), 110).unwrap().id;
+            c.sched.tick(120); // j1 granted, the lease running, both at 120; j2 waits for lane a
+            (j1, j2, l)
+        };
+        save(&app);
+        {
+            let mut c = app.0.core.lock().unwrap();
+            c.sched.take(j1, 130).unwrap();
+            c.sched.step_done(j1, true, None, 140).unwrap();
+        }
+        save(&app);
+        // not saved yet: j2 granted at 150 lives only in memory (the store still says queued at 110)
+        app.0.core.lock().unwrap().sched.tick(150);
+
+        let all = list(&app, &ListQ { updated_since: Some(0), ..Default::default() }).items;
+        assert_eq!(all.iter().map(|i| (i.id, i.updated_ms)).collect::<Vec<_>>(), [(l, 120), (j1, 140), (j2, 150)]);
+        assert_eq!(all[2].state, State::Granted, "in-memory wins on equal id");
+        assert_eq!(all[2].started_ms, Some(150));
+        // a full store page cuts what sorts after its last row: j1 (store row 3) would be skipped otherwise
+        assert_eq!(ids(&app, Some(0), Some(2), None, None), [l]);
+        assert_eq!(ids(&app, Some(120), Some(2), None, None), [l, j1]);
+        assert_eq!(ids(&app, Some(140), Some(2), None, None), [j1, j2]);
+        assert_eq!(ids(&app, Some(0), None, Some("job"), None), [j1, j2]);
+        assert_eq!(ids(&app, Some(0), None, None, Some("active")), [l, j2]);
+        // without the cursor the answer is unchanged: active (holders by grant time), then history
+        assert_eq!(ids(&app, None, None, None, None), [l, j2, j1]);
+    }
 }

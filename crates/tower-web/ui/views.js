@@ -4,7 +4,7 @@
 'use strict';
 let vsPage = null;
 const NCOLORS = [['default', t('color.default')], ['gray', t('color.gray')], ['brown', t('color.brown')], ['orange', t('color.orange')], ['yellow', t('color.yellow')], ['green', t('color.green')], ['blue', t('color.blue')], ['purple', t('color.purple')], ['pink', t('color.pink')], ['red', t('color.red')]];
-const LAYOUTS = [['table', t('view.table'), '▦'], ['gallery', t('view.gallery'), '▣'], ['list', t('view.list'), '☰'], ['board', t('view.board'), '▥']];
+const LAYOUTS = [['table', t('view.table'), '▦'], ['gallery', t('view.gallery'), '▣'], ['list', t('view.list'), '☰'], ['board', t('view.board'), '▥'], ['chart', t('view.chart'), '▤']];
 const DATEK = new Set(['date', 'created', 'edited']);
 const GROUPABLE = f => ['select', 'status', 'date', 'created', 'edited', 'checkbox', 'relation', 'text', 'number', 'money'].includes(f.kind) && !f.rel?.many;
 const BOARDABLE = f => ['select', 'status'].includes(f.kind);
@@ -75,16 +75,17 @@ function vsMain(p) {
   const item = (key, icon, label, val) => h('div', { class: 'vs-item', 'data-page': key, onclick: () => { vsPage = key; drawVS(p); } },
     h('span', { class: 'ic' }, icon), h('span', { class: 'grow' }, label), h('span', { class: 'muted val' }, val ?? ''), h('span', { class: 'muted' }, '›'));
   const act = (cls, icon, label, fn) => h('div', { class: `vs-item ${cls}`, onclick: fn }, h('span', { class: 'ic' }, icon), h('span', { class: 'grow' }, label));
-  const nF = countFilters(cfg.filter), nC = cfg.colors?.length || 0, nM = countFilters(cfg.muted);
-  p.append(
+  const nF = countFilters(cfg.filter), nC = cfg.colors?.length || 0, nM = countFilters(cfg.muted), chart = isChart(S);
+  p.append(...nn([
     item('layout', VICON[S.vtype] || '▦', t('view.layout'), (LAYOUTS.find(l => l[0] === S.vtype) || [0, t('chart.name')])[1]),
     item('props', '☷', t('view.properties'), t('view.props_visible', { n: visibleCols().length })),
     item('filter', '⚲', t('filter.where'), nF ? `${nF}` : ''),
-    item('sort', '⇅', t('sort'), cfg.sorts?.length ? `${cfg.sorts.length}` : ''),
-    item('group', '▤', t('view.group'), groupSummary()),
-    item('sub', '▥', t('view.sub_group'), cfg.sub_group ? FLD(S.entity, cfg.sub_group.field)?.label : ''),
-    item('color', '◐', t('view.cond_color'), nC ? t(nC > 1 ? 'view.colors_n' : 'view.colors_one', { n: nC }) : ''),
-    item('mute', '◌', t('view.grey_out'), nM ? `${nM}` : ''),
+    chart ? null : item('sort', '⇅', t('sort'), cfg.sorts?.length ? `${cfg.sorts.length}` : ''),
+    // a chart groups through Y axis → Group by (Layout page)
+    chart ? null : item('group', '▤', t('view.group'), groupSummary()),
+    chart ? null : item('sub', '▥', t('view.sub_group'), cfg.sub_group ? FLD(S.entity, cfg.sub_group.field)?.label : ''),
+    chart ? null : item('color', '◐', t('view.cond_color'), nC ? t(nC > 1 ? 'view.colors_n' : 'view.colors_one', { n: nC }) : ''),
+    chart ? null : item('mute', '◌', t('view.grey_out'), nM ? `${nM}` : ''),
     item('tip', '◔', t('view.tip'), tipLabel()),
     item('views', '☰', t('view.all_views'), `${viewsOf(S.entity).length}`),
     h('div', { class: 'sep' }),
@@ -92,13 +93,15 @@ function vsMain(p) {
     act('sidepin', isSidePinned({ kind: 'view', id: S.viewId }) ? '📌' : '📍', isSidePinned({ kind: 'view', id: S.viewId }) ? t('widget.side_unpin') : t('widget.side_pin'), () => { closePop(); toggleSide({ kind: 'view', id: S.viewId }); }),
     act('dup', '⧉', t('view.dup_title'), dupView),
     act('link', '🔗', t('view.copy_link'), copyViewLink),
-    act('del danger', '🗑', t('view.delete_title'), deleteView));
+    chart ? act('svg', '⤓', t('chart.download_svg'), () => { closePop(); chartSvgDownload(); }) : null,
+    act('del danger', '🗑', t('view.delete_title'), deleteView)]));
 }
 
 /* ── pages ───────────────────────────────────────────────────────────── */
 function vsLayout(b) {
   const cfg = S.cfg, ek = S.entity;
   b.append(h('div', { class: 'vs-layouts' }, LAYOUTS.map(([k, l, ic]) => h('button', { class: `btn ${S.vtype === k ? 'on' : ''}`, 'data-layout': k, onclick: () => setLayout(k) }, h('span', { class: 'big' }, ic), l))));
+  if (isChart(S)) { chartSettings(b); b.append(vsH(t('layout.open_in')), vsChoice([['side', t('open.side')], ['center', t('open.center')], ['full', t('open.full')]], openMode(), v => { cfg.open_in = v; }, false)); return; }
   if (S.vtype === 'chart') b.append(h('div', { class: 'muted small' }, t('chart.notion_note')));
   if (['table', 'chart'].includes(S.vtype)) {
     const wrapped = f => !!cfg.wrap || (cfg.wrap_cols || []).includes(f.key);
@@ -127,6 +130,8 @@ function setLayout(k) {
   const cfg = S.cfg;
   S.vtype = k;
   if (k === 'board' && !cfg.board_by) cfg.board_by = ENT(S.entity).fields.find(BOARDABLE)?.key;
+  // a view switched to Chart without a v1 chart (new, or an imported Notion definition) starts from a seed
+  if (k === 'chart' && cfg.chart?.v !== 1) cfg.chart = chartSeed(S.entity);
   if (k !== 'table' && !cfg.cover && FLD(S.entity, 'cover')) cfg.cover = 'cover';
   vsApply();
 }

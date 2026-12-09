@@ -1491,7 +1491,11 @@ async function load(keepScroll = false) {
   const t0 = performance.now();
   const veilT = setTimeout(() => { if (seq === loadSeq && !$('#view > .zw-veil')) $('#view').append(h('div', { class: 'zw-veil' }, loader('lg'))); }, keepScroll ? 400 : 120);
   let d;
-  try { d = await api('/api/query', { body: { entity: S.entity, config: { ...S.cfg, ...(S.hsort ? { sorts: S.hsort } : {}) }, extra, trash: S.trash } }); }
+  try {
+    // a v1 chart needs only its buckets, never the rows themselves
+    if (isChart(S)) { const c = await chartData(S.entity, S.cfg, extra, S.trash); d = { fields: [], rows: [], groups: [], aggs: {}, ms: performance.now() - t0, chart: c }; }
+    else d = await api('/api/query', { body: { entity: S.entity, config: { ...S.cfg, ...(S.hsort ? { sorts: S.hsort } : {}) }, extra, trash: S.trash } });
+  }
   catch (e) { clearTimeout(veilT); if (seq === loadSeq) $('#view > .zw-veil')?.remove(); fail(e); return; }
   clearTimeout(veilT);
   if (seq !== loadSeq) return;
@@ -1501,18 +1505,19 @@ async function load(keepScroll = false) {
   render();
   if (st) { const s2 = $('#view .tbl, #view .scroll'); if (s2) { s2.scrollTop = st[0]; s2.scrollLeft = st[1]; s2.dispatchEvent(new Event('scroll')); } }
   const ms = performance.now() - t0;
-  $('#info') && ($('#info').textContent = t('info.stats', { rows: d.rows.length, server: d.ms.toFixed(1), total: ms.toFixed(0) }) + (S.trash ? t('info.trash') : ''));
+  $('#info') && ($('#info').textContent = t('info.stats', { rows: d.chart ? d.chart.rows : d.rows.length, server: d.ms.toFixed(1), total: ms.toFixed(0) }) + (S.trash ? t('info.trash') : ''));
   renderSel();
 }
 function render() {
   const v = $('#view'); v.innerHTML = '';
-  if (!S.data.rows.length) { v.append(h('div', { class: 'empty-state' }, S.trash ? t('table.trash_empty') : t('table.no_rows_dot'))); return; }
+  if (!S.data.rows.length && !S.data.chart) { v.append(h('div', { class: 'empty-state' }, S.trash ? t('table.trash_empty') : t('table.no_rows_dot'))); return; }
   renderLayout(v, S);
 }
 /** Draw view context V ({entity, cfg, vtype, data, sel, collapsed, search, trash, ro?}) into host in its own layout.
  *  The open view passes S; a Start inline widget passes its own read-only context (`ro`: no edits, sorting,
  *  resizing, column/card drags or selection — those write the open view). */
 function renderLayout(host, V) {
+  if (V.data.chart && isChart(V)) { renderChart(host, V); return; }
   ({ table: renderTable, gallery: renderGallery, list: renderList, board: renderBoard, chart: renderTable }[V.vtype] || renderTable)(host, V);
 }
 const colIdx = (k, V = S) => V.data.fields.indexOf(k);
@@ -3248,10 +3253,19 @@ function inlineSection(s, t, cardBtn, gearBtn) {
       h('span', { class: 'muted small' }, icoEl(t.subKey, undefined, 'dico'), t.sub), n, h('span', { class: 'grow' }),
       h('span', { class: 'all', 'data-href': t.href, 'data-title': t.title, onclick: t.go }, window.t('view.all')), cardBtn, gearBtn),
     body);
+  const vcfg = structuredClone(v.config || {}), vtype = v.type || 'table';
+  const ctx = d => ({ entity: v.entity, cfg: vcfg, vtype, data: d, sel: new Set(), collapsed: new Set(), search: '', trash: false, ro: true });
+  if (isChart({ vtype, cfg: vcfg })) {
+    chartData(v.entity, vcfg).then(c => {
+      n.textContent = `${c.rows}`; body.innerHTML = '';
+      renderChart(body, { ...ctx({ fields: [], rows: [], chart: c }), small: true });
+    }).catch(() => { body.innerHTML = ''; body.append(h('div', { class: 'muted pad' }, window.t('load.failed'))); });
+    return sec;
+  }
   api('/api/query', { body: { entity: v.entity, config: v.config } }).then(d => {
     n.textContent = `${d.rows.length}`; body.innerHTML = '';
     if (!d.rows.length) { body.append(h('div', { class: 'muted pad' }, window.t('table.no_rows_dot'))); return; }
-    renderLayout(body, { entity: v.entity, cfg: structuredClone(v.config || {}), vtype: v.type || 'table', data: capRows(d, lim), sel: new Set(), collapsed: new Set(), search: '', trash: false, ro: true });
+    renderLayout(body, ctx(capRows(d, lim)));
     if (d.rows.length > lim) body.append(h('div', { class: 'lf', 'data-href': t.href, 'data-title': t.title, onclick: t.go }, window.t('more.n', { n: d.rows.length - lim })));
   }).catch(() => { body.innerHTML = ''; body.append(h('div', { class: 'muted pad' }, window.t('load.failed'))); });
   return sec;

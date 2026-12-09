@@ -743,7 +743,7 @@ impl Wiki {
         for t in &tools {
             s.add("verwendet_in", slot(format!("mcp:{}", t.name), t.name, if t.writer { "✎" } else { "🔌" }, Some(tr(self.lang, if t.writer { "MCP · writing" } else { "MCP · reading" }).into())));
         }
-        s.add("andere_wege", line(tr(self.lang, "UI"), Some(fill(tr(self.lang, "Sidebar → {0} {1} (table, gallery, list, board) · detail page per record"), &[&e.icon, &e.label]))));
+        s.add("andere_wege", line(tr(self.lang, "UI"), Some(fill(tr(self.lang, "Sidebar → {0} {1} (table, gallery, list, board, chart) · detail page per record"), &[&e.icon, &e.label]))));
         if !tools.is_empty() {
             s.add("andere_wege", line(tr(self.lang, "MCP (Hermes)"), Some(tools.iter().map(|t| t.name).collect::<Vec<_>>().join(", "))));
         }
@@ -1144,10 +1144,10 @@ pub const CONCEPTS: &[Concept] = &[
     },
     Concept {
         key: "ui:views", name: "Views", icon: "▦", group: "View", kinds: &["UI", "Data"], adrs: &["0009", "0010"],
-        stats: &[("Table","views"), ("Layouts","Table · gallery · list · board")],
+        stats: &[("Table","views"), ("Layouts","Table · gallery · list · board · chart")],
         how: &[("Switch","Tabs at the top; 1–9 jumps to the n-th view"), ("Configure","⚙: filter, sort, groups, columns, layout — saves itself"), ("Only for me","private view (owner = you), „Nur für mich“")],
         chain: &[("app.js load()","POST /api/query {entity, config, trash}"), ("tower_core::query::Query::build","ViewConfig → one SELECT with bound values"), ("tower_core::views","the only write door of the views table; create/delete/reorder audited (pseudo-entity _views)"), ("SSE views","other tabs reload /api/meta")],
-        src: &[("crates/tower-core/src/views.rs","create · update · delete · reorder"), ("crates/tower-core/src/query.rs","ViewConfig · Query::build"), ("crates/tower-web/ui/views.js","⚙ view settings")],
+        src: &[("crates/tower-core/src/views.rs","create · update · delete · reorder"), ("crates/tower-core/src/query.rs","ViewConfig · Query::build"), ("crates/tower-web/ui/views.js","⚙ view settings"), ("crates/tower-core/src/chart.rs","chart buckets · span time"), ("crates/tower-web/ui/chart.js","chart layout (SVG)")],
         refs: &["ui:start", "platform:write-path"],
     },
     Concept {
