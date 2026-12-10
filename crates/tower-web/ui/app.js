@@ -128,7 +128,8 @@ zw.back = Object.assign(() => { if (zbCur > 0) history.back(); }, {
  *  `detailTop(ek, d, id)` (boxes under the record title), `metaRefresh(meta)` (another user changed data),
  *  `commands()` (tools for the ⌘O switcher: `[{id, title, icon?, sub?, keywords?, run}]`; module pages in `zw.pages` are
  *  listed there on their own — `keywords` adds match words, `search: false` hides one), `settings()` (sections of the
- *  settings hub: `[{id, title, rank?, build()}]`, see settingsOpen).
+ *  settings hub: `[{id, title, rank?, build()}]`, see settingsOpen), `icons()` (icon slots: `[{door, slot, label,
+ *  glyph?}]`, see paintIcons).
  *  Results in registration order (/modules.js: the app's domain module first); null entries are skipped. */
 const zwHook = (name, ...a) => Object.values(zw.modules).flatMap(m => typeof m[name] === 'function' ? [m[name](...a)].flat() : []).filter(x => x != null && x !== false);
 /** Corner panel (ADR 0030) — fixed top-right, base window only, desktop only, on when /api/meta.app.corner
@@ -3244,22 +3245,23 @@ function startDoors() {
         onclick: () => { if (pg) pg.show(); else { S.review = false; selectEntity(k); } } }, icoEl(k, undefined, 'wk-ic'), h('span', { class: 'wk-nm' }, label));
     })));
 }
-/** One door's icon row (door settings dialog, settings hub → Modules): the icon shown, Upload image…, Default icon
- *  (only while an upload replaces the door's own icon). An uploaded picture (button or a file dropped on the row;
- *  PNG/JPEG/GIF/WebP, stored as a square PNG) replaces the door's icon on every surface and in every layout.
+/** One icon row (door settings dialog, settings hub → Modules / Icons): the icon shown, Upload image…, Default icon
+ *  (only while an upload replaces the built-in icon). An uploaded picture (button or a file dropped on the row;
+ *  PNG/JPEG/GIF/WebP, stored as a square PNG) replaces the door's icon on every surface and in every layout — or,
+ *  with `slot` (an `icons()` entry of door `k`), that icon slot's built-in icon wherever it is drawn.
  *  `label` leads the row; `changed()` runs after a change landed (before repaintDoors). */
-function doorIconRow(k, label, changed) {
-  const key = iconKey(k), shown = h('span', { class: 'ds-ico' });
+function doorIconRow(k, label, changed, slot) {
+  const key = slot ? k : iconKey(k), skey = slot ? `icon:${slot.slot}` : 'icon', shown = h('span', { class: 'ds-ico' });
   const file = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp', hidden: true, onchange: () => { const f = file.files[0]; file.value = ''; if (f) setIcon(f); } });
   const resetB = h('button', { class: 'btn', type: 'button', onclick: () => setIcon(null) }, t('door.icon_reset'));
-  const paint = () => { shown.replaceChildren(icoEl(k)); resetB.hidden = !M.door_settings?.[key]?.icon; };
+  const paint = () => { shown.replaceChildren(slot ? slotIcon(key, slot) : icoEl(k)); resetB.hidden = !M.door_settings?.[key]?.[skey]; };
   async function setIcon(f) {
     let opt = { method: 'DELETE' };
     if (f) { const fd = new FormData(); fd.append('file', f, f.name || 'icon'); opt = { body: fd }; }
-    const r = await api(`/api/doors/${encodeURIComponent(key)}/icon`, opt).catch(fail); if (!r) return;
+    const r = await api(`/api/doors/${encodeURIComponent(key)}/icon${slot ? `/${encodeURIComponent(slot.slot)}` : ''}`, opt).catch(fail); if (!r) return;
     M.door_settings = r.door_settings; paint(); changed?.(); repaintDoors();
   }
-  const el = h('div', { class: 'ds-row', 'data-door-row': key,
+  const el = h('div', { class: 'ds-row', 'data-door-row': slot ? `${key}:${slot.slot}` : key,
       ondragover: e => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); },
       ondrop: e => { const f = e.dataTransfer?.files?.[0]; if (!f) return; e.preventDefault(); e.stopPropagation(); setIcon(f); } },
     h('div', { class: 'ds-lbl' }, label), shown,
@@ -3267,6 +3269,34 @@ function doorIconRow(k, label, changed) {
   paint();
   return { el, setIcon };
 }
+/* ── icon slots ──────────────────────────────────────────────────────────
+   An element a module draws with a replaceable icon (a state, a level, a kind …), customizable in the settings hub's
+   Icons section like the doors' icons in Modules. The module registers its slots with the `icons()` hook →
+   `[{door, slot, label, glyph?}]` — `door` = its door key (the slots are listed under it), `slot` = `[a-z0-9_-]`,
+   `label` = the slot's row, `glyph` = the built-in icon shown there (text, or `() => element`). It draws the element as
+   `<span data-zw-icon="<door>:<slot>">built-in content</span>` (server HTML or JS) and calls `zw.icons.paint(root)`
+   once it is in the DOM: an uploaded picture (/api/meta.door_settings[door]['icon:<slot>']) replaces the content with
+   an `img.ico-img` (sized by the module's CSS); without one the built-in content stays. An upload or reset in any
+   window repaints every slot in the document (SSE `doors` → repaintDoors). */
+const slotFile = (door, slot) => M?.door_settings?.[door]?.[`icon:${slot}`];
+const iconSlots = () => zwHook('icons').filter(s => /^[a-z0-9_-]{1,64}$/.test(s?.door) && /^[a-z0-9_-]{1,64}$/.test(s.slot) && s.label);
+/** A slot's icon in its settings row: the uploaded picture, else the built-in glyph. */
+function slotIcon(door, s) {
+  const f = slotFile(door, s.slot);
+  return f ? h('img', { class: 'ico-img', src: `/f/${f}`, alt: '' }) : typeof s.glyph === 'function' ? s.glyph() : (s.glyph ?? '');
+}
+/** Every [data-zw-icon] element under `root`: the uploaded picture, else back to the element's built-in content. */
+function paintIcons(root = document) {
+  for (const el of root.querySelectorAll('[data-zw-icon]')) {
+    const [door, slot] = el.dataset.zwIcon.split(':'), f = slotFile(door, slot);
+    if (el.__zwIcon == null) el.__zwIcon = el.innerHTML;
+    if (f) {
+      const src = `/f/${f}`;
+      if (el.firstElementChild?.getAttribute('src') !== src) el.replaceChildren(h('img', { class: 'ico-img', src, alt: '' }));
+    } else if (el.innerHTML !== el.__zwIcon) el.innerHTML = el.__zwIcon;
+  }
+}
+zw.icons = { paint: paintIcons };
 /** The centred modal (.ask-bg / .ask) of the door settings dialog and the settings hub: Esc, the backdrop or Close
  *  shut it and give the focus back. `cls` = the .ask's own class, `body` = its children above the Close button,
  *  `gone()` runs once it is shut. Returns the .ask element. */
@@ -3301,14 +3331,16 @@ function doorSettings(k) {
    One window for every setting: the corner's ☰ opens it, so do "All settings…" in the header ☰ pop and the sidebar
    footer (no corner: phones, tablets, the sidebar layout). Sections on the left, the chosen one on the right
    (remembered per device, localStorage zw-settings). Kernel sections: General (rank 0 — footBox: user, module foot
-   lines, font size, Light/Dark, Sign out) and Modules (rank 10 — every door's icon, the row of its right-click
-   settings). A module adds a section with the `settings()` hook → `[{id, title, rank?, build()}]` (rank default 50):
+   lines, font size, Light/Dark, Sign out), Modules (rank 10 — every door's icon, the row of its right-click
+   settings) and Icons (rank 20 — every icon slot, grouped by door; only while a module registers one). A module adds
+   a section with the `settings()` hook → `[{id, title, rank?, build()}]` (rank default 50):
    `build()` returns the section's element, called on every show of the section and on `zw.settings.refresh(id)`.
    `zw.settings.open(id?)` opens the hub (at section `id`, else the last one shown). */
 let hubOpen = null;   // the open hub: { show(id), refresh(id?) }
 const settingsSections = () => [
   { id: 'general', rank: 0, title: t('settings.general'), build: () => footBox(false) },
   { id: 'doors', rank: 10, title: t('settings.doors'), build: settingsDoors },
+  iconSlots().length && { id: 'icons', rank: 20, title: t('settings.icons'), build: settingsIcons },
   ...zwHook('settings'),
 ].filter(s => s?.id && s.title && typeof s.build === 'function').sort((a, b) => (a.rank ?? 50) - (b.rank ?? 50));
 /** Modules section: Start (when the app has it) and every front door (AppSpec.nav), one icon row each. */
@@ -3316,6 +3348,13 @@ function settingsDoors() {
   const keys = [...(hasStart() ? [HOME_ID] : []), ...(M.app?.nav || []).filter(k => ENT(k) || zw.pages[k])];
   return h('div', { class: 'sh-doors' }, h('div', { class: 'ds-hint muted' }, t('settings.doors_hint')),
     ...keys.map(k => doorIconRow(k, doorLabel(k)).el));
+}
+/** Icons section: every icon slot, under its door's icon + label, in registration order. */
+function settingsIcons() {
+  const slots = iconSlots(), doors = [...new Set(slots.map(s => s.door))];
+  return h('div', { class: 'sh-doors' }, h('div', { class: 'ds-hint muted' }, t('settings.icons_hint')),
+    ...doors.flatMap(d => [h('div', { class: 'sh-grp' }, icoEl(d, undefined, 'dico'), doorLabel(d)),
+      ...slots.filter(s => s.door === d).map(s => doorIconRow(d, s.label, null, s).el)]));
 }
 function settingsOpen(id) {
   closePop();
@@ -3336,12 +3375,13 @@ function settingsOpen(id) {
 }
 zw.settings = { open: id => { if (M) settingsOpen(id); }, refresh: id => hubOpen?.refresh(id) };
 /** A door setting changed: this window's door surfaces show it now — nav, corner tools, quickbar, work tabs, Start's
- *  module row, the page title and an open settings hub's Modules section; every other surface picks it up on its next
- *  render. */
+ *  module row, the page title, every icon slot and an open settings hub's Modules / Icons section; every other
+ *  surface picks it up on its next render. */
 function repaintDoors() {
   if (!S.win) { renderSide(); cornerIcons(); zw.q?.paint(); wtRender(); const d = S.start && $('#view .sdoors'); if (d) d.replaceWith(startDoors()); }
   const ti = $('#title > .dico'); if (ti && pageTitle.key != null) ti.replaceWith(icoEl(pageTitle.key, undefined, 'dico'));
-  hubOpen?.refresh('doors');
+  paintIcons();
+  hubOpen?.refresh('doors'); hubOpen?.refresh('icons');
 }
 async function showStart() {
   if (S.detail || $('#detail').classList.contains('open')) closeDetail();

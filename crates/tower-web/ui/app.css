@@ -514,6 +514,7 @@ body.has-wt #detail:not([data-mode="center"]) { top: var(--wt-h, 0px); }
 .shub .sh-doors .ds-lbl { flex: 1; min-width: 0; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .shub .sh-doors .ds-ico { width: 32px; height: 32px; font-size: 20px; }
 .shub .sh-doors .ds-ico .ico-img { width: 26px; height: 26px; }
+.shub .sh-doors .sh-grp { display: flex; align-items: center; font-weight: 600; padding: 14px 0 6px; border-bottom: 1px solid var(--line); }
 @media (max-width: 600px) {
   .shub .sh-body { flex-direction: column; gap: 10px; }
   .shub .sh-nav { width: auto; flex-direction: row; padding: 0 0 8px; border-right: 0; border-bottom: 1px solid var(--line); overflow-x: auto; }
