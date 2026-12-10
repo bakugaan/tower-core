@@ -166,6 +166,21 @@ fn write_cell(tx: &Connection, e: &Entity, f: &Field, id: i64, v: &Value) -> Res
             let s = v.as_str().unwrap_or("").to_string();
             (SqlValue::Text(s.clone()), json!(s))
         }
+        // One or more numbers, one per line: a list or a multi-line string; lines trimmed, blank ones dropped.
+        Kind::Phone => {
+            let lines: Vec<&str> = match v {
+                Value::Array(a) => a.iter().filter_map(Value::as_str).flat_map(str::lines).collect(),
+                Value::String(s) => s.lines().collect(),
+                Value::Null => vec![],
+                _ => bail!("{} expects a phone number or a list of them", f.label),
+            };
+            let s = lines.into_iter().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n");
+            if s.is_empty() {
+                (SqlValue::Null, Value::Null)
+            } else {
+                (SqlValue::Text(s.clone()), json!(s))
+            }
+        }
         _ => match v.as_str() {
             Some(s) if !s.is_empty() => (SqlValue::Text(s.into()), json!(s)),
             _ => (SqlValue::Null, Value::Null),
@@ -1058,5 +1073,25 @@ mod add_rel_tests {
         assert!(add_rel(&mut c, "t", "things", a, "parent", a).is_err());   // own parent
         assert!(add_rel(&mut c, "t", "things", a, "name", p).is_err());     // not a relation
         assert!(add_rel(&mut c, "t", "things", a, "nope", p).is_err());
+    }
+
+    #[test]
+    fn phone_holds_several_numbers_one_per_line() {
+        let mut c = setup();
+        let a = mk(&mut c, "A");
+        let set = |c: &mut Connection, v: Value| {
+            let v0 = current_version(c, entity("things").unwrap(), a).unwrap();
+            update(c, "t", "things", a, Some(v0), json!({ "phone": v }).as_object().unwrap())
+        };
+        let stored = |c: &Connection| c.query_row::<Option<String>, _, _>("SELECT phone FROM things WHERE id = ?", [a], |r| r.get(0)).unwrap();
+        set(&mut c, json!(" 0171 111 \n\n  0221 222\r\n")).unwrap();
+        assert_eq!(stored(&c).as_deref(), Some("0171 111\n0221 222"));
+        set(&mut c, json!(["0171 111", " ", "0221 222\n0300 333"])).unwrap();
+        assert_eq!(stored(&c).as_deref(), Some("0171 111\n0221 222\n0300 333"));
+        set(&mut c, json!(" \n ")).unwrap();
+        assert_eq!(stored(&c), None);
+        set(&mut c, json!("0171 111")).unwrap();
+        assert!(set(&mut c, json!(42)).is_err());
+        assert_eq!(stored(&c).as_deref(), Some("0171 111"));
     }
 }

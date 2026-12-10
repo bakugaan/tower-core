@@ -118,6 +118,7 @@ const I18N = {
     'ms.option_renamed': 'Option umbenannt: „{name}“', 'ms.option_renamed_n': 'Option „{old}“ → „{new}“ ({n})',
     'ms.create_option': '+ „{name}“ anlegen', 'ms.apply': 'Übernehmen', 'ms.clear': 'Leeren',
     'ms.chosen_n': '{n} gewählt', 'ms.search_target': '{singular} suchen…',
+    'phone.add': '+ Nummer',
     // filter editor
     'filter.where_conj': 'Wo', 'filter.and': 'und', 'filter.or': 'oder',
     'filter.group_n': 'Gruppe ({n}. Ebene)', 'filter.remove_group': 'Gruppe entfernen',
@@ -511,6 +512,7 @@ const I18N = {
     'ms.option_renamed': 'Option renamed: "{name}"', 'ms.option_renamed_n': 'Option "{old}" → "{new}" ({n})',
     'ms.create_option': '+ Create "{name}"', 'ms.apply': 'Apply', 'ms.clear': 'Clear',
     'ms.chosen_n': '{n} chosen', 'ms.search_target': 'Search {singular}…',
+    'phone.add': '+ Number',
     'filter.where_conj': 'Where', 'filter.and': 'and', 'filter.or': 'or',
     'filter.group_n': 'Group (level {n})', 'filter.remove_group': 'Remove group',
     'filter.remove_cond': 'Remove condition', 'filter.add_cond': '+ Condition', 'filter.add_group': '+ Group',

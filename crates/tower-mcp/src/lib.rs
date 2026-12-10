@@ -187,7 +187,7 @@ fn def_history() -> Value {
 fn def_create() -> Value {
     tool(
         "create",
-        "Create one row. `values` maps field keys (see list_databases) to values: text/select/status as strings, multi as string lists, numbers/money as numbers, dates as YYYY-MM-DD, relations as id or id list; `_note` sets the Markdown page body. Logged in the audit log under your actor; undo from the web UI.",
+        "Create one row. `values` maps field keys (see list_databases) to values: text/select/status as strings, multi as string lists, phone as one number or a list of numbers (stored one per line), numbers/money as numbers, dates as YYYY-MM-DD, relations as id or id list; `_note` sets the Markdown page body. Logged in the audit log under your actor; undo from the web UI.",
         json!({"type": "object", "properties": {
             "database": {"type": "string", "enum": db_enum()},
             "values": {"type": "object"}
