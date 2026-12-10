@@ -2,8 +2,8 @@
 //!
 //! ```text
 //! tower-queued serve [--port 8799] [--db PATH] [--config PATH] [--nvidia-smi BIN]
-//! tower-queued run --needs gpu0=12000,ram=8000,lane=L [--name N] [--priority P] [--ttl S] -- <cmd> [args…]
-//! tower-queued lease acquire --holder H --needs … [--ttl S] [--wait S] [--hook-url U] [--hook-method M] [--drop-on-hook]
+//! tower-queued run --needs gpu0=12000,ram=8000,lane=L [--name N] [--origin O] [--priority P] [--ttl S] -- <cmd> [args…]
+//! tower-queued lease acquire --holder H --needs … [--origin O] [--ttl S] [--wait S] [--hook-url U] [--hook-method M] [--drop-on-hook]
 //! tower-queued lease renew|release ID
 //! tower-queued lease list
 //! tower-queued status | jobs
@@ -22,11 +22,12 @@ use tower_queue::types::*;
 
 const USAGE: &str = "usage:
   tower-queued serve [--port 8799] [--db PATH] [--config PATH] [--nvidia-smi BIN]
-  tower-queued run --needs gpu0=12000,ram=8000,lane=L [--name N] [--priority P] [--ttl S] -- <cmd> [args…]
-  tower-queued lease acquire --holder H --needs … [--ttl S] [--wait S] [--hook-url U] [--hook-method M] [--drop-on-hook]
+  tower-queued run --needs gpu0=12000,ram=8000,lane=L [--name N] [--origin O] [--priority P] [--ttl S] -- <cmd> [args…]
+  tower-queued lease acquire --holder H --needs … [--origin O] [--ttl S] [--wait S] [--hook-url U] [--hook-method M] [--drop-on-hook]
   tower-queued lease renew ID | lease release ID | lease list
   tower-queued status | jobs
-common: --url http://127.0.0.1:8799 (env TOWER_QUEUE_URL)
+common: --url http://127.0.0.1:8799 (env TOWER_QUEUE_URL); --origin O = the item's meta.origin (where it came from;
+  run defaults to the command's file name)
 env (serve): TOWER_QUEUE_PORT, TOWER_QUEUE_DB, TOWER_QUEUE_CONFIG, TOWER_QUEUE_NVIDIA_SMI";
 
 struct Args {
@@ -129,6 +130,11 @@ fn needs(a: &Args) -> Result<Needs, String> {
     Needs::parse(&a.get("--needs").ok_or("--needs is required")?)
 }
 
+/// The default `meta.origin` of a `run` job: the command's file name (`/usr/bin/python3` → `python3`).
+fn command_name(cmd: &str) -> String {
+    std::path::Path::new(cmd).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| cmd.into())
+}
+
 /// Enqueue, wait for the grant, run the command (renewing while it runs), report. Daemon unreachable ⇒ run
 /// directly (fallback rule). Exits with the command's code.
 fn run(a: &Args) -> ExitCode {
@@ -144,7 +150,7 @@ fn run(a: &Args) -> ExitCode {
             steps: vec![needs(a)?],
             ttl_s: a.num("--ttl")?,
             // the command runs as our child: a model gate (ADR 0038) admits its calls under this job
-            meta: Some(serde_json::json!({ "pid": std::process::id() })),
+            meta: Some(serde_json::json!({ "pid": std::process::id(), "origin": a.get("--origin").unwrap_or_else(|| command_name(&a.rest[0])) })),
         };
         let id = match c.enqueue(&job) {
             Ok(it) => Some(it.id),
@@ -231,6 +237,7 @@ fn lease(a: &Args) -> Result<(), String> {
                 hook,
                 priority: a.num("--priority")?.unwrap_or(0),
                 wait_s: a.num("--wait")?,
+                meta: a.get("--origin").map(|o| serde_json::json!({ "origin": o })),
             };
             c.acquire(&l).map(|it| print(&it)).map_err(|e| e.to_string())
         }

@@ -221,7 +221,7 @@ impl Sched {
             granted_ms: None,
             started_ms: None,
             expires_ms: now + self.res.timing.idle_ttl_s * S,
-            meta: None,
+            meta: l.meta,
         };
         self.items.insert(id, it.clone());
         self.dirty.insert(id);
@@ -756,6 +756,17 @@ mod tests {
         let wire = serde_json::to_value(&plain).unwrap();
         assert!(wire.get("meta").is_none(), "absent meta is not serialized");
         assert_eq!(serde_json::from_value::<Item>(wire).unwrap().meta, None, "an item stored before `meta` loads");
+    }
+
+    #[test]
+    fn a_lease_carries_meta_and_an_old_lease_body_still_parses() {
+        let mut s = Sched::new(res());
+        let meta = serde_json::json!({"origin": "llm", "title": "local LLM loaded"});
+        let l = s.acquire(NewLease { holder: "model".into(), needs: needs("lane=lane-a"), meta: Some(meta.clone()), ..Default::default() }, T0).unwrap();
+        assert_eq!(l.meta, Some(meta.clone()));
+        assert_eq!(serde_json::to_value(&l).unwrap()["meta"], meta);
+        let old: NewLease = serde_json::from_str(r#"{"holder":"h","needs":{"lanes":["lane-b"]}}"#).unwrap();
+        assert!(s.acquire(old, T0).unwrap().meta.is_none());
     }
 
     #[test]
