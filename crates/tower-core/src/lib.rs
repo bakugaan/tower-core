@@ -224,7 +224,7 @@ pub(crate) mod test_support {
     const MIG: &[Migration] = &[Migration {
         name: "001_things",
         sql: "CREATE TABLE things (id INTEGER PRIMARY KEY, version INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-              deleted_at TEXT, name TEXT NOT NULL DEFAULT '', price REAL, tags TEXT NOT NULL DEFAULT '[]', note_md TEXT NOT NULL DEFAULT '', parent_id INTEGER);
+              deleted_at TEXT, name TEXT NOT NULL DEFAULT '', price REAL, tags TEXT NOT NULL DEFAULT '[]', note_md TEXT NOT NULL DEFAULT '', parent_id INTEGER, phone TEXT);
               CREATE TABLE thing_links (a INTEGER NOT NULL, b INTEGER NOT NULL, PRIMARY KEY (a, b));",
     }];
     const T: Target = Target { key: "things", table: "things", title_tpl: "{a}.name" };
@@ -233,7 +233,7 @@ pub(crate) mod test_support {
         E.get_or_init(|| {
             vec![Entity {
                 key: "things", label: "Things", singular: "Thing", table: "things", title_tpl: "{a}.name", title_field: "name", icon: "",
-                fields: vec![col("name", "Name", Kind::Title), col("price", "Price", Kind::Money), col("tags", "Tags", Kind::Multi),
+                fields: vec![col("name", "Name", Kind::Title), col("price", "Price", Kind::Money), col("tags", "Tags", Kind::Multi), col("phone", "Phone", Kind::Phone),
                     formula("double", "Double", Kind::Money, "t.price * 2"), col("created", "Created", Kind::Created),
                     rel_fk("parent", "Parent", "parent_id", T), rel_join("links", "Links", T, ("thing_links", "a", "b"))],
                 has_images: false, image_table: None, searchable: true, tool_args: &[], tip_fields: &[],

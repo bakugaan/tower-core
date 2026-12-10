@@ -503,6 +503,8 @@ function coverImg(attrs, fallback) {
   return h('img', { ...attrs, onerror: ev => { const f = fallback && fallback(); if (f) ev.currentTarget.replaceWith(f); else ev.currentTarget.remove(); } });
 }
 
+/** The numbers of a phone value: one per line (write.rs stores them so). */
+const phonesOf = v => v == null ? [] : String(v).split('\n').map(s => s.trim()).filter(Boolean);
 /** Render a cell value into a node. */
 function renderVal(ek, f, v, compact = true, id) {   // id = the row (multi chips carry their own value payload)
   const k = f.kind;
@@ -518,7 +520,11 @@ function renderVal(ek, f, v, compact = true, id) {   // id = the row (multi chip
     case 'relation': return v.map(r => h('span', { class: 'chip rel', 'data-e': f.rel.target, 'data-id': r.id, 'data-href': addrOf(f.rel.target, r.id), 'data-title': r.t || '', 'data-q': qRec(f.rel.target, r.id, r.t) }, r.t || '#' + r.id));
     case 'url': return h('a', { href: v, onclick: ev => { ev.preventDefault(); ev.stopPropagation(); openIn(v, 'window'); } }, v);
     case 'email': return h('a', { href: `mailto:${v}` }, v);
-    case 'phone': return h('a', { href: `tel:${v}` }, v);
+    case 'phone': {   // one tel: link per number — comma-joined in a cell, one per line on the record page
+      const links = phonesOf(v).map(n => h('a', { href: `tel:${n}` }, n));
+      if (!links.length) return null;
+      return compact ? links.flatMap((a, i) => i ? [', ', a] : [a]) : h('div', {}, ...links.map(a => h('div', {}, a)));
+    }
     case 'image': return coverImg({ src: thumb(v), loading: 'lazy', alt: '' });
     default: return compact ? String(v).split('\n')[0] : String(v);
   }
@@ -2147,6 +2153,21 @@ function editor(anchor, ek, f, cur, commit, row) {
   const done = v => { box._commit = null; closeEditor(); commit(v); };
   const k = f.kind;
   if (k === 'checkbox') { closeEditor(); commit(!cur); return; }
+  // Phone: one input per number (stored one per line, write.rs); „+ Nummer“ adds one, ✕ removes one, Enter saves all.
+  if (k === 'phone') {
+    const list = h('div', { class: 'ph-list' });
+    const save = () => done([...list.querySelectorAll('input')].map(i => i.value));
+    const add = val => {
+      const inp = h('input', { class: 'inp', type: 'tel' }); inp.value = val;
+      inp.addEventListener('keydown', e => { if (e.key === 'Escape') closeEditor(); if (e.key === 'Enter') { e.preventDefault(); save(); } });
+      const row = h('div', { class: 'ph-row' }, inp, h('button', { class: 'ms-x', type: 'button', title: t('ms.remove'), 'aria-label': t('ms.remove'), onmousedown: e => e.preventDefault(), onclick: () => { row.remove(); (list.querySelector('input') || add('')).focus(); } }, '✕'));
+      list.append(row); return inp;
+    };
+    phonesOf(cur).forEach(add); if (!list.firstChild) add('');
+    box.append(list, h('div', { class: 'row' }, h('button', { class: 'btn sm primary', onclick: save }, t('save')), h('button', { class: 'btn sm', onclick: () => add('').focus() }, t('phone.add')), h('button', { class: 'btn sm', onclick: () => done(null) }, t('ms.clear'))));
+    document.body.append(box); openEditor = box; list.querySelector('input').focus();
+    return;
+  }
   if (TEXTK.has(k) || NUMK.has(k) || k === 'date') {
     const multiline = k === 'text';
     const inp = multiline ? h('textarea', { class: 'inp' }) : h('input', { class: 'inp', type: k === 'date' ? 'date' : 'text', inputmode: NUMK.has(k) ? 'decimal' : null });
