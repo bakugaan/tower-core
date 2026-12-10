@@ -574,9 +574,9 @@ async fn put_pref(State(st): S, axum::Extension(u): axum::Extension<User>, Path(
 }
 
 // ── door settings ───────────────────────────────────────────────────────────
-// The settings overlay of a door (right-click on it in the nav / Start's module row, or the settings hub → Modules).
-// App-wide, not audited; every change is broadcast as `{kind: "doors", door_settings}` so every open window repaints
-// its doors.
+// The settings overlay of a door (right-click on it in the nav / Start's module row, or the settings hub → Modules)
+// and the icon slots of a door (settings hub → Icons). App-wide, not audited; every change is broadcast as
+// `{kind: "doors", door_settings}` so every open window repaints its doors and slots.
 
 fn door_changed(st: &AppState) -> R<Json<Value>> {
     let all = st.db.read(|c| tower_core::door_settings::all(c))?;
@@ -584,11 +584,11 @@ fn door_changed(st: &AppState) -> R<Json<Value>> {
     Ok(Json(json!({"door_settings": all})))
 }
 
-/// `POST /api/doors/{door}/icon` (multipart, first file part): the picture becomes the door's icon — a square PNG
-/// (`tower_files::icon_png`) in the file store; anything but PNG/JPEG/GIF/WebP is refused with 400.
-async fn door_icon_set(State(st): S, axum::Extension(u): axum::Extension<User>, Path(door): Path<String>, mut mp: Multipart) -> R<Json<Value>> {
-    if !tower_core::door_settings::valid_door(&door) {
-        return Err(bad("bad door"));
+/// The picture of the multipart's first file part becomes door setting `key` (`icon` / `icon:<slot>`) of `door` — a
+/// square PNG (`tower_files::icon_png`) in the file store; anything but PNG/JPEG/GIF/WebP is refused with 400.
+async fn icon_set(st: &AppState, u: &User, door: &str, key: &str, mut mp: Multipart) -> R<Json<Value>> {
+    if !tower_core::door_settings::valid_door(door) || !tower_core::door_settings::valid_key(key) {
+        return Err(bad("bad door or slot"));
     }
     let field = mp.next_field().await.map_err(|e| bad(&e.to_string()))?.ok_or_else(|| bad("no file"))?;
     let fname = field.file_name().map(String::from);
@@ -597,15 +597,35 @@ async fn door_icon_set(State(st): S, axum::Extension(u): axum::Extension<User>, 
     let store = st.store.clone();
     st.db.write(|c| {
         let s = store.put(c, &png, fname.as_deref(), None)?;
-        tower_core::door_settings::set(c, &door, "icon", &json!(format!("{}.{}", s.sha, s.ext)), &u.name)
+        tower_core::door_settings::set(c, door, key, &json!(format!("{}.{}", s.sha, s.ext)), &u.name)
     })?;
-    door_changed(&st)
+    door_changed(st)
 }
 
-/// `DELETE /api/doors/{door}/icon`: back to the door's own icon (the uploaded file stays in the store).
+/// Back to the built-in icon (the uploaded file stays in the store).
+fn icon_clear(st: &AppState, u: &User, door: &str, key: &str) -> R<Json<Value>> {
+    st.db.write(|c| tower_core::door_settings::set(c, door, key, &Value::Null, &u.name)).map_err(|e| bad(&e.to_string()))?;
+    door_changed(st)
+}
+
+/// `POST /api/doors/{door}/icon` (multipart): the picture becomes the door's icon (`icon_set`).
+async fn door_icon_set(State(st): S, axum::Extension(u): axum::Extension<User>, Path(door): Path<String>, mp: Multipart) -> R<Json<Value>> {
+    icon_set(&st, &u, &door, "icon", mp).await
+}
+
+/// `DELETE /api/doors/{door}/icon`: back to the door's own icon.
 async fn door_icon_clear(State(st): S, axum::Extension(u): axum::Extension<User>, Path(door): Path<String>) -> R<Json<Value>> {
-    st.db.write(|c| tower_core::door_settings::set(c, &door, "icon", &Value::Null, &u.name)).map_err(|e| bad(&e.to_string()))?;
-    door_changed(&st)
+    icon_clear(&st, &u, &door, "icon")
+}
+
+/// `POST /api/doors/{door}/icon/{slot}` (multipart): the picture becomes icon slot `slot` of the door (`icon_set`).
+async fn slot_icon_set(State(st): S, axum::Extension(u): axum::Extension<User>, Path((door, slot)): Path<(String, String)>, mp: Multipart) -> R<Json<Value>> {
+    icon_set(&st, &u, &door, &format!("icon:{slot}"), mp).await
+}
+
+/// `DELETE /api/doors/{door}/icon/{slot}`: back to the slot's built-in icon.
+async fn slot_icon_clear(State(st): S, axum::Extension(u): axum::Extension<User>, Path((door, slot)): Path<(String, String)>) -> R<Json<Value>> {
+    icon_clear(&st, &u, &door, &format!("icon:{slot}"))
 }
 
 // ── rows ────────────────────────────────────────────────────────────────────
@@ -1222,6 +1242,7 @@ pub fn router(st: Arc<AppState>, app_routes: Router<Arc<AppState>>) -> Router {
         .route("/api/views/{id}", axum::routing::put(update_view).delete(delete_view))
         .route("/api/prefs/{key}", axum::routing::put(put_pref))
         .route("/api/doors/{door}/icon", post(door_icon_set).delete(door_icon_clear))
+        .route("/api/doors/{door}/icon/{slot}", post(slot_icon_set).delete(slot_icon_clear))
         .route("/api/rows/{entity}", post(create_row))
         .route("/api/rows/{entity}/{id}", get(get_row).patch(patch_row))
         .route("/api/rows/{entity}/{id}/tip", get(get_tip))

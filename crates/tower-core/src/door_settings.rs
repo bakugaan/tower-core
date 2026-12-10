@@ -1,16 +1,20 @@
 //! Door settings: app-wide settings of one door — a module's entity or page (`AppSpec.nav` key, page id), `home` for
 //! Start — edited in the door's settings overlay (right-click on the door in the nav or Start's module row) and in the
 //! settings hub's Modules section. Not business data, not audited (like `prefs`, but shared by every user).
-//! Delivered in `/api/meta.door_settings` as `{door: {key: value}}`. Keys are a closed list; v1: `icon` =
-//! `"<sha>.<ext>"` of a file-store picture that replaces the door's own icon on every surface.
+//! Delivered in `/api/meta.door_settings` as `{door: {key: value}}`. Keys are a closed list: `icon` = `"<sha>.<ext>"`
+//! of a file-store picture that replaces the door's own icon on every surface, and `icon:<slot>` = the same for one
+//! of the door's icon slots (an element the module draws with a replaceable icon, registered with the `icons()` UI
+//! hook; `<slot>` has the door key's shape).
 
 use crate::now;
 use anyhow::{Result, bail};
 use rusqlite::{Connection, params};
 use serde_json::{Map, Value};
 
-/// Keys a client may write.
-pub const KEYS: &[&str] = &["icon"];
+/// A key a client may write: `icon` or `icon:<slot>`.
+pub fn valid_key(key: &str) -> bool {
+    key == "icon" || key.strip_prefix("icon:").is_some_and(valid_door)
+}
 
 /// A door key: the identifier shape of entity keys and page ids (`[a-z0-9_-]`, 1–64 chars).
 pub fn valid_door(door: &str) -> bool {
@@ -36,7 +40,7 @@ pub fn set(c: &Connection, door: &str, key: &str, value: &Value, actor: &str) ->
     if !valid_door(door) {
         bail!("bad door {door:?}");
     }
-    if !KEYS.contains(&key) {
+    if !valid_key(key) {
         bail!("unknown door setting {key}");
     }
     if value.is_null() {
@@ -73,6 +77,14 @@ mod tests {
         assert!(set(&c, "cases", "nope", &json!(1), "philip").is_err());
         for bad in ["", "Cases", "a/b", "../x", &"x".repeat(65)] {
             assert!(set(&c, bad, "icon", &json!("a.png"), "philip").is_err(), "{bad:?}");
+        }
+        // an icon slot of a door sits next to the door's own icon and clears on its own
+        set(&c, "home", "icon:state-2", &json!("d.png"), "philip").unwrap();
+        assert_eq!(all(&c).unwrap(), json!({"home": {"icon": "c.png", "icon:state-2": "d.png"}}));
+        set(&c, "home", "icon:state-2", &Value::Null, "philip").unwrap();
+        assert_eq!(all(&c).unwrap(), json!({"home": {"icon": "c.png"}}));
+        for bad in ["icon:", "icon:A", "icon:a/b", "icons:a", "icon:a:b"] {
+            assert!(set(&c, "home", bad, &json!("a.png"), "philip").is_err(), "{bad:?}");
         }
     }
 }
