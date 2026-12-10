@@ -1,8 +1,8 @@
 //! Door settings: app-wide settings of one door — a module's entity or page (`AppSpec.nav` key, page id), `home` for
-//! Start — edited in the door's settings overlay (right-click on the door in the nav or Start's module row). Not
-//! business data, not audited (like `prefs`, but shared by every user). Delivered in `/api/meta.door_settings` as
-//! `{door: {key: value}}`. Keys are a closed list; v1: `icon` = `"<sha>.<ext>"` of a file-store picture that replaces
-//! the door's own icon on every surface.
+//! Start — edited in the door's settings overlay (right-click on the door in the nav or Start's module row) and in the
+//! settings hub's Modules section. Not business data, not audited (like `prefs`, but shared by every user).
+//! Delivered in `/api/meta.door_settings` as `{door: {key: value}}`. Keys are a closed list; v1: `icon` =
+//! `"<sha>.<ext>"` of a file-store picture that replaces the door's own icon on every surface.
 
 use crate::now;
 use anyhow::{Result, bail};

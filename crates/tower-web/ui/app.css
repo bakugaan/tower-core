@@ -489,16 +489,35 @@ body.has-wt #detail:not([data-mode="center"]) { top: var(--wt-h, 0px); }
 .ask-msg { white-space: pre-line; line-height: 1.45; margin-bottom: 16px; }
 .ask-btns { display: flex; justify-content: flex-end; gap: 8px; }
 .ask-ck { display: flex; align-items: center; gap: 6px; margin: 10px 0 14px; cursor: pointer; }
-/* Door settings (doorSettings in app.js): the .ask modal — the door's icon + name on top, one row per setting */
+/* Door settings (doorSettings in app.js) and the settings hub (settingsOpen): .ask modals with a title line on top;
+   one row per setting (doorIconRow: label, icon, Upload, Default icon) */
 .door-set { min-width: 360px; }
-.door-set .ds-head { display: flex; align-items: center; gap: 8px; font-weight: 600; margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+:is(.door-set, .shub) .ds-head { display: flex; align-items: center; gap: 8px; font-weight: 600; margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
 .door-set .ds-head .muted { font-weight: 400; margin-left: auto; }
-.door-set .ds-row { display: flex; align-items: center; gap: 8px; }
-.door-set .ds-lbl { min-width: 56px; color: var(--muted); }
-.door-set .ds-ico { width: 48px; height: 48px; flex: none; display: flex; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: var(--radius); font-size: 28px; }
-.door-set .ds-ico .ico-img { width: 40px; height: 40px; object-fit: contain; }
-.door-set .ds-hint { font-size: var(--fs-xs); margin: 8px 0 14px; }
-.door-set .btn[hidden] { display: none; }
+:is(.door-set, .shub) .ds-row { display: flex; align-items: center; gap: 8px; }
+:is(.door-set, .shub) .ds-lbl { min-width: 56px; color: var(--muted); }
+:is(.door-set, .shub) .ds-ico { width: 48px; height: 48px; flex: none; display: flex; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: var(--radius); font-size: 28px; }
+:is(.door-set, .shub) .ds-ico .ico-img { width: 40px; height: 40px; object-fit: contain; }
+:is(.door-set, .shub) .ds-hint { font-size: var(--fs-xs); margin: 8px 0 14px; }
+:is(.door-set, .shub) .btn[hidden] { display: none; }
+/* hub: sections on the left (plain text tabs, the chosen one bold on the raised tint), the section scrolls on the right */
+.ask.shub { width: min(760px, 94vw); max-width: none; }
+.shub .sh-body { display: flex; gap: 16px; height: min(64vh, 560px); margin-bottom: 14px; }
+.shub .sh-nav { flex: none; width: 150px; display: flex; flex-direction: column; gap: 2px; padding-right: 12px; border-right: 1px solid var(--line); overflow-y: auto; }
+.shub .sh-tab { text-align: left; font: inherit; color: var(--muted); background: none; border: 0; border-radius: var(--radius); padding: 6px 8px; cursor: pointer; }
+.shub .sh-tab:hover { color: var(--ink); background: var(--raised); }
+.shub .sh-tab.on { color: var(--ink); font-weight: 600; background: var(--raised); }
+.shub .sh-pane { flex: 1; min-width: 0; overflow-y: auto; }
+.shub .foot { display: flex; flex-direction: column; gap: 10px; }
+.shub .sh-doors .ds-hint { margin-top: 0; }
+.shub .sh-doors .ds-row { padding: 6px 0; border-bottom: 1px solid var(--line); }
+.shub .sh-doors .ds-lbl { flex: 1; min-width: 0; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shub .sh-doors .ds-ico { width: 32px; height: 32px; font-size: 20px; }
+.shub .sh-doors .ds-ico .ico-img { width: 26px; height: 26px; }
+@media (max-width: 600px) {
+  .shub .sh-body { flex-direction: column; gap: 10px; }
+  .shub .sh-nav { width: auto; flex-direction: row; padding: 0 0 8px; border-right: 0; border-bottom: 1px solid var(--line); overflow-x: auto; }
+}
 .start { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; padding: 14px; }
 .scard { display: flex; align-items: center; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); cursor: pointer; min-width: 0; }
 .scard:hover { border-color: var(--line-strong); background: var(--raised); }

@@ -574,8 +574,9 @@ async fn put_pref(State(st): S, axum::Extension(u): axum::Extension<User>, Path(
 }
 
 // ── door settings ───────────────────────────────────────────────────────────
-// The settings overlay of a door (right-click on it in the nav / Start's module row). App-wide, not audited; every
-// change is broadcast as `{kind: "doors", door_settings}` so every open window repaints its doors.
+// The settings overlay of a door (right-click on it in the nav / Start's module row, or the settings hub → Modules).
+// App-wide, not audited; every change is broadcast as `{kind: "doors", door_settings}` so every open window repaints
+// its doors.
 
 fn door_changed(st: &AppState) -> R<Json<Value>> {
     let all = st.db.read(|c| tower_core::door_settings::all(c))?;
