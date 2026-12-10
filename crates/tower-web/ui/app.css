@@ -243,6 +243,8 @@ input[type=checkbox]:not([disabled]), input[type=radio]:not([disabled]), label:h
 .cell-editor .opts, .opts.picker { max-height: 260px; overflow-y: auto; margin-top: 4px; }
 .cell-editor .opt-edit { margin-left: auto; } .cell-editor .opt-edit + .opt-x { margin-left: 0; }
 .cell-editor .ph-row { display: flex; align-items: center; gap: 2px; } .cell-editor .ph-row + .ph-row { margin-top: 4px; } .cell-editor .ph-row .inp { flex: 1; min-width: 0; }
+/* phone numbers side by side: each link padded for touch; the negative margin cancels the padding so the text sits where plain text would */
+.phs { display: inline-flex; column-gap: 6px; margin: -6px -8px; } .phs.wrap { flex-wrap: wrap; } .phs a { padding: 6px 8px; }
 .cell-editor .opt-menu .inp { margin-top: 6px; } .cell-editor .opt-colors { max-height: 240px; overflow-y: auto; }
 .cell-editor .opt, .picker .opt { padding: 4px 6px; cursor: pointer; border-radius: var(--radius); display: flex; align-items: center; gap: 6px; }
 .cell-editor .opt-new, .picker .opt-new { color: var(--accent, #2b6cb0); border-top: 1px solid var(--line, #ddd); margin-top: 2px; }

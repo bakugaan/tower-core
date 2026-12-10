@@ -520,10 +520,9 @@ function renderVal(ek, f, v, compact = true, id) {   // id = the row (multi chip
     case 'relation': return v.map(r => h('span', { class: 'chip rel', 'data-e': f.rel.target, 'data-id': r.id, 'data-href': addrOf(f.rel.target, r.id), 'data-title': r.t || '', 'data-q': qRec(f.rel.target, r.id, r.t) }, r.t || '#' + r.id));
     case 'url': return h('a', { href: v, onclick: ev => { ev.preventDefault(); ev.stopPropagation(); openIn(v, 'window'); } }, v);
     case 'email': return h('a', { href: `mailto:${v}` }, v);
-    case 'phone': {   // one tel: link per number — comma-joined in a cell, one per line on the record page
+    case 'phone': {   // one tel: link per number, side by side; padded hit areas (app.css .phs) so a finger hits the right one
       const links = phonesOf(v).map(n => h('a', { href: `tel:${n}` }, n));
-      if (!links.length) return null;
-      return compact ? links.flatMap((a, i) => i ? [', ', a] : [a]) : h('div', {}, ...links.map(a => h('div', {}, a)));
+      return links.length ? h('span', { class: compact ? 'phs' : 'phs wrap' }, ...links) : null;
     }
     case 'image': return coverImg({ src: thumb(v), loading: 'lazy', alt: '' });
     default: return compact ? String(v).split('\n')[0] : String(v);
