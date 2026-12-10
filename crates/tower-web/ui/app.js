@@ -127,7 +127,8 @@ zw.back = Object.assign(() => { if (zbCur > 0) history.back(); }, {
  *  before History), `foot()` (sidebar footer lines), `detailButtons(ek, d, id)` (record header buttons),
  *  `detailTop(ek, d, id)` (boxes under the record title), `metaRefresh(meta)` (another user changed data),
  *  `commands()` (tools for the ⌘O switcher: `[{id, title, icon?, sub?, keywords?, run}]`; module pages in `zw.pages` are
- *  listed there on their own — `keywords` adds match words, `search: false` hides one).
+ *  listed there on their own — `keywords` adds match words, `search: false` hides one), `settings()` (sections of the
+ *  settings hub: `[{id, title, rank?, build()}]`, see settingsOpen).
  *  Results in registration order (/modules.js: the app's domain module first); null entries are skipped. */
 const zwHook = (name, ...a) => Object.values(zw.modules).flatMap(m => typeof m[name] === 'function' ? [m[name](...a)].flat() : []).filter(x => x != null && x !== false);
 /** Corner panel (ADR 0030) — fixed top-right, base window only, desktop only, on when /api/meta.app.corner
@@ -1216,13 +1217,14 @@ function renderSide() {
 /** Font size S/M/L (per device) — the footer's row, and on its own the corner's F pop (ADR 0030). */
 const fontRow = (label = true) => h('div', { class: 'fsz', title: t('side.font_size') }, label ? t('side.font') : null,
   ...['s', 'm', 'l'].map(k => h('button', { class: `btn sm${(localStorage.getItem('zw-fs') || 'l') === k ? ' on' : ''}`, 'data-fs': k, title: FS[k], onclick: () => setFontSize(k) }, k.toUpperCase())));
-/** The settings footer: signed-in user, module foot lines, font size (unless `font` = false: the corner's ☰ pop,
- *  where F carries it), Light/Dark, Sign out. Sidebar footer, header ☰ pop and corner ☰ pop all build it here. */
-const footBox = (font = true) => h('div', { class: 'foot' },
+/** The settings footer: signed-in user, module foot lines, font size, Light/Dark, Sign out. The sidebar footer and the
+ *  header ☰ pop add "All settings…" (`more`); the settings hub's General section shows it without. */
+const footBox = (more = true) => h('div', { class: 'foot' },
   h('div', {}, t('side.signed_in', { user: M.user })),
   ...zwHook('foot'),
-  font ? fontRow() : null,
-  h('div', { style: 'display:flex;gap:6px' },
+  fontRow(),
+  h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap' },
+    more ? h('button', { class: 'btn sm', onclick: () => settingsOpen() }, t('settings.all')) : null,
     h('button', { class: 'btn sm', onclick: () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; localStorage.setItem('zw-theme', t); } }, t('side.theme_toggle')),
     h('button', { class: 'btn sm', onclick: async () => { await api('/api/logout', { body: {} }).catch(() => {}); await wipeCaches(); location.href = '/login'; } }, t('side.logout'))));
 
@@ -1258,7 +1260,7 @@ function renderCorner() {
       { id: 'wiki', rank: 0, kernel: true, key: 'wiki', title: t('wiki.button_title', { app: M.app?.name || '' }), attrs: { id: 'wikib', 'data-href': '#wiki=', 'data-title': 'Wiki', 'aria-label': 'Wiki' }, onClick: wikiClick },
       { id: 'search', rank: 5, kernel: true, key: 'search', title: `${t('search')} (${zw.keys.display('search.open_alt')})`, onClick: () => openQS() },
       { id: 'font', rank: 10, kernel: true, icon: 'F', title: t('corner.font'), onClick: b => cornerPop(b, p => p.append(fontRow(false)), 'cfont') },
-      { id: 'settings', rank: 90, kernel: true, icon: '☰', title: t('corner.settings'), onClick: b => cornerPop(b, p => p.append(footBox(false)), 'hfoot') },
+      { id: 'settings', rank: 90, kernel: true, icon: '☰', title: t('corner.settings'), onClick: () => settingsOpen() },
     ];
     const tools = [...kernel, ...zwHook('cornerTools')].filter(x => x && x.id && (x.icon || x.key)).sort((a, b) => cornerRank(a) - cornerRank(b));
     ct.replaceChildren(...tools.map(x => {
@@ -3242,46 +3244,104 @@ function startDoors() {
         onclick: () => { if (pg) pg.show(); else { S.review = false; selectEntity(k); } } }, icoEl(k, undefined, 'wk-ic'), h('span', { class: 'wk-nm' }, label));
     })));
 }
-/** Door settings: right click on a door (data-door — a nav entry, a Start module button; Shift+right-click keeps the
- *  native menu) opens its settings in the centred modal (.ask-bg / .ask). App-wide (/api/meta.door_settings, shared by
- *  every user), every change reaches every open window (SSE `doors` → repaintDoors). One setting so far — Icon: an
- *  uploaded picture (button or a file dropped on the dialog; PNG/JPEG/GIF/WebP, stored as a square PNG) replaces the
- *  door's own icon on every surface and in every layout; "Default icon" returns to it. Esc, the backdrop or Close
- *  shut it. */
-function doorSettings(k) {
-  closePop();
-  const key = iconKey(k), prev = document.activeElement;
-  const head = h('span', { class: 'ds-hico' }), shown = h('span', { class: 'ds-ico' });
+/** One door's icon row (door settings dialog, settings hub → Modules): the icon shown, Upload image…, Default icon
+ *  (only while an upload replaces the door's own icon). An uploaded picture (button or a file dropped on the row;
+ *  PNG/JPEG/GIF/WebP, stored as a square PNG) replaces the door's icon on every surface and in every layout.
+ *  `label` leads the row; `changed()` runs after a change landed (before repaintDoors). */
+function doorIconRow(k, label, changed) {
+  const key = iconKey(k), shown = h('span', { class: 'ds-ico' });
   const file = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp', hidden: true, onchange: () => { const f = file.files[0]; file.value = ''; if (f) setIcon(f); } });
   const resetB = h('button', { class: 'btn', type: 'button', onclick: () => setIcon(null) }, t('door.icon_reset'));
-  const paint = () => { head.replaceChildren(icoEl(k, undefined, 'dico')); shown.replaceChildren(icoEl(k)); resetB.hidden = !M.door_settings?.[key]?.icon; };
+  const paint = () => { shown.replaceChildren(icoEl(k)); resetB.hidden = !M.door_settings?.[key]?.icon; };
   async function setIcon(f) {
     let opt = { method: 'DELETE' };
     if (f) { const fd = new FormData(); fd.append('file', f, f.name || 'icon'); opt = { body: fd }; }
     const r = await api(`/api/doors/${encodeURIComponent(key)}/icon`, opt).catch(fail); if (!r) return;
-    M.door_settings = r.door_settings; paint(); repaintDoors();
+    M.door_settings = r.door_settings; paint(); changed?.(); repaintDoors();
   }
-  const done = () => { document.removeEventListener('keydown', kd, true); bg.remove(); prev?.focus?.(); };
-  const kd = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); done(); } };
-  const closeB = h('button', { class: 'btn primary', type: 'button', onclick: done }, t('door.close'));
-  const bg = h('div', { class: 'ask-bg', onclick: e => { if (e.target === bg) done(); } },
-    h('div', { class: 'ask door-set', role: 'dialog', 'aria-modal': 'true', 'aria-label': `${doorLabel(k)} · ${t('door.settings')}`,
+  const el = h('div', { class: 'ds-row', 'data-door-row': key,
       ondragover: e => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); },
       ondrop: e => { const f = e.dataTransfer?.files?.[0]; if (!f) return; e.preventDefault(); e.stopPropagation(); setIcon(f); } },
-      h('div', { class: 'ds-head' }, head, h('span', {}, doorLabel(k)), h('span', { class: 'muted' }, t('door.settings'))),
-      h('div', { class: 'ds-row' }, h('div', { class: 'ds-lbl' }, t('door.icon')), shown,
-        h('button', { class: 'btn', type: 'button', onclick: () => file.click() }, t('door.icon_upload')), resetB, file),
-      h('div', { class: 'ds-hint muted' }, t('door.icon_hint')),
-      h('div', { class: 'ask-btns' }, closeB)));
+    h('div', { class: 'ds-lbl' }, label), shown,
+    h('button', { class: 'btn', type: 'button', onclick: () => file.click() }, t('door.icon_upload')), resetB, file);
   paint();
+  return { el, setIcon };
+}
+/** The centred modal (.ask-bg / .ask) of the door settings dialog and the settings hub: Esc, the backdrop or Close
+ *  shut it and give the focus back. `cls` = the .ask's own class, `body` = its children above the Close button,
+ *  `gone()` runs once it is shut. Returns the .ask element. */
+function settingsModal(cls, label, body, gone) {
+  const prev = document.activeElement;
+  const done = () => { document.removeEventListener('keydown', kd, true); bg.remove(); gone?.(); prev?.focus?.(); };
+  const kd = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); done(); } };
+  const closeB = h('button', { class: 'btn primary', type: 'button', onclick: done }, t('door.close'));
+  const box = h('div', { class: `ask ${cls}`, role: 'dialog', 'aria-modal': 'true', 'aria-label': label }, ...body, h('div', { class: 'ask-btns' }, closeB));
+  const bg = h('div', { class: 'ask-bg', onclick: e => { if (e.target === bg) done(); } }, box);
   document.addEventListener('keydown', kd, true);
   document.body.append(bg); closeB.focus();
+  return box;
 }
+/** Door settings: right click on a door (data-door — a nav entry, a Start module button; Shift+right-click keeps the
+ *  native menu) opens its settings in the centred modal. App-wide (/api/meta.door_settings, shared by every user),
+ *  every change reaches every open window (SSE `doors` → repaintDoors). One setting so far — Icon (doorIconRow); a
+ *  file dropped anywhere on the dialog sets it too. The settings hub's Modules section lists the same row per door. */
+function doorSettings(k) {
+  closePop();
+  const head = h('span', { class: 'ds-hico' });
+  const paintHead = () => head.replaceChildren(icoEl(k, undefined, 'dico'));
+  const row = doorIconRow(k, t('door.icon'), paintHead);
+  paintHead();
+  const box = settingsModal('door-set', `${doorLabel(k)} · ${t('door.settings')}`, [
+    h('div', { class: 'ds-head' }, head, h('span', {}, doorLabel(k)), h('span', { class: 'muted' }, t('door.settings'))),
+    row.el, h('div', { class: 'ds-hint muted' }, t('door.icon_hint'))]);
+  box.addEventListener('dragover', e => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); });
+  box.addEventListener('drop', e => { const f = e.dataTransfer?.files?.[0]; if (!f) return; e.preventDefault(); row.setIcon(f); });
+}
+/* ── settings hub ────────────────────────────────────────────────────────
+   One window for every setting: the corner's ☰ opens it, so do "All settings…" in the header ☰ pop and the sidebar
+   footer (no corner: phones, tablets, the sidebar layout). Sections on the left, the chosen one on the right
+   (remembered per device, localStorage zw-settings). Kernel sections: General (rank 0 — footBox: user, module foot
+   lines, font size, Light/Dark, Sign out) and Modules (rank 10 — every door's icon, the row of its right-click
+   settings). A module adds a section with the `settings()` hook → `[{id, title, rank?, build()}]` (rank default 50):
+   `build()` returns the section's element, called on every show of the section and on `zw.settings.refresh(id)`.
+   `zw.settings.open(id?)` opens the hub (at section `id`, else the last one shown). */
+let hubOpen = null;   // the open hub: { show(id), refresh(id?) }
+const settingsSections = () => [
+  { id: 'general', rank: 0, title: t('settings.general'), build: () => footBox(false) },
+  { id: 'doors', rank: 10, title: t('settings.doors'), build: settingsDoors },
+  ...zwHook('settings'),
+].filter(s => s?.id && s.title && typeof s.build === 'function').sort((a, b) => (a.rank ?? 50) - (b.rank ?? 50));
+/** Modules section: Start (when the app has it) and every front door (AppSpec.nav), one icon row each. */
+function settingsDoors() {
+  const keys = [...(hasStart() ? [HOME_ID] : []), ...(M.app?.nav || []).filter(k => ENT(k) || zw.pages[k])];
+  return h('div', { class: 'sh-doors' }, h('div', { class: 'ds-hint muted' }, t('settings.doors_hint')),
+    ...keys.map(k => doorIconRow(k, doorLabel(k)).el));
+}
+function settingsOpen(id) {
+  closePop();
+  if (hubOpen) { if (id) hubOpen.show(id); return; }
+  const secs = settingsSections();
+  const nav = h('div', { class: 'sh-nav', role: 'tablist' }), pane = h('div', { class: 'sh-pane', role: 'tabpanel' });
+  let cur = null;
+  const show = sid => {
+    const s = secs.find(x => x.id === sid) || secs[0];
+    cur = s.id; localStorage.setItem('zw-settings', cur);
+    for (const b of nav.children) { const on = b.dataset.sec === cur; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); }
+    pane.replaceChildren(s.build() || ''); pane.scrollTop = 0;
+  };
+  secs.forEach(s => nav.append(h('button', { class: 'sh-tab', type: 'button', role: 'tab', 'data-sec': s.id, onclick: () => show(s.id) }, s.title)));
+  hubOpen = { show, refresh: sid => { if (sid && sid !== cur) return; const y = pane.scrollTop; show(cur); pane.scrollTop = y; } };
+  settingsModal('shub', t('settings.title'), [h('div', { class: 'ds-head' }, h('span', {}, t('settings.title'))), h('div', { class: 'sh-body' }, nav, pane)], () => { hubOpen = null; });
+  show(id || localStorage.getItem('zw-settings'));
+}
+zw.settings = { open: id => { if (M) settingsOpen(id); }, refresh: id => hubOpen?.refresh(id) };
 /** A door setting changed: this window's door surfaces show it now — nav, corner tools, quickbar, work tabs, Start's
- *  module row and the page title; every other surface picks it up on its next render. */
+ *  module row, the page title and an open settings hub's Modules section; every other surface picks it up on its next
+ *  render. */
 function repaintDoors() {
   if (!S.win) { renderSide(); cornerIcons(); zw.q?.paint(); wtRender(); const d = S.start && $('#view .sdoors'); if (d) d.replaceWith(startDoors()); }
   const ti = $('#title > .dico'); if (ti && pageTitle.key != null) ti.replaceWith(icoEl(pageTitle.key, undefined, 'dico'));
+  hubOpen?.refresh('doors');
 }
 async function showStart() {
   if (S.detail || $('#detail').classList.contains('open')) closeDetail();
