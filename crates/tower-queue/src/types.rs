@@ -120,8 +120,8 @@ pub struct Item {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_ms: Option<u64>,
     pub expires_ms: u64,
-    /// Free-form labels of the job's owner (ADR 0038: `{session, parent?, origin, harness, profile?, pid?,
-    /// title?, …}`). The daemon stores and returns it, never reads it.
+    /// Free-form labels of the item's owner, set on a job or a lease (ADR 0038: `{session, parent?, origin,
+    /// harness, profile?, pid?, title?, …}`). The daemon stores and returns it, never reads it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meta: Option<Value>,
 }
@@ -177,6 +177,9 @@ pub struct NewLease {
     /// Long-poll up to this many seconds for admission (max 60).
     #[serde(default)]
     pub wait_s: Option<u64>,
+    /// Copied onto the item as `meta`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meta: Option<Value>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
