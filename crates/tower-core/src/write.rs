@@ -330,7 +330,7 @@ fn create_row(tx: &Transaction, batch: i64, actor: &str, ekey: &str, values: &se
     tx.execute(&format!("INSERT INTO {} (created_at, updated_at) VALUES (?, ?)", e.table), params![ts, ts])?;
     let id = tx.last_insert_rowid();
     for f in &e.fields {
-        if f.kind == Kind::AutoId {
+        if f.kind == Kind::AutoId && !f.computed {
             tx.execute(
                 &format!("UPDATE {t} SET {k} = (SELECT COALESCE(MAX({k}), 0) + 1 FROM {t}) WHERE id = ?", t = e.table, k = f.key),
                 [id],

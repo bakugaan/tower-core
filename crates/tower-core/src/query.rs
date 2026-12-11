@@ -784,7 +784,7 @@ pub fn candidates(c: &Connection, entity: &Entity, text: &str, limit: usize) -> 
     let title = entity.title_expr("t");
     let mut p: Vec<SqlValue> = vec![SqlValue::Text(format!("%{}%", text.to_lowercase()))];
     let mut idw = String::new();
-    if let Ok(n) = text.trim().trim_start_matches(|c: char| c.is_ascii_alphabetic() || c == '-').parse::<i64>() {
+    if let Ok(n) = text.trim().trim_start_matches(|c: char| c.is_ascii_alphabetic() || c == '-' || c == '#').parse::<i64>() {
         if let Some(a) = entity.fields.iter().find(|f| f.kind == Kind::AutoId) {
             idw = format!(" OR {} = ?", a.expr);
             p.push(SqlValue::Integer(n));
