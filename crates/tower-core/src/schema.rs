@@ -177,6 +177,14 @@ pub fn auto(key: &'static str, label: &'static str, prefix: &'static str) -> Fie
     f
 }
 
+/// The row id itself shown as a running number (`prefix` + id): the `@app/db:<id>` token's number, so a row named
+/// "#404" by an agent can be found in a view. Computed (`t.id`), never written; searchable like `auto`.
+pub fn row_no(key: &'static str, label: &'static str, prefix: &'static str) -> Field {
+    let mut f = formula(key, label, Kind::AutoId, "t.id");
+    f.prefix = Some(prefix);
+    f
+}
+
 /// A computed field: SQL `expr` over the row alias `t`.
 pub fn formula(key: &'static str, label: &'static str, kind: Kind, expr: &str) -> Field {
     Field {
