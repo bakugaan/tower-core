@@ -4,7 +4,8 @@
      A deploy changes BUILD → the browser installs this worker anew; it takes over at once and the page offers a
      reload (app.js, `controllerchange`), never forcing one.
    - zw-data: GET /api/* and the POSTs the page flags as reads (`x-zw-read: 1`, key = path + SHA-256 of the body),
-     network-first and written through (2xx JSON / images only, stamped `x-zw-at`). Unreachable server (network
+     network-first and written through (2xx JSON, images and a module's own UI files — HTML / CSS / JavaScript
+     fetched under /api/, e.g. a playground's assets — stamped `x-zw-at`). Unreachable server (network
      error, 502/503/504 — `tailscale serve` answers 502 when the backend is down) → the cached copy with
      `x-zw-offline: <at>`; nothing cached → 503 {offline: true}. `x-zw-swr: 1` (the page's boot reads) → the cached
      copy at once with `x-zw-stale: <at>`; the page revalidates it itself.
@@ -89,11 +90,14 @@ async function trim() {
   for (const k of keys.slice(0, Math.max(0, keys.length - IMG_MAX))) await c.delete(k);
 }
 
-/** Cacheable: a plain same-origin 2xx (never a 401, a redirect to /login or an opaque answer) of JSON or an image. */
-function keep(r, json) {
+/** Cacheable: a plain same-origin 2xx (never a 401, a redirect to /login or an opaque answer) of an image, or for a
+    data read also JSON or a UI file a module serves under /api/ (HTML / CSS / JavaScript), so a page that builds
+    itself from such files opens offline too. */
+const UI_FILE = /^(text\/(html|css|javascript)|application\/javascript)\b/;
+function keep(r, data) {
   if (!r.ok || r.type !== 'basic' || r.redirected) return false;
   const ct = r.headers.get('content-type') || '';
-  return ct.startsWith('image/') || (json && ct.includes('json'));
+  return ct.startsWith('image/') || (data && (ct.includes('json') || UI_FILE.test(ct)));
 }
 
 async function store(name, key, r) {
